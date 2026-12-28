@@ -2171,7 +2171,7 @@ def people_change(data, user):
 # --- Webserver ------------------------------------------------------------
 
 STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css'),
-          '/darkpulse.svg':('darkpulse.svg','image/svg+xml'),'/theme.js':('theme.js','text/javascript'),
+          '/theme.js':('theme.js','text/javascript'),
           **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in ('flux','eclipse','strix','signal','prism','klassisch')},
           '/world.json':('world.json','application/json')}
 API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/tenable/systems':scan_systems,'/tenable/system':scan_system}

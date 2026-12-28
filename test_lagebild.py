@@ -1211,7 +1211,7 @@ class Web(Base):
 class ServerTest(Web):
     def test_pages(self):
         self.nvd(dict(id='CVE-2025-1000'))
-        for path in ('/tenable/systems', '/', '/app.js', '/style.css', '/darkpulse.svg', '/theme.js', *('/icons/' + p.name for p in (app.ROOT / 'icons').glob('*.svg')), '/world.json', '/data', '/overview', '/ransomware', '/cve?id=CVE-2025-1000', '/health'):
+        for path in ('/tenable/systems', '/', '/app.js', '/style.css', '/theme.js', *('/icons/' + p.name for p in (app.ROOT / 'icons').glob('*.svg')), '/world.json', '/data', '/overview', '/ransomware', '/cve?id=CVE-2025-1000', '/health'):
             code, _, headers = self.call('GET', path)
             self.assertEqual(code, 200, path)
             self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
