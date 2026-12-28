@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>DarkPulse</title>
+  <defs>
+    <linearGradient id="night" x2=".8" y2="1">
+      <stop stop-color="#172c40"/>
+      <stop offset="1" stop-color="#070d1a"/>
+    </linearGradient>
+    <linearGradient id="arc" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#9affeb"/>
+      <stop offset=".48" stop-color="#48e2c4"/>
+      <stop offset="1" stop-color="#28a6ef"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="29" fill="url(#night)" stroke="#294456" stroke-width="2"/>
+  <path d="M25 49V21H62C90 21 110 38 110 64S90 107 62 107H25V80H40V93H62C81 93 95 82 95 64S81 35 62 35H40V49Z" fill="url(#arc)"/>
+  <path d="M16 65H45L55 46 66 82 75 65H82" fill="none" stroke="#77ffe0" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

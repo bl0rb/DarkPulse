@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>DarkPulse · Signal</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#aaffd9"/><stop offset="0.5" stop-color="#48ebbf"/><stop offset="1" stop-color="#12c9bc"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#102738"/><stop offset="1" stop-color="#08111e"/></linearGradient>
+    
+  </defs>
+  <rect x=".6" y=".6" width="126.8" height="126.8" rx="29" fill="url(#bg)" stroke="#ffffff" stroke-opacity=".16" stroke-width="1.2"/>
+  
+  <g transform="translate(64 64) skewX(-11)" stroke="url(#ink)" stroke-width="11" stroke-linecap="round">
+    <path d="M-42 -1V2M-28 -11V15M-14 -34V22M0 -16V35M14 -27V13M28 -9V7M42 -2V1"/>
+  </g>
+
+</svg>

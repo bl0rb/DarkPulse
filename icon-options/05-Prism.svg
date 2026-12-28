@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>DarkPulse · Prism</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#221d44"/><stop offset="0.5" stop-color="#100f25"/><stop offset="1" stop-color="#0c091e"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#d4bdff"/><stop offset="0.5" stop-color="#9470ff"/><stop offset="1" stop-color="#5b50fa"/></linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2=".1"><stop offset="0" stop-color="#edd9ff"/><stop offset="0.5" stop-color="#b6a4ff"/><stop offset="1" stop-color="#72caff"/></linearGradient>
+  </defs>
+  <rect x=".6" y=".6" width="126.8" height="126.8" rx="29" fill="url(#bg)" stroke="#ffffff" stroke-opacity=".16" stroke-width="1.2"/>
+  
+  <path fill="url(#ink)" d="M64 14L107 32V62Q107 91 64 115Q21 91 21 62V32ZM64 32L37 43V62Q37 78 64 96Q91 78 91 62V43Z" fill-rule="evenodd"/>
+  <path fill="url(#side)" d="M64 14L107 32L91 43L64 32L37 43L21 32Z"/>
+  <path fill="#94defe" d="M64 42L80 60L64 83L48 60Z"/>
+  <path fill="#9276ff" d="M64 42V83L48 60Z"/>
+  <path fill="#e1edff" d="M64 42L80 60L64 56Z"/>
+  <path fill="#34207f" opacity=".48" d="M21 32L37 43V62Q37 78 64 96V115Q21 91 21 62Z"/>
+
+</svg>
