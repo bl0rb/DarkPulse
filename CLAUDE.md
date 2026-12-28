@@ -1,0 +1,4 @@
+- Rebuild with `docker compose up -d --build` after changing the program.
+- Never run `docker compose down -v` unless the user asks, since it deletes the watchlist and data volume.
+- Without Docker, data lives in `aktuell.sqlite` in the project folder, so back that file up before changes.
+- Change fetch intervals in `PACE` and `COOLDOWN` in `app.py`.
