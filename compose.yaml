@@ -1,0 +1,28 @@
+name: lagebild
+services:
+  lagebild:
+    build: .
+    image: lagebild:2.0
+    restart: unless-stopped
+    init: true
+    ports:
+      # Nur auf diesem Rechner erreichbar. Für andere einen Reverse-Proxy mit https davorsetzen, siehe README.
+      - "127.0.0.1:${LAGEBILD_PORT:-64411}:64411"
+    environment:
+      LAGEBILD_ALLOWED_HOSTS: "127.0.0.1:${LAGEBILD_PORT:-64411},localhost:${LAGEBILD_PORT:-64411},${LAGEBILD_PUBLIC_HOST:-}"
+      # Minuten zwischen zwei automatischen Abrufen, 0 schaltet sie ab.
+      LAGEBILD_INTERVAL: "${LAGEBILD_INTERVAL:-15}"
+    extra_hosts:
+      # Damit ein KI-Modell auf diesem Rechner erreichbar ist.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - daten:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+volumes:
+  daten:

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="de" data-theme="strix">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Lagebild · CVE Monitor</title>
+<link rel="icon" id="icon" type="image/svg+xml" href="/icons/strix.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header id="top">
+<nav aria-label="Hauptnavigation">
+<img id="logo" src="/icons/strix.svg" alt="">
+<b>Lagebild</b>
+<div class="links">
+<a href="#uebersicht">Übersicht</a><a href="#meldungen">Meldungen</a><a href="#ransomware">Ransomware</a><a href="#auswertung">Auswertung</a><a href="#watchlist">Watchlist</a><a href="#tenable">Tenable</a><a href="#ki" data-admin>KI</a><a href="#quellen">Quellen</a><a href="#zugang" data-admin>Zugang</a>
+</div>
+<button id="design" type="button">Design</button>
+<button id="kioskOpen" type="button">Vollbild</button>
+<button id="logout" type="button" hidden>Abmelden</button>
+<button id="refresh" type="button">↻ Alles aktualisieren</button>
+</nav>
+</header>
+
+<main>
+<div class="hero flex"><div><h1 id="pageTitle" tabindex="-1">Bedrohungslage</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div></div>
+<progress id="progress" hidden aria-label="Fortschritt der Aktualisierung"></progress>
+<p id="notice" role="alert"></p>
+
+<section class="page" id="page-uebersicht">
+  <article class="panel attacks" id="attacks" aria-label="Angriffe">
+    <div class="attackHead">
+      <div><h2 id="aTitle" tabindex="-1">Angriffe weltweit</h2><p class="caption" id="aInfo"></p></div>
+      <div class="flex right"><div class="segments" id="aLayer" role="group" aria-label="Datenbasis"></div><div class="segments" id="aDays" role="group" aria-label="Zeitraum"></div></div>
+    </div>
+    <nav class="path" id="aPath" aria-label="Auswahl"></nav>
+    <div class="attackView">
+      <div class="mapArea"><div class="worldmap" id="aMap"></div><p class="caption" id="aMapInfo"></p></div>
+      <div class="columnArea"><h3 id="aChartTitle">Pro Tag</h3><div class="legend" id="aLegend"></div><div id="aColumns"></div></div>
+    </div>
+    <div id="aDetail" hidden>
+      <div class="attackBars"><section><h3 id="aFirstTitle"></h3><div id="aFirst"></div></section><section><h3>Branchen</h3><div id="aSectors"></div></section><section><h3 id="aThirdTitle"></h3><div id="aThird"></div></section></div>
+      <div class="flex attackListHead"><h3 id="aListTitle"></h3><button type="button" class="right" id="aAll"></button></div>
+      <div class="list"><div id="aRows"></div></div>
+    </div>
+  </article>
+  <article class="panel pad ai" data-ai="uebersicht" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad" id="scanPanel" aria-label="Eigene Systeme" hidden></article>
+  <div class="lead">
+    <article class="panel pad" id="threat" aria-label="Bedrohungsstufe"></article>
+    <article class="panel pad" id="metricPanel">
+      <h2>Meine Watchlist heute</h2>
+      <p class="caption" id="metricInfo"></p>
+      <div class="metrics" id="metrics"></div>
+    </article>
+  </div>
+  <section class="ticker panel" aria-label="Nachrichtenticker">
+    <button type="button" id="tickerToggle">Pause</button>
+    <div class="tickerView" id="tickerView"></div>
+  </section>
+  <div class="columns">
+    <article class="panel pad">
+      <div class="flex"><h2>Security Briefing</h2><span class="right flex"><a class="button" href="/briefing.pdf?kind=leitung">PDF Geschäftsführung</a><a class="button" href="/briefing.pdf?kind=technik">PDF IT-Leitung</a></span></div>
+      <div id="briefing"></div>
+    </article>
+    <article class="panel pad" id="newPanel">
+      <div class="flex"><h2 id="newTitle" tabindex="-1">Was ist neu?</h2><label class="check right"><input type="checkbox" id="onlyWatch"> Nur Watchlist</label></div>
+      <p class="caption" id="newInfo"></p>
+      <div id="newItems"></div>
+    </article>
+  </div>
+</section>
+
+<section class="page" id="page-meldungen" hidden>
+  <article class="panel pad ai" data-ai="meldungen" aria-label="KI-Zusammenfassung" hidden></article>
+  <div class="cards" id="cards"></div>
+  <div class="range" id="range" role="group" aria-label="Zeitraum"></div>
+  <div class="tools" id="tools">
+    <input type="search" id="search" placeholder="CVE, Hersteller, Stichwort …" aria-label="Suche">
+    <select id="topic" data-for="news" aria-label="Thema"><option value="">Alle Themen</option><option value="!Analyse">Ohne Fachbeiträge</option><option>Angriff</option><option>Datenabfluss</option><option>Ransomware</option><option>Ausnutzung</option><option>Kampagne</option><option>Analyse</option></select>
+    <select id="sector" data-for="news" aria-label="Branche"><option value="">Alle Branchen</option></select>
+    <select id="country" data-for="news" aria-label="Land"><option value="">Alle Länder</option><option value="none">Ohne Länderbezug</option></select>
+    <select id="source" data-for="news advisory" aria-label="Quelle"><option value="">Alle Quellen</option></select>
+    <select id="severity" data-for="advisory" aria-label="Schweregrad"><option value="">Alle Schweregrade</option><option value="kritisch">Kritisch</option><option value="hoch">Hoch</option><option value="mittel">Mittel</option><option value="niedrig">Niedrig</option></select>
+    <select id="score" data-for="cve" aria-label="Technische Schwere (CVSS)"><option value="">Alle CVSS-Werte</option><option value="9">CVSS ≥ 9</option><option value="7">CVSS ≥ 7</option><option value="4">CVSS ≥ 4</option><option value="none">Ohne CVSS</option></select>
+    <select id="epss" data-for="cve" aria-label="Prognose (EPSS)"><option value="">Alle EPSS-Werte</option><option value="50">EPSS ≥ 50 %</option><option value="10">EPSS ≥ 10 %</option><option value="1">EPSS ≥ 1 %</option><option value="none">Ohne EPSS</option></select>
+    <select id="kev" data-for="cve" aria-label="Bestätigte Ausnutzung (CISA KEV)"><option value="">Alle KEV-Status</option><option value="yes">In CISA KEV</option><option value="no">Ohne KEV-Eintrag</option></select>
+    <select id="patch" data-for="cve" aria-label="Patch-Status"><option value="">Patch: alle</option><option value="update">Update dokumentiert</option><option value="workaround">Übergangsmaßnahme</option><option value="none">Kein Update dokumentiert</option></select>
+    <select id="watch" aria-label="Watchlist"><option value="">Watchlist: alle</option><option value="all">Alle Treffer</option><option value="confirmed">Bestätigt betroffen</option><option value="possible">Möglicher Treffer</option><option value="excluded" data-for="cve">Nicht betroffen</option></select>
+    <select id="scan" data-for="cve" aria-label="Tenable"><option value="">Tenable: alle</option><option value="found">Auf eigenen Systemen</option></select>
+    <select id="newness" aria-label="Neuigkeit"><option value="">Neu und bekannt</option><option value="any">Neu oder geändert</option><option value="new">Nur neue</option><option value="changed">Nur geänderte</option></select>
+    <select id="sort" data-for="cve" aria-label="Sortierung"><option value="">Neueste zuerst</option><option value="score">Höchster CVSS</option><option value="epss">Höchster EPSS</option></select>
+    <button id="reset" type="button">Zurücksetzen</button>
+  </div>
+  <p id="vendorNote" class="caption" hidden></p>
+  <div class="timeline panel" id="timeline"></div>
+  <section id="mapPanel" class="panel map">
+    <div class="mapArea">
+      <div class="flex"><h2 id="mapTitle"></h2>
+      <select id="layer" class="right" aria-label="Kartenebene"><option value="mention">Ländernennungen</option><option value="incident">Belegte Vorfallsorte</option><option value="origin">Zugeschriebene Herkunft</option></select></div>
+      <div class="caption" id="mapCaption"></div>
+      <div class="worldmap" id="map"></div>
+      <div class="caption">Karte von <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a></div>
+    </div>
+    <div class="ranking"><h2 id="rankTitle">Nach Land</h2><div class="caption" id="mapInfo"></div><div id="countryInfo"></div><div class="rank" id="rank"></div></div>
+  </section>
+  <div class="charts">
+    <article class="panel pad"><div class="flex"><h2 id="chartTitle"></h2><span class="right caption">Pro Tag · UTC</span></div><div class="caption" id="legend"></div><div class="trend" id="trend"></div></article>
+    <article class="panel pad" id="topicPanel"><h2>Berichte nach Thema</h2><div class="caption" id="topicCount"></div><div id="topics"></div></article>
+  </div>
+  <h2 id="list" tabindex="-1"></h2><p id="brief" class="caption"></p>
+  <section class="panel list"><div id="rows"></div><footer class="flex"><span id="total"></span><button class="right" id="prev" type="button">Zurück</button><button id="next" type="button">Weiter</button></footer></section>
+</section>
+
+<section class="page" id="page-ransomware" hidden>
+  <article class="panel pad ai" data-ai="ransomware" aria-label="KI-Zusammenfassung" hidden></article>
+  <p class="warning">Leak-Seiten sind Behauptungen der Täter. Ein Eintrag belegt weder einen Angriff noch einen Datenabfluss. Links führen nur zu den Übersichtsseiten der Quellen, nie zu Leak-Seiten.</p>
+  <div class="range" id="rRange" role="group" aria-label="Zeitraum"></div>
+  <div class="tools" id="ransomTools">
+    <input type="search" id="rSearch" placeholder="Organisation, Gruppe, Titel …" aria-label="Suche">
+    <select id="rGroup" aria-label="Gruppe"><option value="">Alle Gruppen</option></select>
+    <select id="rSector" aria-label="Branche"><option value="">Alle Branchen</option></select>
+    <select id="rCountry" aria-label="Land"><option value="">Alle Länder</option></select>
+    <select id="rStatus" aria-label="Belegstatus"><option value="">Beleg: alle</option><option value="behauptet">Nur Behauptung der Gruppe</option><option value="belegt">Mit Bericht oder Bestätigung</option><option value="berichtet">Medienbericht vorhanden</option><option value="bestaetigt">Laut Bericht bestätigt</option></select>
+    <select id="rNew" aria-label="Neuigkeit"><option value="">Neu und bekannt</option><option value="any">Neu oder geändert</option><option value="new">Nur neue</option><option value="changed">Nur geänderte</option></select>
+    <button id="rReset" type="button">Zurücksetzen</button>
+  </div>
+  <div class="timeline panel" id="rTimeline"></div>
+  <section class="panel map">
+    <div class="mapArea"><h2>Betroffene Länder</h2><div class="caption">Sitz der Organisation laut Quelle oder Nennung in der Überschrift</div><div class="worldmap" id="rMap"></div></div>
+    <div class="ranking"><h2>Vorfälle nach Land</h2><div class="caption" id="rMapInfo"></div><div class="rank" id="rRank"></div></div>
+  </section>
+  <div class="charts three">
+    <article class="panel pad"><h2>Vorfälle im Zeitverlauf</h2><div class="caption" id="rLegend"></div><div class="trend" id="rTrend"></div></article>
+    <article class="panel pad"><h2>Aktivste Gruppen</h2><div class="caption">Vorfälle je Gruppe</div><div id="rGroups"></div></article>
+    <article class="panel pad"><h2>Branchen</h2><div class="caption">Vorfälle je Branche</div><div id="rSectors"></div></article>
+  </div>
+  <h2 id="rList" tabindex="-1">Vorfälle</h2><p class="caption" id="rInfo"></p>
+  <section class="panel list"><div id="rRows"></div><footer class="flex"><span id="rTotal"></span><button class="right" id="rPrev" type="button">Zurück</button><button id="rNext" type="button">Weiter</button></footer></section>
+  <p class="caption">Quellen: <a href="https://www.ransomware.live/" target="_blank" rel="noopener">Ransomware.live</a> und <a href="https://www.ransomlook.io/" target="_blank" rel="noopener">RansomLook</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>), ergänzt um Medienberichte. Einträge zur selben Organisation innerhalb von 21 Tagen sind automatisch gebündelt.</p>
+</section>
+
+<section class="page" id="page-auswertung" hidden>
+  <article class="panel pad ai" data-ai="auswertung" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad"><h2>Veröffentlichungen je Tag und Kategorie</h2><p class="caption">Die Farbe zeigt die Menge im Vergleich zum stärksten Tag derselben Zeile. Zeilen sind untereinander nicht vergleichbar. Feld auswählen für die genaue Zahl.</p><div id="heatmap"></div></article>
+  <div class="columns">
+    <article class="panel pad"><h2>Hersteller nach kritischen CVEs</h2><p class="caption" id="vendorInfo"></p><div id="vendors"></div></article>
+    <article class="panel pad"><h2>Berichte nach Branche</h2><p class="caption">Aus Schlagwörtern in Überschriften abgeleitet. Nicht zuordenbare Berichte stehen unter „Unbekannt“.</p><div id="sectors"></div></article>
+  </div>
+  <article class="panel pad"><h2>Datenpannen</h2><p class="caption">Neu im Katalog von <a href="https://haveibeenpwned.com/" target="_blank" rel="noopener">Have I Been Pwned</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="noopener">CC BY 4.0</a>). Es zählt das Datum der Aufnahme, der Vorfall kann deutlich älter sein.</p><div id="breaches"></div></article>
+  <article class="panel pad"><h2>Zero-Day-Tracker</h2><p class="caption">Nur dokumentierte Fälle mit Beleg: Meldung des Herstellers, Bezeichnung in einem Hinweis oder Bericht oder Aufnahme in den KEV-Katalog spätestens am Tag nach der Veröffentlichung.</p><div id="zerodays"></div></article>
+</section>
+
+<section class="page" id="page-watchlist" hidden>
+  <article class="panel pad ai" data-ai="watchlist" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad">
+    <h2>Produkt hinzufügen</h2>
+    <p class="caption">Die Liste bleibt in deiner lokalen Datenbank. Mit Version prüft Lagebild die Bereiche im CVE-Datensatz. Ohne Version bleibt ein Treffer „möglich“.</p>
+    <form id="watchForm" class="watchForm">
+      <label>Hersteller<input id="wVendor" name="vendor" required maxlength="80" autocomplete="off" placeholder="z. B. Fortinet"></label>
+      <label>Produkt (optional)<input id="wProduct" name="product" maxlength="80" autocomplete="off" placeholder="z. B. FortiOS"></label>
+      <label>Version (optional)<input id="wVersion" name="version" maxlength="40" autocomplete="off" placeholder="z. B. 7.4.3"></label>
+      <button type="submit" class="primary">Hinzufügen</button>
+    </form>
+    <p id="watchError" role="alert" class="errorText"></p>
+    <div class="suggestions" id="suggestions"></div>
+  </article>
+  <article class="panel pad"><h2>Einträge</h2><div id="watchRows"></div></article>
+  <article class="panel pad"><h2>So liest du die Treffer</h2>
+    <dl class="terms"><dt><span class="tag red">Bestätigt betroffen</span></dt><dd>Hersteller und Produkt passen, und deine Version liegt im betroffenen Bereich des CVE-Datensatzes. Ob die Schwachstelle in deiner Konfiguration ausnutzbar ist, prüft Lagebild nicht.</dd>
+    <dt><span class="tag orange">Möglicher Treffer</span></dt><dd>Das Produkt passt, aber deine Version fehlt, die Quelle nennt keine vergleichbaren Bereiche oder es gibt nur eine Nennung im Text.</dd>
+    <dt><span class="tag">Nicht betroffen</span></dt><dd>Deine Version liegt laut Datensatz außerhalb aller Bereiche. Diese CVEs zählen nicht in den Kennzahlen, bleiben aber über den Filter sichtbar.</dd></dl>
+  </article>
+</section>
+
+<section class="page" id="page-tenable" hidden>
+  <div id="scanResults" hidden>
+    <p class="caption" id="scanStand"></p>
+    <div id="scanWarn"></div>
+    <div id="scanBody">
+    <div class="cards four" id="scanCards"></div>
+    <div class="tools">
+      <input type="search" id="sSearch" placeholder="Server, IP, CVE …" aria-label="Suche">
+      <select id="sLevel" aria-label="Dringlichkeit"><option value="">Jede Dringlichkeit</option><option value="3">Sofort handeln</option><option value="2">Dringend</option><option value="1">Einplanen</option></select>
+      <button id="sReset" type="button">Zurücksetzen</button>
+    </div>
+    <h2 id="sList" class="listTitle" tabindex="-1">Betroffene Systeme</h2>
+    <p class="caption">Sortiert nach Dringlichkeit, dann Ransomware-Bezug, Wichtigkeit laut Tenable und Zahl der Funde. Auswahl zeigt alle Funde mit Auswirkung und Maßnahme.</p>
+    <section class="panel list"><div id="sRows"></div><footer class="flex"><span id="sTotal"></span><button class="right" id="sPrev" type="button">Zurück</button><button id="sNext" type="button">Weiter</button></footer></section>
+    <article class="panel pad"><h2>Ausgenutzte Schwachstellen auf euren Systemen</h2><p class="caption" id="sExploitedInfo"></p><div id="sExploited"></div></article>
+    <article class="panel pad"><h2>Aktuelle CVEs auf euren Systemen</h2><p class="caption" id="sRecentInfo"></p><div id="sRecent"></div></article>
+    <article class="panel pad"><h2>So liest du die Dringlichkeit</h2>
+      <dl class="terms"><dt><span class="tag red">Sofort handeln</span></dt><dd>Mindestens eine gefundene Schwachstelle steht im CISA-Katalog der bestätigt ausgenutzten Schwachstellen, egal wie alt sie ist.</dd>
+      <dt><span class="tag orange">Dringend</span></dt><dd>CVSS ab 9,0 oder eine Ausnutzungswahrscheinlichkeit (EPSS) ab 10 %.</dd>
+      <dt><span class="tag plain">Einplanen</span></dt><dd>Die übrigen Schwachstellen der letzten 30 Tage mit CVSS ab 7,0. Fehlt der Wert der NVD noch, zählt die Einstufung von Tenable.</dd></dl>
+      <p class="caption">Ältere Schwachstellen, die nicht im CISA-Katalog stehen, zeigt weiterhin nur das Security Center. Ein System ohne Eintrag ist nicht automatisch sicher: Tenable findet nur, was gescannt wird und wofür es eine Prüfung gibt. Akzeptierte Risiken und Funde ohne CVE, etwa ein veraltetes Betriebssystem, sind nicht enthalten. Die Auswirkung stammt aus dem CVSS-Vektor der Prüfung.</p></article>
+    </div>
+  </div>
+  <p class="caption" id="tNone" hidden>Tenable ist nicht verbunden. Einrichten kann das ein Verwalter.</p>
+  <article class="panel pad" data-admin>
+    <details id="tSettings" open><summary>Verbindung zum Tenable Security Center</summary>
+    <p class="caption">Für den eigenen Server im Netz, nicht für Tenable in der Cloud. Lagebild liest nur und ändert dort nichts. Lege ein eigenes Konto in eurer Organisation an, das Ergebnisse sehen, aber nichts verwalten darf, und erzeuge dafür API-Schlüssel. Ein Administrator muss API-Schlüssel im Security Center einmal freigeben.</p>
+    <form id="tForm" class="aiForm">
+      <label>Adresse<input id="tUrl" type="url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="https://tenable.firma.example"></label>
+      <label>Access Key<input id="tAccess" type="password" maxlength="200" autocomplete="off" spellcheck="false"></label>
+      <label>Secret Key<input id="tSecret" type="password" maxlength="200" autocomplete="new-password" spellcheck="false"></label>
+      <label>Zuletzt gesehen<select id="tDays"><option value="7">in den letzten 7 Tagen</option><option value="30">in den letzten 30 Tagen</option><option value="90">in den letzten 90 Tagen</option><option value="365">im letzten Jahr</option></select></label>
+      <div class="checks"><label class="check"><input type="checkbox" id="tEnabled"> Abgleich einschalten</label></div>
+      <div class="flex"><button type="submit" class="primary" id="tSave">Prüfen und speichern</button><button type="button" id="tRun">Jetzt abgleichen</button><button type="button" id="tForget">Verbindung löschen</button></div>
+    </form>
+    <div id="tCert" class="warning" role="alert" hidden></div>
+    <p id="tStatus" role="status"></p>
+    <p id="tError" role="alert" class="errorText"></p>
+    <p class="caption">Der Abgleich läuft stündlich und bei „Alles aktualisieren“. Schlüssel, Servernamen, IP-Adressen und Funde bleiben unverschlüsselt auf dem Rechner, auf dem Lagebild läuft. Ohne eingerichtete Anmeldung unter „Zugang“ kann jeder die Funde sehen, der diesen Rechner benutzt. Mit Anmeldung sehen sie alle eingeladenen Personen. „Verbindung löschen“ entfernt alles davon. Im PDF für die IT-Leitung stehen die fünf dringendsten Systeme mit Namen, in der Kurzfassung nur Zahlen.</p>
+    </details>
+  </article>
+</section>
+
+<section class="page" id="page-ki" hidden>
+  <article class="panel pad">
+    <h2>Endpunkt</h2>
+    <p class="caption">Jeder Dienst mit OpenAI-kompatibler Schnittstelle funktioniert, auch ein Modell auf dem eigenen Rechner. Die Zusammenfassungen entstehen nach jedem Abruf neu, wenn sich die Daten geändert haben. Das sind bis zu fünf Anfragen alle 15 Minuten, bei bezahlten Diensten kostet das Geld.</p>
+    <form id="aiForm" class="aiForm">
+      <label>Adresse<input id="aiUrl" type="url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"></label>
+      <label>Modell<input id="aiModel" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Name laut Anbieter"></label>
+      <label>API-Schlüssel<input id="aiKey" type="password" maxlength="1000" autocomplete="new-password" spellcheck="false"></label>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="aiEnabled"> KI-Zusammenfassungen einschalten</label>
+        <label class="check"><input type="checkbox" id="aiWatch"> Angaben aus meiner Watchlist mitsenden</label>
+      </div>
+      <div class="flex"><button type="submit" class="primary">Speichern</button><button type="button" id="aiRun">Jetzt neu erzeugen</button><button type="button" id="aiForget">Schlüssel löschen</button></div>
+    </form>
+    <p id="aiStatus" role="status"></p>
+    <p id="aiError" role="alert" class="errorText"></p>
+  </article>
+  <article class="panel pad prose"><h2>Was gesendet wird</h2>
+    <p>An den Endpunkt gehen öffentliche Angaben aus Lagebild: Zählwerte, Überschriften von Berichten und Hinweisen, Titel ausgenutzter oder wahrscheinlich ausgenutzter Schwachstellen, Zero-Days, Hersteller-Ranglisten, bekannte Datenpannen mit Dienst und Zahl der Konten sowie Ransomware-Gruppen, Branchen und Länder. Namen von Organisationen, die nur auf Leak-Seiten stehen, sind nicht dabei. Ergebnisse aus Tenable gehen nie mit.</p>
+    <p>Eigene Produkte, Versionen und Treffer gehen nur mit, wenn du das oben erlaubst. Bei einem fremden Anbieter erfährt dieser dann, welche verwundbare Software ihr einsetzt.</p>
+    <p>Der Schlüssel liegt unverschlüsselt in einer eigenen Datei neben der Datenbank, die nur das Programm lesen darf. Die Oberfläche bekommt ihn nie zu sehen.</p>
+    <p>KI-Texte sind immer gekennzeichnet und können Fehler enthalten. Bedrohungsstufe, Briefing, Kennzahlen und PDF entstehen weiterhin nach festen Regeln ohne KI.</p>
+    <p>Läuft Lagebild in Docker und das Modell auf demselben Rechner, lautet der Rechnername <code>host.docker.internal</code>, bei Ollama zum Beispiel <code>http://host.docker.internal:11434/v1</code>.</p></article>
+</section>
+
+<section class="page" id="page-zugang" hidden>
+  <div id="peopleBox" hidden>
+    <article class="panel pad">
+      <h2>Person einladen</h2>
+      <p class="caption">Trage die Adresse ein, mit der sich die Person bei Microsoft anmeldet. Lagebild verschickt selbst keine Mails, du bekommst danach einen fertigen Text für dein Mailprogramm.</p>
+      <form id="inviteForm" class="aiForm">
+        <label>Mailadresse<input id="iMail" type="email" required maxlength="200" autocomplete="off" placeholder="name@firma.example"></label>
+        <label>Rolle<select id="iRole"><option value="mitglied">Mitglied</option><option value="verwalter">Verwalter</option></select></label>
+        <div class="flex"><button type="submit" class="primary">Einladen</button><a class="button" id="iMailto" hidden>Einladung als Mail öffnen</a></div>
+        <p class="caption" id="iLocal" hidden>Lagebild ist bisher nur auf diesem Rechner erreichbar. Eingeladene kommen erst hinein, wenn es unter einer eigenen Adresse mit https läuft. Wie das geht, steht in der README.</p>
+      </form>
+      <p id="iError" role="alert" class="errorText"></p>
+      <dl class="terms"><dt><span class="tag plain">Mitglied</span></dt><dd>Sieht alles, auch Funde auf euren Systemen, pflegt die Watchlist und startet Abrufe.</dd>
+      <dt><span class="tag">Verwalter</span></dt><dd>Richtet zusätzlich KI, Tenable und Anmeldung ein und lädt Personen ein.</dd></dl>
+    </article>
+    <article class="panel pad"><h2>Personen</h2><p class="caption">Die Adresse zählt nur bei der ersten Anmeldung. Danach ist der Zugang fest an das Microsoft-Konto gebunden. Gäste aus anderen Organisationen bestätigst du nach ihrer ersten Anmeldung einmal. Eine Sitzung gilt zwölf Stunden.</p><div id="people"></div></article>
+  </div>
+  <article class="panel pad">
+    <h2>Anmeldung mit Microsoft Entra ID</h2>
+    <p id="lStatus"></p>
+    <details id="lSettings" open><summary>Einrichtung</summary>
+    <ol class="prose">
+      <li>Im Microsoft Entra Admin Center unter „App-Registrierungen“ eine neue Anwendung anlegen, nur für Konten in diesem Organisationsverzeichnis.</li>
+      <li>Als Umleitungs-URI die Plattform „Web“ wählen und genau diese Adresse eintragen: <code id="lRedirect"></code></li>
+      <li>Unter „Zertifikate &amp; Geheimnisse“ ein neues Clientgeheimnis anlegen und den <b>Wert</b> kopieren, nicht die Geheimnis-ID.</li>
+      <li>Die Angaben hier eintragen und dich einmal selbst anmelden. Erst wenn das klappt, ist die Anmeldung eingeschaltet und du bist Verwalter.</li>
+    </ol>
+    <p class="warning" id="lMove" hidden></p>
+    <form id="lForm" class="aiForm">
+      <label>Verzeichnis-ID (Mandant)<input id="lTenant" required maxlength="36" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000"></label>
+      <label>Anwendungs-ID (Client)<input id="lClient" required maxlength="36" autocomplete="off" spellcheck="false" placeholder="00000000-0000-0000-0000-000000000000"></label>
+      <label>Clientgeheimnis (Wert)<input id="lSecret" type="password" maxlength="500" autocomplete="new-password" spellcheck="false"></label>
+      <label id="lMailBox">Deine Mailadresse bei Microsoft<input id="lMail" type="email" maxlength="200" autocomplete="off"></label>
+      <div class="flex"><button type="submit" class="primary">Anmelden und einschalten</button><button type="button" id="lOff" hidden>Anmeldung ausschalten</button></div>
+    </form>
+    <p id="lError" role="alert" class="errorText"></p>
+    <p class="caption">Lagebild fragt bei Microsoft nur Name, Mailadresse und Kontokennung ab. Das Geheimnis liegt unverschlüsselt in einer eigenen Datei neben der Datenbank und wird nie wieder angezeigt.</p>
+    </details>
+  </article>
+</section>
+
+<section class="page" id="page-quellen" hidden>
+  <article class="panel pad"><h2>Stand je Quelle</h2><p class="caption">Neu und geändert zählen Meldungen der letzten 24 Stunden. Der automatische Abruf läuft alle 15 Minuten und fragt jede Quelle höchstens so oft ab, wie sie neue Daten veröffentlicht. „Alles aktualisieren“ fragt alle Quellen sofort ab, die das erlauben.</p><div id="sourceRows"></div></article>
+  <article class="panel pad prose"><h2>Abdeckung und Grenzen</h2>
+  <p>Das Datum einer CVE zeigt die Aufnahme in den <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener">CISA-KEV-Katalog</a>, sonst die Veröffentlichung. Die Zeiträume umfassen den heutigen UTC-Tag. Fehlende KEV-Einträge schließen eine Ausnutzung nicht aus.</p>
+  <p>Drei Bewertungen bleiben getrennt: CVSS steht für die technische Schwere, EPSS für die geschätzte Wahrscheinlichkeit einer Ausnutzung in den nächsten 30 Tagen, KEV für bestätigte Ausnutzung. Ein Strich steht für fehlende Daten.</p>
+  <p>„Kein Update dokumentiert“ heißt, dass keine der Quellen einen Verweis nennt. Ein Update kann trotzdem verfügbar sein.</p>
+  <p>Die Berichtsauswahl nutzt englische Schlagwörter in Überschriften. Themen, Branchen, Länder und Herkunft sind automatisch abgeleitet und können falsch sein.</p>
+  <h3>Zum Nachschlagen</h3>
+  <p>Nicht angebunden, aber zur Einordnung nützlich: <a href="https://konbriefing.com/en-topics/cyber-attacks-public-administration.html" target="_blank" rel="noopener">KonBriefing</a> (Angriffe auf Verwaltungen), <a href="https://www.shadowserver.org/statistics/" target="_blank" rel="noopener">Shadowserver</a> (Länderstatistiken), <a href="https://eurepoc.eu/database/" target="_blank" rel="noopener">EuRepoC</a> (dokumentierte Cybervorfälle, Datenstand März 2025) und <a href="https://radar.cloudflare.com/security/application-layer" target="_blank" rel="noopener">Cloudflare Radar</a> (Angriffsverkehr im Cloudflare-Netz).</p>
+  <p>ENISA ist nicht angebunden. Die früheren Feeds sind abgeschaltet, und es gibt keinen offiziellen Ersatz für Trends und Lageberichte.</p></article>
+</section>
+</main>
+
+<section id="kiosk" hidden aria-label="Ansicht für den Büromonitor">
+  <div class="kioskHead"><div><b>Lagebild</b><div id="kioskStamp"></div></div><time id="clock"></time><button type="button" id="kioskClose">Beenden</button></div>
+  <div class="kioskBody"><div id="kioskThreat"></div><div id="kioskMetrics" class="metrics"></div><div id="kioskList"></div></div>
+  <div class="ticker"><div class="tickerView" id="kioskTicker"></div></div>
+</section>
+
+<dialog id="detail" aria-labelledby="detailTitle" closedby="any"><form method="dialog"><button autofocus>Schließen</button></form><div id="info"></div></dialog>
+<div id="tip" role="presentation" hidden></div>
+</body>
+</html>

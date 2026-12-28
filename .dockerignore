@@ -1,0 +1,17 @@
+# Nur Programmdateien gelangen ins Image, nie die lokale Datenbank mit der Watchlist.
+*
+!app.py
+!analysis.py
+!sources.py
+!pdf.py
+!index.html
+!app.js
+!style.css
+!theme.js
+!icons
+!ki.py
+!entra.py
+!login.html
+!tenable.py
+!world.json
+!LICENSE

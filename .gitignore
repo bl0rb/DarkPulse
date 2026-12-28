@@ -1,0 +1,18 @@
+# Lokale Datenbank mit Watchlist
+*.sqlite
+*.sqlite-*
+.env
+__pycache__/
+.DS_Store
+# Zugangsdaten für KI und Tenable
+ki.json
+.ki-*
+tenable.json
+login.json
+.login.json-*
+.ki.json-*
+.tenable.json-*
+# Icon-Entwürfe, die Anwendung nutzt nur icons/
+icon-options/
+/darkpulse.png
+/darkpulse.svg
