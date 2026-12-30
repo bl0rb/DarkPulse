@@ -36,6 +36,7 @@ import sources
 import sprache
 import suche
 import tenable
+import wichtig
 
 
 class Base(unittest.TestCase):
@@ -3137,6 +3138,97 @@ class StoreTest(Base):
         before = datenbank.KEY.read_text()
         datenbank.create_key()
         self.assertEqual((datenbank.KEY.read_text(), [f.name for f in datenbank.KEY.parent.iterdir()]), (before, ['test.key']))
+
+
+class ImportanceTest(Base):
+    def report(self, title, day='2025-01-20', source='Zeitung', topic='Angriff', sector='Unbekannt', codes=(), origins=()):
+        return dict(title=title, day=day, published=day + 'T08:00:00Z', url='https://zeitung.example/' + str(abs(hash(title))), source=source, topic=topic, sector=sector, codes=list(codes), origins=list(origins), state='')
+
+    def rate(self, title, **extra):
+        return wichtig.rate([self.report(title, **extra)])
+
+    def test_points(self):
+        strong = self.rate('Cyberangriff legt Musterklinik lahm: 120.000 Patienten betroffen', sector='Gesundheitswesen', codes=['DEU'])
+        self.assertEqual((strong['area'], strong['effect'], strong['hurt'], strong['where'], strong['score'], strong['level']),
+                         ('Krankenhäuser und Gesundheit', 'Betrieb gestört', 120000, 'DEU', 100, 'sehr hoch'))
+        self.assertEqual(strong['parts'], dict(area=40, effect=35, size=10, near=15, proof=0))
+        weak = self.rate('Musterladen meldet Hackerangriff', sector='Handel')
+        self.assertEqual((weak['area'], weak['effect'], weak['score'], weak['level']), ('Wirtschaft', 'Angriff', 35, 'gering'))
+        self.assertEqual(self.rate('Hacker greifen an', codes=['DEU'], origins=['DEU'])['where'], '', 'Das Land der Täter zählt nicht')
+
+    def test_every_sector_has_an_area(self):
+        self.assertEqual(set(analysis.SECTORS) - set(wichtig.AREA_OF), {'Sonstige', 'Unbekannt'})
+        shown = (app.ROOT / 'symbole.js').read_text(encoding='utf-8')
+        rules = (app.ROOT / 'app.js').read_text(encoding='utf-8') + (app.ROOT / 'README.md').read_text(encoding='utf-8')
+        for name, points, *_ in [*wichtig.AREAS, wichtig.OTHER]:
+            self.assertTrue("'{}':[".format(name) in shown or name + ':[' in shown, name)
+            self.assertEqual(rules.count('{} {}'.format(name, points)), 2, 'Die Anzeige nennt dieselben Punkte: ' + name)
+
+    def test_areas(self):
+        for title, sector, expected in (('Landkreis Musterland: Datenpanne legt Rufbus-System lahm', 'Behörden', 'Verkehr'), ('Musterstadt Health restoring systems', 'Unbekannt', 'Krankenhäuser und Gesundheit'),
+                                        ('Hackerangriff auf Stadtwerke Musterstadt', 'Unbekannt', 'Strom, Gas und Wasser'), ('Musterladen angegriffen', 'Unbekannt', 'Sonstiges')):
+            self.assertEqual(wichtig.area(title, sector)[0], expected, title)
+
+    def test_people(self):
+        for title, expected in (('Daten von 1,7 Mio. Passagieren', 1700000), ('575 000 "Billigflieger"-Kunden', 575000), ('Breach impacts 1.1 million people', 1100000), ('240.000 Kunden', 240000),
+                                ('Fast 25,000 customers', 25000), ('575,000 passengers', 575000), ("723'000 Kunden in der Schweiz", 723000), ('1 Million Email Addresses Exposed', 1000000), ('1,1 Mrd. Nutzer', 1100000000),
+                                ('Office 365 400 million users affected', 400000000), ('1 200 Millionen Kunden', 200000000), ('1.000.000 Millionen Kunden', 10 ** 12), ('1,500 million customers', 1500000000), ('80 Millionen Dollar', 0), ('Am 20.01.2025 Kunden informiert', 0), ('Kunden', 0)):
+            self.assertEqual(wichtig.people(title), expected, title)
+
+    def test_no_disruption(self):
+        self.assertEqual(self.rate('Angriff auf Musterwerk, keine Ausfälle')['effect'], 'Angriff')
+        for title in ('Mustermarkt sperrt Kundenportal nach Cyberangriff', 'State websites down after cyberattack', 'Musterwerk stoppt nach Cyberangriff die Produktion'):
+            self.assertEqual(self.rate(title)['effect'], 'Betrieb gestört', title)
+        self.assertEqual(self.rate('Cyberangriff: Daten von 1.000 Kunden betroffen')['effect'], 'Daten gestohlen')
+        self.assertEqual(self.rate('Angriff auf Musterwerk, bislang keine Lösegeldforderung')['effect'], 'Angriff')
+
+    def test_one_entry_per_incident(self):
+        rows = wichtig.top([self.report('Cyberangriff auf Musterwerke: Betrieb gestört', '2025-01-18', 'A', codes=['DEU']), self.report('Musterwerke bestätigt Cyberangriff', '2025-01-20', 'B', codes=['DEU']),
+                            self.report('Musterwerke confirms cyberattack', '2025-01-20', 'C'), self.report('Cyberangriff auf Beispielbank: Karten gestört', '2025-01-19', 'A', sector='Finanzwesen', codes=['DEU']),
+                            self.report('Wie schützt man sich nach dem Cyberangriff auf Musterwerke?', '2025-01-21', 'D', codes=['DEU'])])
+        self.assertEqual([(r['de']['title'], r['en']['title'], r['papers'], r['confirmed'], len(r['reports'])) for r in rows],
+                         [('Musterwerke bestätigt Cyberangriff', 'Musterwerke confirms cyberattack', 3, True, 3), ('Cyberangriff auf Beispielbank: Karten gestört',) * 2 + (1, False, 1)])
+
+    def test_unrelated_incidents_stay_apart(self):
+        titles = ('Cyberangriff auf Muster AG: Mitarbeiter betroffen', 'Cyberangriff auf Beispiel GmbH: Mitarbeiter betroffen', 'Omaha-Douglas County ransomware attack', 'Datenleck bei Douglas')
+        self.assertEqual(len(wichtig.groups([self.report(t) for t in titles])), 4)
+        self.assertEqual(len(wichtig.groups([self.report('Cyberangriff auf Musterwerke', '2025-01-01'), self.report('Cyberangriff auf Musterwerke gemeldet', '2025-01-20')])), 2, 'Zu lange her')
+
+    def test_nameless_bodies(self):
+        same = [self.report('Cyberangriff in Tschechien: Innenministerium geht vom Netz', codes=['CZE']), self.report('Cyberattack on Czech Interior Ministry disrupts services', codes=['CZE'])]
+        self.assertEqual(len(wichtig.groups(same)), 1)
+        self.assertEqual(len(wichtig.groups([*same, self.report('Hackerangriff auf Innenministerium', codes=['FRA'])])), 2)
+
+    def test_guides_are_left_out(self):
+        for title in ('Warum werden Krankenhäuser zu Zielen von Hackern?', 'Rekordjahr 2025: Hacker erbeuten Milliarden', 'Datenleck: 10 Praxisfälle zu Schadenersatz', 'Five things to do before the next cyberattack', 'Weekly Recap: Breaches'):
+            self.assertTrue(wichtig.guide(title), title)
+        for title in ('Cyberangriff legt Musterklinik lahm', 'Musterwerke confirms cyberattack', 'Der Tag: Musterbahn meldet Datenleck', 'Chaos nach Cyberangriff auf Verkehrsbehörde: Wann geht es weiter?', 'Musterbank Datenleck: Wie gelangten die Daten nach außen?'):
+            self.assertFalse(wichtig.guide(title), title)
+
+    def test_overview(self):
+        items = ''.join('<item><title>Cyberangriff legt Klinik {} lahm</title><link>https://borncity.com/{}</link><pubDate>{:02d} Jan 2025 08:00:00 GMT</pubDate></item>'.format(n, n, i + 1)
+                        for i, n in enumerate(('Adorf', 'Bdorf', 'Cdorf', 'Ddorf', 'Edorf', 'Fdorf', 'Gdorf', 'Hdorf', 'Idorf', 'Jdorf', 'Kdorf', 'Ldorf')))
+        app.reports('BornCity', '<rss><channel>' + items + '</channel></rss>')
+        rows = app.overview({})['top']
+        self.assertEqual((len(rows), rows[0]['de']['title'], rows[0]['day']), (10, 'Cyberangriff legt Klinik Ldorf lahm', '2025-01-12'))
+        self.assertEqual([r['at'] for r in rows], sorted((r['at'] for r in rows), reverse=True))
+
+    def test_hostile_titles_stay_fast(self):
+        started = time.process_time()
+        for part in ('a ', 'Aa ', '1.000 ', 'daten greifen ', 'schaltet ', '"-', 'Health ', '1 200 millionen ', 'datenleck: ', 'daten betroffen '):
+            title = (part * 300)[:300]
+            wichtig.rate([self.report(title)])
+            wichtig.groups([self.report(title + str(i)) for i in range(20)])
+            wichtig.guide(title)
+        self.assertLess(time.process_time() - started, 5)
+
+
+class LayoutTest(unittest.TestCase):
+    def test_dialog_tables_keep_words_whole(self):
+        """„anywhere“ in Tabellenzellen ließe Spalten auf einen Buchstaben schrumpfen und risse Wörter auseinander."""
+        style = (app.ROOT / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('dialog th,dialog td{overflow-wrap:break-word', style)
+        self.assertIsNone(re.search(r'\bt[hd]\s*\{[^}]*overflow-wrap:anywhere', style))
 
 
 class LanguageTest(unittest.TestCase):

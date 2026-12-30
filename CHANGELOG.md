@@ -1,5 +1,11 @@
 # Änderungen
 
+## 2.0.1 (30.12.2026)
+
+- **Wichtige Meldungen auf der Startseite:** die zehn neuesten Vorfälle mit hoher Wichtigkeit, bewertet nach betroffenem Bereich (etwa Krankenhäuser, Verkehr, Wirtschaft), Folge, Zahl der Betroffenen, Nähe und Belegen.
+- **Lesbare Texte auf jeder Bildschirmgröße:** Wörter in Dialogen, Tabellen und Karten reißen nicht mehr auseinander, auf dem Handy ragt nichts mehr über den Rand.
+- Python 3.15 im Container.
+
 ## 2.0.0 (30.12.2026)
 
 Die erste veröffentlichte Version. Lagebild sammelt alle 15 Minuten Schwachstellen, Warnungen, Ransomware-Vorfälle und Presseberichte aus 27 öffentlichen Quellen, gleicht sie mit den eigenen Produkten und Lieferanten ab und zeigt, was heute zu tun ist.

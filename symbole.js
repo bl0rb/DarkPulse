@@ -56,7 +56,8 @@ const SYMBOLS={
  CVE:['schild',BLUE],Hinweis:['sirene',AMBER],Warnung:['sirene',AMBER],Bericht:['zeitung',CYAN],Meldung:['zeitung',CYAN],Vorfall:['schloss',VIOLET],Datenpanne:['leck',CYAN],Lieferant:['netz',GREEN],Auftraggeber:['haus',BLUE],Vergabe:['urkunde',GREEN],Hersteller:['wuerfel',VIOLET],System:['server',CYAN],
  Gesundheitswesen:['herz',RED],Industrie:['fabrik',AMBER],'Behörden':['saeulenhaus',BLUE],'Öffentliche Verwaltung':['saeulenhaus',BLUE],Finanzwesen:['muenzen',GREEN],'Wirtschaft und Finanzen':['muenzen',GREEN],Energie:['blitz',AMBER],'Energie und Wasser':['blitz',AMBER],
  Bildung:['hut',VIOLET],Handel:['wagen',PINK],'IT und Telekommunikation':['chip',CYAN],'Verkehr und Logistik':['laster',BLUE],'Verkehr und Post':['laster',BLUE],Dienstleistungen:['koffer',AMBER],Gastgewerbe:['tasse',PINK],'Landwirtschaft und Lebensmittel':['blatt',GREEN],
- Umwelt:['blatt',GREEN],Medien:['schirm',PINK],Sozialwesen:['gruppe',PINK],'Öffentliche Sicherheit':['stern',BLUE],Verteidigung:['winkel',GREEN],'Wohnen und Kommunales':['heim',AMBER],'Kultur und Religion':['maske',VIOLET],Sonstige:['raster',GREY],Unbekannt:['frage',GREY],
+ Umwelt:['blatt',GREEN],Medien:['schirm',PINK],Sozialwesen:['gruppe',PINK],'Öffentliche Sicherheit':['stern',BLUE],Verteidigung:['winkel',GREEN],'Wohnen und Kommunales':['heim',AMBER],'Kultur und Religion':['maske',VIOLET],Sonstige:['raster',GREY],Sonstiges:['raster',GREY],
+ 'Krankenhäuser und Gesundheit':['herz',RED],'Strom, Gas und Wasser':['blitz',AMBER],Verkehr:['laster',BLUE],'Staat und Verwaltung':['saeulenhaus',BLUE],'Banken und Versicherungen':['muenzen',GREEN],'IT und Telefon':['chip',CYAN],'Schulen und Forschung':['hut',VIOLET],Wirtschaft:['fabrik',AMBER],Unbekannt:['frage',GREY],
  kritisch:['flamme',RED],hoch:['sirene',AMBER],mittel:['sirene',BLUE],niedrig:['sirene',GREY],'ohne Stufe':['sirene',GREY],
  critical:['flamme',RED],kev:['auge',AMBER],updates:['update',GREEN],new:['funke',CYAN]
 }
