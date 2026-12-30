@@ -1,6 +1,10 @@
 # Lokale Datenbank mit Watchlist
 *.sqlite
 *.sqlite-*
+*.sqlite.neu
+# Schlüssel der Datenbank und Umgebung für den Start ohne Docker
+*.key
+.venv/
 .env
 __pycache__/
 .DS_Store

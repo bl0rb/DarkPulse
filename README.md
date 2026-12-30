@@ -1,54 +1,160 @@
 # DarkPulse · Lagebild
 
-Deutschsprachiger Überblick für die tägliche IT-Sicherheitsarbeit, lokal betrieben, auf Wunsch mit Anmeldung über Microsoft Entra ID. Lagebild sammelt CVEs, bestätigte Ausnutzung, Herstellerhinweise, Ransomware-Meldungen und Presseberichte der letzten 30 Tage und gleicht sie mit den eigenen Produkten ab.
+[![PR CI](https://github.com/bl0rb/DarkPulse/actions/workflows/pr-ci.yml/badge.svg?branch=main)](https://github.com/bl0rb/DarkPulse/actions/workflows/pr-ci.yml)
+[![Release](https://img.shields.io/github/v/release/bl0rb/DarkPulse?label=Release)](https://github.com/bl0rb/DarkPulse/releases/latest)
+[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-blue)](LICENSE)
+
+**Die Sicherheitslage auf einen Blick. Auf dem eigenen Server, auf Deutsch und Englisch.**
+
+Morgens um acht: Eine neue Lücke macht Schlagzeilen, ein Lieferant ist gehackt worden, und die Leitung fragt: „Betrifft uns das?“ Die Antwort steckt in 27 verschiedenen Quellen. Oder in Lagebild.
+
+Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und ausgenutzte Schwachstellen, Warnungen von Herstellern und Behörden, Ransomware-Vorfälle und Presseberichte. Es gleicht sie mit euren Produkten und Lieferanten ab und zeigt, was heute zu tun ist, mit Beleg und Link zur Quelle.
+
+![Startseite mit Bedrohungsstufe, Kennzahlen und Weltkarte](docs/bilder/startseite.jpg)
+
+## Warum Lagebild?
+
+| Die Frage | Die Antwort |
+| --- | --- |
+| **„Wie ernst ist es gerade?“** | Eine Bedrohungsstufe mit offengelegter Berechnung. Getrennt davon steht, ob ihr selbst betroffen seid. |
+| **„Betrifft uns das?“** | Eure Produkte und Versionen werden mit jeder Meldung abgeglichen, auf Wunsch auch die Systeme aus dem Tenable Security Center. |
+| **„Wurde ein Lieferant angegriffen?“** | Eure eigene Lieferantenliste wird beobachtet. Dazu zeigen rund 59.000 öffentliche IT-Vergaben, wer an wem hängt. |
+| **„Was machen wir heute zuerst?“** | Die dringendsten Updates, sortiert nach bestätigter Ausnutzung statt nur nach Punktzahl. |
+| **„Kann ich das der Leitung schicken?“** | Ein Klick, ein PDF. Eine Kurzfassung für die Geschäftsführung, eine Fassung mit Einzelheiten für die IT. |
+
+**Was es besonders macht**
+
+- **Eure Daten bleiben bei euch.** Keine Cloud, kein Konto bei einem Anbieter, keine Nutzungsstatistik. Watchlist und Lieferanten liegen verschlüsselt auf dem eigenen Server.
+- **Belege statt Bauchgefühl.** Was nur die Täter behaupten, ist als unbestätigt gekennzeichnet. Jede Meldung führt zur Quelle.
+- **In Minuten startklar.** Ein Befehl, ein Container. Keine Schlüssel für die Datenquellen nötig, die letzten 30 Tage lädt Lagebild selbst nach.
+- **Für alle lesbar.** Die Leitung versteht die Startseite ohne Fachwissen. Die IT kommt von dort bis zur einzelnen Schwachstelle und zum Update.
+- **KI nur, wenn ihr wollt.** Zusammenfassungen laufen über ein Modell eurer Wahl, auch über ein eigenes. Stufe, Briefing und PDF entstehen ohne KI.
+
+| | |
+| --- | --- |
+| **Lieferketten** | **Weltkarte** |
+| ![Betroffener Lieferant mit seinen Auftraggebern und deren weiteren Lieferanten](docs/bilder/lieferkette.jpg) | ![Weltkarte der Vorfälle mit Verlauf je Tag](docs/bilder/weltkarte.jpg) |
+| Wer hängt an einem betroffenen Lieferanten? Rund 59.000 öffentliche IT-Vergaben, nach Branche und Land. | Vorfälle nach Land und Tag. Ein Klick schlüsselt weiter auf, bis zum einzelnen Fall. |
+| **Statistik seit 1999** | **Volltextsuche** |
+| ![Schwachstellen je Jahr nach Schwere](docs/bilder/statistik.jpg) | ![Suchergebnisse mit markierten Fundstellen](docs/bilder/suche.jpg) |
+| Über 434.000 Schwachstellen nach Jahr, Schwere, Hersteller und Art. | Ein Feld für alles, findet auch Wortteile. |
+
+<sub>Die Firmen und Einrichtungen im Bild der Lieferketten sind erfunden, die Produkte auf der Startseite Beispiele. Die übrigen Zahlen stammen aus öffentlichen Quellen, Stand Dezember 2026.</sub>
+
+**Was es nicht ist:** kein Virenscanner und kein Ersatz für ein Sicherheitsteam. Lagebild zeigt, was öffentlich bekannt ist und was ihr hinterlegt habt. „Kein Treffer“ heißt nicht „sicher“.
+
+> **In English:** Lagebild is a self-hosted security dashboard. Every 15 minutes it collects vulnerabilities, confirmed exploitation, vendor and government advisories, ransomware incidents and news from 27 public sources, and matches them with your own products and suppliers. The interface is available in German and English. Start it with `docker compose up -d`, then open <http://127.0.0.1:64411>.
+
+**Inhalt:** [Warum Lagebild?](#warum-lagebild) · [Start mit Docker](#start-mit-docker) · [Nutzung](#nutzung) · [Funktionen](#funktionen) · [Datenquellen](#datenquellen) · [Sicherheit](#sicherheit) · [Entwicklung](#entwicklung)
 
 ## Start mit Docker
 
 ```bash
-docker compose up -d --build
+git clone https://github.com/bl0rb/DarkPulse.git
+cd DarkPulse
+docker compose up -d
 ```
 
-Danach <http://127.0.0.1:64411> öffnen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). **Alles aktualisieren** startet einen Abruf sofort.
+Docker lädt das fertige Image aus dem [neuesten Release](https://github.com/bl0rb/DarkPulse/releases/latest), für Intel, AMD und ARM.
+
+Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). **Alles aktualisieren** oder ein Klick auf den Kreis neben der Überschrift startet einen Abruf sofort. Der Kreis zeigt je Bereich einen Ring und je Quelle ein Stück, Rot steht für einen Fehler.
 
 | Aufgabe | Befehl |
 | --- | --- |
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
-| Neue Programmversion | `docker compose up -d --build` |
+| Neue Programmversion | `git pull`, dann `docker compose pull && docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=2.0.0 docker compose up -d` |
+| Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
-| Daten samt Watchlist sichern | `docker compose cp lagebild:/data/aktuell.sqlite sicherung.sqlite` (vorher `docker compose stop`) |
+| Daten samt Watchlist sichern | `docker compose stop`, dann `docker compose cp lagebild:/data/aktuell.sqlite sicherung.sqlite` |
+| **Schlüssel der Datenbank sichern** (einmal) | `docker compose cp lagebild:/schluessel/datenbank.key lagebild.key` |
+| Admin-Passwort vergessen | `docker compose exec lagebild python app.py passwort` |
 
-Alle Daten liegen im Volume `lagebild_daten`. `docker compose down -v` löscht es samt Watchlist.
+Alle Daten liegen verschlüsselt im Volume `lagebild_daten`, der Schlüssel getrennt davon in `lagebild_schluessel`. Ohne den Schlüssel ist auch eine Sicherung nicht lesbar, deshalb gehört er einmal an einen anderen Ort, etwa in den Passwortmanager. `docker compose down -v` löscht beides samt Watchlist.
 
-### Vorhandene Datenbank übernehmen
+### Datenbank übernehmen oder Sicherung zurückspielen
+
+Anhalten und alte Nebendateien entfernen, sonst beschädigen sie die zurückgespielte Datenbank:
 
 ```bash
-docker compose create --build
-docker compose cp aktuell.sqlite lagebild:/data/aktuell.sqlite
-docker compose run --rm --user root --cap-add CHOWN --entrypoint chown lagebild lagebild:lagebild /data/aktuell.sqlite
+docker compose down
+docker compose run --rm --entrypoint sh lagebild -c 'rm -f /data/aktuell.sqlite-wal /data/aktuell.sqlite-shm'
+docker compose create
+docker compose cp sicherung.sqlite lagebild:/data/aktuell.sqlite
+```
+
+Stammt die Datenbank aus einer verschlüsselten Sicherung, gehört auch ihr Schlüssel dazu:
+
+```bash
+docker compose cp lagebild.key lagebild:/schluessel/datenbank.key
+```
+
+Danach den Besitzer setzen und starten:
+
+```bash
+docker compose run --rm --user root --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint chown lagebild -R lagebild:lagebild /data /schluessel
 docker compose up -d
 ```
 
+Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lagebild beim Start selbst. Passt der Schlüssel nicht zur Datenbank, startet Lagebild nicht und ändert nichts.
+
 ## Start ohne Docker
 
-`Start.command` doppelklicken oder `python3 app.py` ausführen. Nötig sind Python 3.9 oder neuer und `curl`, weitere Pakete nicht. Die Daten liegen dann in `aktuell.sqlite` im Projektordner.
+`Start.command` doppelklicken. Nötig sind Python 3.9 oder neuer und `curl`. Beim ersten Mal richtet das Skript im Ordner `.venv` das Paket für die Verschlüsselung ein und braucht dafür Internet. Die Daten liegen dann in `aktuell.sqlite` im Projektordner, der Schlüssel in `~/.lagebild/datenbank.key`. Passwort vergessen: `./Start.command passwort`.
+
+## Nutzung
+
+### In fünf Minuten eingerichtet
+
+1. **Starten:** `docker compose up -d`, dann <http://127.0.0.1:64411> öffnen, das Admin-Konto anlegen und den ersten Abruf abwarten.
+2. **Eigene Produkte eintragen:** Unter **Watchlist** Hersteller, Produkt und Version angeben. Ohne Version bleibt jeder Treffer „nicht prüfbar“, bei Windows zählt die Buildnummer aus `winver`.
+3. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen. Die Auswahl gilt auch für die Startseite.
+4. **Auf Wunsch verbinden:** Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
+
+### Was man wo findet
+
+| Frage | Seite |
+| --- | --- |
+| Wie ernst ist die Lage, was ist jetzt zu tun? | **Übersicht** |
+| Was hat sich seit gestern geändert, was steht im Bericht? | **Briefing**, auch als PDF für die Leitung oder die IT |
+| Sind wir betroffen? | **Watchlist**, mit Tenable auch **Eigene Systeme** |
+| Ist einer unserer Lieferanten betroffen, und wer noch? | **Lieferketten** |
+| Welche Schwachstellen und Meldungen gibt es zu einem Thema? | **Meldungen** oder das Suchfeld |
+| Welche Gruppen greifen welche Branchen an? | **Ransomware** |
+| Wie entwickelt sich das über Jahre? | **Auswertung** |
+
+### Gut zu wissen
+
+- `/` springt ins Suchfeld, auf jeder Seite.
+- Fast alles ist anklickbar: Karten, Länder, Säulen, Balken und die Karten im Kettenbild.
+- **Farbig hinterlegt** heißt neu. Beim Überfahren gilt der Eintrag als gelesen.
+- **Unbestätigte Behauptung** heißt: Nur die Täter sagen das. Erst ein Medienbericht oder eine Bestätigung macht daraus einen belegten Vorfall.
+- **Design** wechselt zwischen sechs Varianten und schaltet Animationen ab. **Vollbild** ist für den Monitor im Büro.
+
+![Dieselbe Startseite im Design Prism](docs/bilder/design-prism.jpg)
 
 ## Funktionen
 
-- **Übersicht:** Einstieg mit Weltkarte und Säulen der Angriffe je Tag. Ein Klick auf Land oder Säule schlüsselt weiter auf: Gruppen, Branchen, Länder, einzelne Vorfälle, von dort in Radar oder Meldungen. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen. Darunter Bedrohungsstufe mit offengelegter Berechnung, vier Kennzahlen zur Watchlist, Nachrichtenticker, Security Briefing und „Was ist neu?“ für die letzten 24 Stunden
+- **Übersicht:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
+- **Briefing:** relevante Änderungen, Beobachtungspunkte und priorisierte Updates nach festen Regeln, „Was ist neu?“ für die letzten 24 Stunden, Nachrichtenticker und die offengelegte Berechnung der Bedrohungsstufe
 - **Meldungen:** CVEs, Sicherheitshinweise und Berichte mit Filtern für CVSS, EPSS, KEV, Patch-Status, Branche, Land und Watchlist, dazu Weltkarte mit drei Ebenen und Zeitregler. Der Zeitraum lässt sich auf **Heute**, **Gestern** oder einen einzelnen Tag stellen, auch per Klick in den Tagesverlauf
 - **Ransomware:** gebündelte Vorfälle nach Gruppe, Branche und Land mit Belegstatus, mit derselben Zeitraumauswahl
 - **Tenable:** Abgleich mit dem eigenen Tenable Security Center: welche Systeme betroffen sind, wie dringend es ist, was ein Angreifer erreichen könnte und was zu tun ist
-- **Auswertung:** Heatmap, Hersteller-Ranking, Datenpannen und Zero-Day-Tracker mit Belegen
+- **Unsere Lieferanten:** eigene Liste mit offenen Meldungen, siehe [Unsere Lieferanten](#unsere-lieferanten)
+- **Lieferketten:** wer bei welchem IT-Lieferanten Aufträge vergeben hat, wer davon gerade als Opfer genannt wird und wer sonst noch an ihm hängt
+- **Watchlist:** Abgleich mit den eigenen Produkten und Versionen, dazu eine Suchliste mit rund 22.000 Herstellern
+- **Auswertung:** Statistik seit 1999, Heatmap, Hersteller-Ranking, Datenpannen und Zero-Day-Tracker mit Belegen
 - **KI:** optionale Zusammenfassungen über einen eigenen OpenAI-kompatiblen Endpunkt
 - **Design:** Icon, Farben und Formen in sechs Varianten: Flux, Eclipse, Strix (Voreinstellung), Signal, Prism und Klassisch. Die Auswahl gilt je Browser
 - **PDF-Export:** Kurzfassung für die Geschäftsführung und technische Übersicht für die IT-Leitung
-- **Vollbild:** Ansicht für den Büromonitor, aktualisiert die Anzeige jede Minute. Mit eingeschalteter Anmeldung ist dort alle zwölf Stunden eine neue Anmeldung nötig
+- **Deutsch und Englisch:** Die Auswahl steht oben rechts und auf der Anmeldeseite. „Auto“ richtet sich nach dem Browser: Steht dort Deutsch vor Englisch, ist die Oberfläche deutsch, bei allen anderen Sprachen englisch. Auch die PDFs folgen der Auswahl. Schlagzeilen, Hinweise der Behörden und KI-Texte bleiben in ihrer Sprache
+- **Vollbild:** Ansicht für den Büromonitor, aktualisiert die Anzeige jede Minute. Alle zwölf Stunden ist dort eine neue Anmeldung nötig
 
 ### Automatischer Abruf
 
-Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at und Have I Been Pwned stündlich, NVD und Microsoft alle zwei Stunden, EPSS und die CERT-EU-Analysen alle vier Stunden. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
+Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, die deutsche Nachrichtensuche, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at, CERT-FR, NHS England und Have I Been Pwned stündlich, NVD, Microsoft und AWS alle zwei Stunden, BornCity stündlich, EPSS, CERT@VDE, CISA ICS Medical und die CERT-EU-Analysen alle vier Stunden, TED zweimal täglich. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
 
 „Neu“ und „Geändert“ bleiben 24 Stunden stehen.
 
@@ -59,10 +165,52 @@ Auf der Seite **KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen u
 - Nach jedem Abruf entsteht je Seite ein neuer Text, wenn sich deren Daten geändert haben. Das sind bis zu fünf Anfragen alle 15 Minuten.
 - Gesendet werden Zählwerte, Überschriften, Schwachstellen, bekannte Datenpannen und Ransomware-Statistiken aus öffentlichen Quellen. **Angaben aus der Watchlist gehen nur mit, wenn das ausdrücklich eingeschaltet ist.** Namen, die nur auf Leak-Seiten stehen, gehen nie mit.
 - Wer einen fremden Dienst nutzt, gibt Inhalte der Quellen an ihn weiter. Dafür gelten deren Bedingungen aus der Tabelle unten.
-- Der Schlüssel liegt unverschlüsselt in `ki.json` neben der Datenbank, lesbar nur für den Besitzer. Lagebild sendet ihn nur an die eingetragene Adresse. Er gehört nicht zur Datensicherung mit `aktuell.sqlite`.
+- Der Schlüssel liegt in der verschlüsselten Datenbank. Lagebild sendet ihn nur an die eingetragene Adresse und zeigt ihn nie wieder an.
 - KI-Texte sind gekennzeichnet und können Fehler enthalten. Antworten mit CVE-Nummern, die nicht in den Daten stehen, werden verworfen. Bedrohungsstufe, Briefing, Kennzahlen und PDF entstehen ohne KI.
 
+### Neues und Symbole
+
+Jede Kategorie hat ein eigenes Symbol, der Name steht immer daneben. Meldungen aus den letzten 24 Stunden sind farbig hinterlegt, bis du sie überfährst oder öffnest. Das merkt sich der Browser, „Alles gelesen“ räumt die ganze Liste auf.
+
+### Volltextsuche
+
+Das Suchfeld oben (Taste `/`) durchsucht alles auf einmal: Schwachstellen mit Beschreibung, Warnungen, Meldungen, Vorfälle, Datenpannen, Hersteller und Produkte, Lieferanten, Auftraggeber, Vergaben, die eigenen Lieferanten und die eigenen Systeme. Sie findet auch Teile von Wörtern, ganze Wörter stehen vorn.
+
+- Mehrere Wörter müssen alle vorkommen, `"in Anführungszeichen"` bleibt zusammen, `-wort` schließt aus.
+- Von Medienberichten ist nur die Überschrift durchsuchbar, die Artikel speichert Lagebild nicht.
+- Der Index liegt in `suche.sqlite` im Datenordner und braucht rund 250 MB. Er lässt sich jederzeit löschen und entsteht beim nächsten Start neu.
+
+### Statistik seit 1999
+
+„Auswertung“ beginnt mit allen CVEs seit 1999: Anzahl und Schwere je Jahr, die häufigsten Hersteller und Schwachstellenarten und wie viele davon im KEV-Katalog stehen. Ein Klick auf ein Jahr oder einen Hersteller grenzt ein. Die Zahlen liegen als `statistik.json.gz` bei und entstehen zusammen mit der Herstellerliste.
+
+### Unsere Lieferanten
+
+Oben auf der Seite **Lieferketten** steht eure eigene Liste. Lagebild meldet, wenn eine dieser Firmen in einem Vorfall genannt wird, auch auf der Startseite.
+
+- **Eintragen:** einzeln mit „Lieferant hinzufügen“, per Klick auf der Karte eines öffentlichen Lieferanten oder als ganze Tabelle mit „Aus Excel einfügen“. Eine Spalte mit Firmennamen genügt. Vor dem Übernehmen zeigt eine Vorschau, was neu, geändert, ähnlich oder fehlerhaft ist. Leere Zellen löschen nichts. `.xlsx`-Dateien liest Lagebild nicht, die Zellen lassen sich aber direkt aus Excel einfügen.
+- **Zuordnen:** Lagebild schlägt passende Firmen aus den öffentlichen Vergaben vor, entscheidet aber nie selbst. Ohne Vorschlag beobachtet es Name und Webseite.
+- **Offene Meldungen** bleiben stehen, bis jemand „Geklärt“ oder „Falsche Firma“ wählt, auch wenn die Nachricht älter als 30 Tage ist. Kommt nach dem Klären etwas Neues, erscheint ein neuer Eintrag. Reine Behauptungen der Täter sind als solche gekennzeichnet.
+- **Keine Bewertung:** Es gibt bewusst keine Risikopunkte. „Keine offene Meldung“ heißt nicht, dass bei der Firma nichts war.
+- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank. Sie geht weder an die KI noch in Briefing, PDF, Vollbild oder Suchindex, und Lagebild fragt dafür nichts im Internet ab. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt.
+- **Rechte:** Eintragen und klären darf jeder Angemeldete. Eine Tabelle einfügen, speichern oder die ganze Liste löschen darf nur ein Verwalter.
+
+### Lieferketten
+
+Die Seite zeigt, wer bei welchem IT-Lieferanten Aufträge vergeben hat, wer dieselben Auftraggeber noch beliefert und wer davon gerade als Opfer genannt wird. Branche und Land sind wählbar. Grundlage sind Vergabebekanntmachungen des EU-Portals [TED](https://ted.europa.eu/) seit 2018: alle Branchen in Deutschland, Österreich und der Schweiz, im übrigen Europa das Gesundheitswesen. Sie liegen als `lieferketten.json.gz` bei, neue holt Lagebild zweimal täglich.
+
+- Eine Vergabe belegt einen Vertrag zu diesem Zeitpunkt, nicht die heutige Nutzung. Aufträge unter der EU-Schwelle und private Einkäufe fehlen.
+- „Aktuell“ sind Beziehungen mit einer Vergabe in den letzten vier Jahren, so lange laufen Rahmenverträge meist. Ältere sind mit „Früher“ gekennzeichnet.
+- Firmen, die nur als Unterauftragnehmer genannt sind, findet die Suche.
+- Vorfälle werden über den Namen zugeordnet. „Unbestätigte Behauptung“ heißt, dass es nur die Täter sagen.
+- Gesellschaften eines Konzerns sind zusammengefasst, die Originalnamen stehen beim Eintrag.
+- Berichtigt ein Auftraggeber seine Bekanntmachung, zählt nur die neue Fassung.
+- Bei gemeinsamen Vergaben über Landesgrenzen zählt das Land des ersten Auftraggebers.
+- Zum Neuerzeugen: Jahresarchive von [TED](https://data.europa.eu/data/datasets/ted-csv) in einen Ordner laden und `.venv/bin/python lieferanten.py ORDNER` starten.
+
 ### Watchlist
+
+Unter „Bekannte Hersteller“ lassen sich rund 22.000 Hersteller mit 89.000 Produkten durchsuchen, auch kombiniert wie „cisco asa“. Die Liste stammt aus allen CVEs seit 1999 (NVD) und liegt als `hersteller.json.gz` bei. Hersteller mit nur einer CVE fehlen darin, neue kommen aus den laufenden Abrufen dazu. Zum Auffrischen genügt `.venv/bin/python hersteller.py ORDNER`, danach das Image neu bauen. Das Skript lädt einmalig rund 260 MB in den angegebenen Ordner.
 
 | Befund | Bedeutung |
 | --- | --- |
@@ -74,30 +222,32 @@ Auf der Seite **KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen u
 
 Bei Windows ist die Version der vollständige Build mit Revision, zum Beispiel `10.0.20348.2966` oder `20348.2966` aus `winver`. Der Build allein sagt nichts über den Patchstand.
 
+### Admin-Konto
+
+Beim ersten Öffnen legst du Name und Passwort fest, mindestens 12 Zeichen. Das Passwort steht nur als Prüfwert (PBKDF2, 600.000 Runden) in der Datenbank und lässt sich unter **Zugang** ändern. Nach fünf Fehlversuchen verlangt Lagebild Pausen von bis zu 30 Sekunden. Browser, die schon einmal angemeldet waren, zählen getrennt, damit Fremde den Admin nicht ausbremsen. Eine Sitzung gilt zwölf Stunden.
+
+Ist Lagebild auch für andere Rechner erreichbar, verlangt die Einrichtung zusätzlich einen Code. Er steht im Protokoll: `docker compose logs lagebild`.
+
 ### Anmeldung mit Microsoft Entra ID
 
-Ohne Einrichtung gibt es keine Anmeldung: Wer die Adresse erreicht, sieht und ändert alles. Mit Anmeldung kommen nur eingeladene Personen hinein.
+Damit kommen weitere Personen hinein, aber nur eingeladene. Das Admin-Konto bleibt daneben immer gültig.
 
 1. Im [Microsoft Entra Admin Center](https://entra.microsoft.com/) unter **App-Registrierungen** eine Anwendung anlegen, nur für Konten in diesem Organisationsverzeichnis.
 2. Umleitungs-URI der Plattform **Web** eintragen. Lagebild zeigt sie unter **Zugang** an, lokal ist es `http://localhost:64411/login/antwort`. Ohne https erlaubt Microsoft nur `localhost`, nicht `127.0.0.1`.
-3. Unter **Zertifikate & Geheimnisse** ein Clientgeheimnis anlegen und den **Wert** kopieren. Das Ablaufdatum notieren: Danach kommt niemand mehr hinein, bis ein neues eingetragen ist.
-4. In Lagebild unter **Zugang** Mandanten-ID, Anwendungs-ID, Geheimnis und die eigene Mailadresse eintragen und sich anmelden. Erst wenn das gelingt, ist die Anmeldung eingeschaltet.
+3. Unter **Zertifikate & Geheimnisse** ein Clientgeheimnis anlegen und den **Wert** kopieren. Das Ablaufdatum notieren: Danach kommt nur noch das Admin-Konto hinein, bis ein neues eingetragen ist.
+4. In Lagebild unter **Zugang** Mandanten-ID, Anwendungs-ID, Geheimnis und die eigene Mailadresse eintragen und sich anmelden. Erst wenn das gelingt, ist die Anmeldung mit Microsoft eingeschaltet.
 5. Weitere Personen mit ihrer Mailadresse einladen. Lagebild verschickt keine Mails, sondern öffnet einen fertigen Text im eigenen Mailprogramm.
 
 | Rolle | Rechte |
 | --- | --- |
-| Mitglied | sieht alles, auch Funde auf eigenen Systemen, pflegt die Watchlist, startet Abrufe |
+| Mitglied | sieht alles, auch Funde auf eigenen Systemen, pflegt die Watchlist und die eigenen Lieferanten, startet Abrufe |
 | Verwalter | richtet zusätzlich KI, Tenable und Anmeldung ein, lädt Personen ein und entfernt sie |
 
 - Die Mailadresse zählt nur bei der ersten Anmeldung. Danach ist der Zugang an die Objekt-ID des Kontos gebunden, weil Adressen sich ändern und neu vergeben werden können.
 - Gäste aus anderen Organisationen müssen in eurem Entra als Gast angelegt sein. Ein Verwalter bestätigt sie nach der ersten Anmeldung einmal.
 - Einladungen gelten für den Mandanten, in dem sie ausgesprochen wurden. Wird Lagebild für einen anderen eingerichtet, beginnt die Liste neu.
 - Eine Sitzung gilt zwölf Stunden. Wer in Lagebild entfernt wird, ist sofort draußen. Wird nur das Konto in Entra gesperrt, endet der Zugang spätestens mit der laufenden Sitzung.
-- Ist die Anmeldung nicht mehr möglich, etwa wegen eines abgelaufenen Geheimnisses, schaltet dieser Befehl sie auf dem Rechner mit dem Container ab. Danach ist Lagebild bis zur erneuten Einrichtung offen, die Liste der Personen bleibt erhalten:
-
-```bash
-docker compose exec lagebild rm /data/login.json
-```
+- Ist die Anmeldung nicht mehr möglich, etwa wegen eines abgelaufenen Geheimnisses, trägt der Admin unter **Zugang** ein neues ein. Die Liste der Personen bleibt erhalten.
 
 ### Zugriff von anderen Rechnern
 
@@ -111,13 +261,13 @@ lagebild.firma.example {
 
 Im Proxy sollte zusätzlich die Zahl der Aufrufe von `/login` je Absender begrenzt sein, damit niemand mit massenhaften Versuchen die Anmeldung anderer ausbremst.
 
-Den Namen freigeben, die passende Umleitungs-URI `https://lagebild.firma.example/login/antwort` in Entra ergänzen und die Anmeldung **vorher** lokal einrichten, sonst steht Lagebild offen im Netz:
+Den Namen freigeben, die passende Umleitungs-URI `https://lagebild.firma.example/login/antwort` in Entra ergänzen:
 
 ```bash
 LAGEBILD_PUBLIC_HOST=lagebild.firma.example docker compose up -d
 ```
 
-Dauerhaft gehört die Variable in eine Datei `.env` neben `compose.yaml`.
+Dauerhaft gehört die Variable in eine Datei `.env` neben `compose.yaml`. Ohne https ist die Anmeldung nur über `localhost` und `127.0.0.1` möglich, weil das Passwort sonst lesbar durchs Netz ginge. Wer in `compose.yaml` das `127.0.0.1` vor dem Port entfernt, entfernt dort auch `LAGEBILD_NUR_LOKAL`.
 
 ### Abgleich mit Tenable Security Center
 
@@ -136,12 +286,12 @@ Für den eigenen Server im Netz (Security Center, früher Tenable.sc, ab Version
 - Der Abgleich läuft stündlich, bei **Alles aktualisieren** und sobald eine gefundene CVE neu als dringend gilt.
 - Ältere Schwachstellen außerhalb des KEV-Katalogs bleiben im Security Center. Akzeptierte Risiken und Funde ohne CVE, etwa ein veraltetes Betriebssystem, sind nicht enthalten.
 - Kein Eintrag heißt nicht „sicher“: Tenable findet nur, was gescannt wird und wofür es eine Prüfung gibt.
-- Findet Tenable auf einem eigenen System eine Schwachstelle, die CISA in den letzten 30 Tagen in den Katalog aufgenommen hat, hebt das die Bedrohungsstufe auf mindestens Hoch.
-- Schlüssel liegen in `tenable.json`, Systemnamen, IP-Adressen und Funde in der Datenbank, beides unverschlüsselt. Damit gehören sie auch zur Datensicherung mit `aktuell.sqlite`. An die KI gehen sie nie. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
+- Findet Tenable auf einem eigenen System eine Schwachstelle aus dem CISA-Katalog, steht die eigene Betroffenheit auf „Sofort handeln“. Bei einem Abgleich, der älter als drei Tage ist, bleibt der letzte Befund mit Datum stehen.
+- Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. An die KI gehen sie nie. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
 
 ### Bedrohungsstufe
 
-Die Stufe ist ein gewichteter Mittelwert aus sechs Faktoren mit je 0 bis 100 Punkten. Die Regeln stehen in `analysis.threat`, geprüfte Beispiele in `test_lagebild.ThreatTest`.
+Die Stufe beschreibt die **weltweite Lage**. Sie ist ein gewichteter Mittelwert aus fünf Faktoren mit je 0 bis 100 Punkten. Die Regeln stehen in `analysis.threat`, geprüfte Beispiele in `test_lagebild.ThreatTest`.
 
 | Faktor | Gewicht | Punkte |
 | --- | --- | --- |
@@ -150,13 +300,16 @@ Die Stufe ist ein gewichteter Mittelwert aus sechs Faktoren mit je 0 bis 100 Pun
 | Ransomware-Vorfälle | 25 | Vergleich mit den 23 Tagen davor |
 | Berichte über Angriffe und Ausnutzung | 15 | Vergleich mit den 23 Tagen davor |
 | Kritische CVEs | 10 | Vergleich mit den 23 Tagen davor |
-| Eigene Watchlist, falls gefüllt | 40 | 100, wenn ein eingesetztes Produkt nachweislich ausgenutzt wird |
 
-Niedrig unter 30, Erhöht ab 30, Hoch ab 55, Kritisch ab 75. Fehlen aktuelle Daten für mehr als 30 % der Gewichtung oder der KEV-Katalog, lautet die Stufe „Unbekannt“. Ein nachweislich betroffenes und ausgenutztes Produkt hebt sie auf mindestens Hoch, ebenso ein entsprechender Fund von Tenable. Die Schwellen sind gesetzt und nicht statistisch hergeleitet.
+Niedrig unter 30, Erhöht ab 30, Hoch ab 55, Kritisch ab 75. Fehlen aktuelle Daten für mehr als 30 % der Gewichtung oder der KEV-Katalog, lautet die Stufe „Unbekannt“. Die Schwellen sind gesetzt und nicht statistisch hergeleitet. Fällt eine Nachrichten- oder Ransomware-Quelle länger als drei Tage aus, zählt sie im Wochenvergleich in beiden Zeiträumen nicht mit, und die Anzeige weist darauf hin.
+
+Getrennt davon steht die **eigene Betroffenheit** aus Watchlist und Tenable, Regeln in `analysis.exposure`: „Sofort handeln“ bei nachweislich ausgenutzten Lücken in eigenen Produkten oder Systemen, „Prüfen“ bei möglichen oder kritischen Treffern und bei allem, was sich nicht prüfen ließ, etwa fehlenden Versionen oder einem Tenable-Abgleich, der älter als drei Tage ist. „Kein Treffer“ gilt nur für das, was hinterlegt oder gescannt ist.
+
+Berichte, die nur aus der deutschen Nachrichtensuche stammen, zählen erst mit, wenn sie 30 Tage lang gelaufen ist. Google liefert rückwirkend vor allem frische Meldungen, das sähe sonst wie eine Angriffswelle aus. Als Land zählt auch ein Ort oder der Sitz einer bekannten Firma in der Überschrift. Weil eine eigene Suche deutschsprachige Medien erfasst, erscheinen Deutschland, Österreich und die Schweiz häufiger. Das ist kein Vergleich der Gefährdung.
 
 ## Datenquellen
 
-Geprüft am 28.12.2026. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nur Angaben aus dem 30-Tage-Fenster gespeichert, bei Berichten nur Überschrift, Datum und Link.
+Geprüft am 29.12.2026. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nur Angaben aus dem 30-Tage-Fenster gespeichert, bei Berichten nur Überschrift, Datum und Link.
 
 | Quelle | Nutzen | Bedingungen |
 | --- | --- | --- |
@@ -171,12 +324,19 @@ Geprüft am 28.12.2026. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nu
 | [BSI / CERT-Bund](https://wid.cert-bund.de/) | Deutschsprachige Warnungen | Nichtkommerziell, keine Spiegelung. Der Feed reicht nur wenige Tage zurück |
 | [CERT-EU](https://cert.europa.eu/) | Europäische Warnungen | CC BY 4.0 |
 | [CERT.at](https://www.cert.at/de/services/feeds/) | Österreichische Warnungen und Tagesbericht | Auf der Seite der Feeds ist keine Lizenz genannt |
+| [CERT-FR](https://www.cert.cyber.gouv.fr/) | Französische Warnungen und Hinweise mit CVE-Nummern. Überschrift und Zusammenfassung werden nach festen Regeln auf Deutsch gebildet | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/), Quelle und Datum nennen |
+| [CERT@VDE](https://certvde.com/de/advisories/) | Warnungen zu Industrieanlagen und Steuerungen, CVE und Updates aus CSAF | Keine ausdrückliche Lizenz gefunden, die Dokumente sind mit TLP:WHITE gekennzeichnet |
+| [AWS](https://aws.amazon.com/security/security-bulletins/) | Warnungen zu Amazon Web Services. Gespeichert werden nur Titel, CVE-Nummern und Link | Nur Eigengebrauch, keine Übernahme der Texte |
+| [NHS England](https://digital.nhs.uk/cyber-alerts) | Britische Warnungen für das Gesundheitswesen, nur aus dem Feed | [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/), „Information from NHS England, licenced under the current version of the Open Government Licence“ |
 | [CERT-EU Analysen](https://cert.europa.eu/publications/threat-intelligence/) | Monatliche Lageberichte und Leitfäden | CC BY 4.0 |
+| [TED](https://ted.europa.eu/) | IT-Vergaben öffentlicher Auftraggeber | Frei nachnutzbar, Website CC BY 4.0 |
+| [BornCity](https://borncity.com/blog/) | Deutschsprachige Meldungen zu Sicherheitsvorfällen | Urheberrechtlich geschützt, nur Überschrift und Link |
+| [CISA ICS Medical](https://www.cisa.gov/news-events/cybersecurity-advisories) | Warnungen zu Medizingeräten | Gemeinfrei (US-Behörde) |
 | [Have I Been Pwned](https://haveibeenpwned.com/) | Datenpannen nach Aufnahme in den Katalog, ohne Personenbezug | CC BY 4.0, Quellenangabe mit Link |
 | [SANS ISC](https://isc.sans.edu/) | Technische Analysen | CC BY-NC-SA 4.0, **nur nichtkommerziell** |
 | [Ransomware.live](https://www.ransomware.live/) | Leak-Beobachtung | **Nur nichtkommerziell**, Quellenangabe Pflicht, höchstens ein Abruf in 30 Minuten |
 | [RansomLook](https://www.ransomlook.io/) | Leak-Beobachtung | CC BY 4.0 |
-| BleepingComputer, The Hacker News, Google News | Berichte | Überschrift und Link |
+| BleepingComputer, The Hacker News, Google News (englisch und deutsch) | Berichte | Überschrift und Link |
 
 **ENISA** ist nicht angebunden: Die früheren Feeds liefern 404, und für Trends und Lageberichte gibt es keinen offiziellen maschinenlesbaren Ersatz.
 
@@ -190,12 +350,14 @@ Geprüft und nicht angebunden:
 | CIRCL Vulnerability-Lookup, OSV | Überschneiden sich weitgehend mit NVD, CVE List und GitHub Advisories |
 | Debian Security Tracker | Sinnvoll für den Patch-Stand von Debian-Systemen, braucht aber einen Paketabgleich, den die Watchlist noch nicht kennt |
 
-Wer Lagebild im Unternehmen einsetzt, sollte die Bedingungen von Ransomware.live, BSI, Fortinet und SANS ISC vorab klären. Einzelne Quellen lassen sich durch Entfernen aus `SOURCES` in `app.py` abschalten.
+Wer Lagebild im Unternehmen einsetzt, sollte die Bedingungen von Ransomware.live, BSI, Fortinet, AWS und SANS ISC vorab klären. Einzelne Quellen lassen sich durch Entfernen aus `SOURCES` in `app.py` abschalten.
 
 ## Sicherheit
 
-- Ohne eingerichtete Anmeldung ist Lagebild für jeden offen, der die Adresse erreicht. Der Container ist deshalb nur über `127.0.0.1` erreichbar und nimmt nur freigegebene Hostnamen an.
-- Mit Anmeldung liegen das Geheimnis in `login.json` und die Sitzungen nur als Prüfsumme in der Datenbank. Ist `login.json` beschädigt, bleibt der Zugang gesperrt.
+- Ohne Anmeldung zeigt Lagebild nur die Anmeldeseite. Der Container ist nur über `127.0.0.1` erreichbar und nimmt nur freigegebene Hostnamen an.
+- Datenbank und Suchindex sind als Ganzes mit AES-256 verschlüsselt ([SQLCipher](https://www.zetetic.net/sqlcipher/)), samt den Zugangsdaten für KI, Tenable und Microsoft. Passwort und Sitzungen stehen dort nur als Prüfwert.
+- Das schützt Sicherungen, kopierte Dateien und ausgebaute Datenträger, solange der Schlüssel nicht dabei ist. Es schützt nicht vor jemandem, der den laufenden Rechner oder Docker beherrscht: Lagebild startet ohne Eingabe und muss den Schlüssel deshalb selbst lesen können. Dagegen hilft zusätzlich die Festplattenverschlüsselung des Rechners.
+- Die Suchbegriffe, Einmalcodes und Passwörter erscheinen nicht im Protokoll.
 - Für andere Rechner einen Reverse-Proxy mit https verwenden, siehe [Zugriff von anderen Rechnern](#zugriff-von-anderen-rechnern).
 - Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne zusätzliche Rechte.
 - Links auf Leak-Seiten, Magnet-Links und Screenshots werden beim Einlesen verworfen.
@@ -205,15 +367,25 @@ Wer Lagebild im Unternehmen einsetzt, sollte die Bedingungen von Ransomware.live
 | --- | --- | --- |
 | `LAGEBILD_HOST`, `LAGEBILD_PORT` | `127.0.0.1`, `64411` | Adresse des Servers |
 | `LAGEBILD_DATA` | Projektordner, im Container `/data` | Ordner der Datenbank |
+| `LAGEBILD_KEY_FILE` | `~/.lagebild/datenbank.key`, im Container `/schluessel/datenbank.key` | Schlüssel der Datenbank, auch als Docker-Secret möglich (64 Zeichen, 0 bis 9 und a bis f) |
+| `LAGEBILD_NUR_LOKAL` | leer, mit Docker Compose `1` | `1` bestätigt, dass der Port nur auf diesem Rechner offen ist. Sonst braucht die Einrichtung den Code aus dem Protokoll |
 | `LAGEBILD_PUBLIC_HOST` | leer, nur mit Docker Compose | Zusätzlich freigegebener Name für den Zugriff über einen Reverse-Proxy |
 | `LAGEBILD_ALLOWED_HOSTS` | `127.0.0.1:Port,localhost:Port` | Freigegebene Hostnamen |
 | `LAGEBILD_INTERVAL` | `15` | Minuten zwischen zwei automatischen Abrufen, `0` schaltet sie ab |
+| `LAGEBILD_VERSION` | `latest`, nur mit Docker Compose | Version des Images |
 | `LAGEBILD_BROWSER` | `1`, im Container `0` | Browser beim Start öffnen |
 
 ## Entwicklung
 
 ```bash
-python3 -m unittest
+python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only-binary :all: -r requirements.txt
+.venv/bin/python -m unittest
 ```
 
-`app.py` enthält Datenbank, Abruf und Webserver, `sources.py` die Parser, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `style.css`, `app.js` und `theme.js`. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.14, das JavaScript und den Start des Containers. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64 und veröffentlicht das Release.
+
+`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole und ihre Farben) und `theme.js`. Bewegung steckt in `animateIn` (app.js) und im Abschnitt „Bewegung“ von `style.css`. Sie lässt sich im Dialog „Design“ abschalten und entfällt, wenn das System weniger Bewegung wünscht. Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
+
+---
+
+Eine Entwicklung von [WerkWorks](https://werkworks.de).

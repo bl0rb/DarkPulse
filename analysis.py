@@ -6,11 +6,22 @@ from collections import Counter, defaultdict
 from datetime import date
 from functools import lru_cache
 
+import deutsch
+
 # --- Watchlist ------------------------------------------------------------
 
 VENDOR_ALIASES = [{'vmware', 'broadcom', 'vmware by broadcom'}, {'hp', 'hpe', 'hewlett packard enterprise', 'hewlett packard enterprise hpe'},
                   {'palo alto', 'palo alto networks', 'paloaltonetworks'}, {'citrix', 'cloud software group', 'netscaler'},
-                  {'proxmox', 'proxmox server solutions'}, {'red hat', 'redhat'}, {'check point', 'checkpoint'}, {'f5', 'f5 networks'}]
+                  {'proxmox', 'proxmox server solutions'}, {'red hat', 'redhat'}, {'check point', 'checkpoint', 'check point software technologies'}, {'f5', 'f5 networks'},
+                  {'juniper', 'juniper networks'}, {'aruba networks', 'arubanetworks'}, {'notepad++', 'notepad plus plus'},
+                  {'hcl', 'hcl software', 'hcltech', 'hcltechsw'}, {'unisoc', 'unisoc shanghai technologies'}, {'epson', 'seiko epson'}, {'rexroth', 'bosch rexroth'},
+                  {'tenda', 'shenzhen tenda technology'}, {'iconics', 'mitsubishi electric iconics digital solutions'}]
+# Firmen, die nur zufällig gleich heißen, sobald Leerzeichen fehlen. Fox-IT baut Datendioden, Foxit PDF-Programme.
+APART = {'fox it'}
+# Schreibweisen desselben Herstellers aus der mitgelieferten Liste, siehe learn().
+SPELLINGS, JOINED, KNOWN = {}, {}, {}
+# Eigene Sparten: Wer sie nennt, meint nicht den ganzen Konzern.
+BRANCHES = {'hitachi vantara', 'vmware tanzu', 'ibm merge healthcare', 'quest kace', 'samsung mobile'}
 # Zusätze, die ein Produkt nicht zu einem anderen machen. Alles andere bleibt ein „möglicher Treffer“.
 NEUTRAL = {'software', 'server', 'core', 'installation', 'edition', 'standard', 'enterprise', 'version', 'for', 'x64', 'x86',
            'arm64', 'based', 'systems', 'system', 'os', 'r2', 'lts', 'ltsc', 'the', 'and', 'firmware'}
@@ -22,7 +33,7 @@ PRODUCT_NAMES = [('linux kernel', 'linux'), ('esxi', 'esx'), ('diskstation manag
 
 @lru_cache(maxsize=200000)
 def norm(value):
-    value = unicodedata.normalize('NFKD', str(value or '')).encode('ascii', 'ignore').decode().lower()
+    value = unicodedata.normalize('NFKD', re.sub('[™®©]', '', str(value or '').replace('ß', 'ss'))).encode('ascii', 'ignore').decode().lower()
     return ' '.join(re.findall(r'[a-z0-9+#]+', value))
 
 
@@ -39,17 +50,65 @@ def has(needle, haystack):
     return bool(needle) and ' ' + needle + ' ' in ' ' + haystack + ' '
 
 
+def joined(name):
+    """„d link“ und „dlink“ sind dieselbe Firma."""
+    return name if name in APART else name.replace(' ', '')
+
+
+def learn(groups):
+    """Schreibweisen je Hersteller übernehmen. Namen, die zu mehreren Einträgen passen, sagen nichts aus und bleiben außen vor."""
+    SPELLINGS.clear()
+    JOINED.clear()
+    KNOWN.clear()
+    double = set()
+    for number, names in enumerate(groups):
+        for name in names:
+            if KNOWN.setdefault(name, number) != number:
+                double.add(name)
+    for number, names in enumerate(groups):
+        clear = frozenset(n for n in names if n not in double)
+        for name in clear:
+            SPELLINGS[name] = frozenset({name}) if name in BRANCHES else clear
+            JOINED.setdefault(joined(name), SPELLINGS[name])
+    vendor_names.cache_clear()
+    own_name.cache_clear()
+
+
+@lru_cache(maxsize=2000)
 def vendor_names(vendor):
     """Schreibweisen des Herstellers, auch ohne Rechtsform: „Fortinet Inc.“ findet „Fortinet“."""
     names = {norm(vendor), ' '.join(w for w in norm(vendor).split() if w not in LEGAL) or norm(vendor)}
-    return names | {alias for group in VENDOR_ALIASES if names & group for alias in group}
+    names |= {n[4:] for n in names if n.startswith('the ')}
+    names |= {alias for group in VENDOR_ALIASES if names & group for alias in group}
+    return names.union(*(SPELLINGS.get(n) or JOINED.get(joined(n), ()) for n in names))
 
 
 def vendor_key(vendor):
     """Gemeinsamer Schlüssel für Schreibweisen desselben Herstellers."""
     name = norm(vendor)
-    name = next((min(g, key=len) for g in VENDOR_ALIASES if name in g), name)
-    return ' '.join(w for w in name.split() if w not in LEGAL) or name
+    short = ' '.join(w for w in name.split() if w not in LEGAL) or name
+    return next((min(g, key=lambda n: (len(n), n)) for g in VENDOR_ALIASES if name in g or short in g), short)
+
+
+def initials_of(short, name):
+    """Ist „ASA“ die Abkürzung des Namens davor? „(CP200)“ oder „(Business)“ bezeichnen dagegen eine eigene Ausführung mit eigenen Versionen."""
+    if short in ('RHOAI', 'ZCS') or re.fullmatch(r'GDR|CU ?\d+', short):
+        return True
+    starts = iter(re.findall(r'\b\w|(?<=[a-z])[A-Z]', name))
+    return short.isalpha() and all(any(s.upper() == letter for s in starts) for letter in short.upper())
+
+
+def product_core(name):
+    """„Adaptive Security Appliance (ASA) Software“ und „dir-816_firmware“ auf den eigentlichen Namen kürzen."""
+    name = ' '.join(name.replace('_', ' ').split())
+    while True:
+        short = re.sub(r'\s*\([^()]*(?i:installation)\)$|(?<=\S\s)(?i:firmware|software)$', '', name).strip(' ,;')
+        extra = re.fullmatch(r'(.*\w)\s*\(([A-Z][\w-]{1,9})\)', short)
+        if extra and initials_of(extra[2], extra[1]):
+            short = extra[1]
+        if short == name or not norm(short):
+            return name
+        name = short
 
 
 def version(value):
@@ -256,9 +315,33 @@ def wanted_product(watch):
     return 'linux' if wanted == 'kernel' and norm(watch['vendor']) == 'linux' else wanted
 
 
+@lru_cache(maxsize=50000)
+def own_name(vendor):
+    """Hersteller eines Datensatzes: Namen und Namensteile, eigene Schreibweisen und ob er einen eigenen Eintrag in der Liste hat."""
+    name = re.sub(r'^the ', '', norm(vendor))
+    # „Liquid Web / StellarWP“, „Becton, Dickinson and Company (BD)“, „CyberArk Software, a Palo Alto Networks Company“
+    parts = re.split(r'\s*/\s*|[()]|, an? (?=.* company)|\b(?:a )?(?:subsidiary|division) of\b|\bby\b', str(vendor), flags=re.I)
+    parts = [name] + [p for p in (re.sub(r'^the ', '', norm(p)) for p in parts[1:]) if p]
+    return parts, joined(name), tuple(sorted(vendor_names(vendor), key=len, reverse=True)), name in KNOWN or vendor_key(vendor) in KNOWN
+
+
 def vendor_hit(watch, vendor, product):
-    vendor, product = norm(vendor), norm(product)
-    return any(has(n, vendor) or has(n, product) for n in vendor_names(watch['vendor']))
+    names, product = vendor_names(watch['vendor']), norm(product)
+    parts, whole, own, known = own_name(vendor)
+    if not parts[0]:
+        return any(has(n, product) for n in names)
+    if any((p + ' ').startswith(n + ' ') for p in parts for n in names) or any(joined(n) == whole for n in names):
+        return True
+    # „Tomcat“ im Herstellerfeld soll „Apache Tomcat“ finden, „NVIDIA“ aber nicht „Enterprise Linux for NVIDIA“ von Red Hat.
+    rest = next((product[len(o) + 1:] for o in own if product.startswith(o + ' ')), product)
+    rest = rest[9:] if rest.startswith('build of ') else rest  # „Red Hat build of Keycloak“
+    if any((text + ' ').startswith(n + ' ') for text in {product, rest} for n in names):
+        return True
+    # Steuerungen von WAGO, Beckhoff und anderen laufen mit CODESYS, gemeldet wird die Lücke dort.
+    if parts[0].startswith('codesys') and any(has(n, product) for n in names):
+        return True
+    # „Digital“ steckt auch in „Western Digital“. Ist das ein eigener bekannter Hersteller, zählt die Wortfolge nicht.
+    return not known and any(has(n, parts[0]) for n in names)
 
 
 def match_product(watch, vendor, product, data):
@@ -270,7 +353,7 @@ def match_product(watch, vendor, product, data):
         return 'moeglich', 'Nur der Hersteller ist hinterlegt'
     # „Adaptive Security Appliance (ASA) Software“ ist genau das Produkt „ASA“.
     short = any(norm_product(s) == wanted for s in re.findall(r'\(([^()]+)\)', product))
-    vendor, product = norm(vendor), norm_product(product)
+    original, vendor, product = product, norm(vendor), norm_product(product)
     if not has_product(wanted, vendor + ' ' + product, names):
         return None
     value = watch['version']
@@ -286,7 +369,8 @@ def match_product(watch, vendor, product, data):
     if wanted.startswith('windows') and build and mine and len(mine) > 2 and mine[:3] != version(build[1]) and mine[2] >= 10000:
         return 'nicht', 'Betrifft eine andere Windows-Ausgabe (Build {})'.format(build[1])
     state, reason = check_version(data, value)
-    rest = [t for t in (' ' + product + ' ').replace(' ' + wanted + ' ', ' ', 1).split()
+    core = norm_product(product_core(original))  # „(ASA)“ hinter dem Namen macht kein anderes Produkt daraus.
+    rest = [t for t in (' ' + core + ' ').replace(' ' + wanted + ' ', ' ', 1).split()
             if t not in NEUTRAL and not t.isdigit() and not re.fullmatch(r'\d\dh[12]', t) and not any(t in n.split() for n in names) and t not in wanted.split()]
     if state == 'bestaetigt' and rest and not short:
         return 'moeglich', 'Ähnliches Produkt „{}“ in betroffener Version'.format(product)
@@ -317,7 +401,8 @@ def combine(results):
 
 SECTOR_WORDS = [
     ('Behörden', r'government|department of|state agenc\w+|ministry|city of|unemployment|states? declare'),
-    ('Gesundheitswesen', r'hospitals?|health\s?care|healthcare|health (?:system|provider|plan|network|insurer)|medical|clinics?|patients?|pharma\w*|dental|hipaa'),
+    ('Gesundheitswesen', r'hospitals?|health\s?care|healthcare|health (?:system|provider|plan|network|insurer)|medical|clinics?|patients?|pharma\w*|dental|hipaa|'
+                         r'krankenhaus\w*|krankenhäuser\w*|klinik\w*|universitätsklinik\w*|patienten\w*|gesundheits\w*|arztprax\w*|apotheken?|krankenkassen?|gematik|telematikinfrastruktur'),
     ('Finanzwesen', r'banks?|banking|financial|insurance|insurers?|credit union|fintech|payments?|crypto (?:exchange|firm|platform)|lenders?'),
     ('Energie', r'energy|power grid|utilit(?:y|ies)|oil|gas (?:company|operator|pipeline)|pipelines?|nuclear|electric(?:ity)?|water (?:system|utility|plant)s?'),
     ('Behörden', r'government|city of|county|ministry|municipal\w*|state agenc\w+|federal|police|sheriff|courts?|parliament|military|army|navy|agency|council|public sector|states? declare'),
@@ -333,7 +418,10 @@ SECTORS = ['Gesundheitswesen', 'Industrie', 'Behörden', 'Finanzwesen', 'Energie
 
 
 def sector(title):
-    return next((name for name, pattern in SECTOR_PATTERNS if pattern.search(title)), 'Unbekannt')
+    home = deutsch.firm(title)
+    if home and not deutsch.NAMESAKE.search(title):
+        return home[1]
+    return deutsch.german(title) and (deutsch.sector(title) or deutsch.brand(title)) or next((name for name, pattern in SECTOR_PATTERNS if pattern.search(title)), 'Unbekannt')
 
 
 ORIGIN_AFTER = re.compile(r'\s*(?:-|–)?\s*(?:state[- ])?(?:linked|backed|aligned|nexus|sponsored|affiliated|based|government|state|speaking|'
@@ -350,7 +438,10 @@ def origins(title, patterns):
 
 LEGAL = {'inc', 'llc', 'ltd', 'limited', 'gmbh', 'ag', 'kg', 'co', 'corp', 'corporation', 'company', 'plc', 'sa', 'spa', 'srl', 'bv', 'nv',
          'ab', 'as', 'oy', 'pty', 'group', 'holding', 'holdings', 'the', 'se', 'sas', 'lp', 'llp', 'pvt', 'private'}
-CONFIRMS = re.compile(r'\b(?:confirm(?:s|ed)?|disclos(?:es|ed)|admits?|acknowledg(?:es|ed)|officials? sa(?:y|id)|bestätigt)\b', re.I)
+CONFIRMS = re.compile(r'\b(?:confirm(?:s|ed)?|disclos(?:es|ed)|admits?|acknowledg(?:es|ed)|officials? sa(?:y|id)|bestätig(?:t|en|te|ten)|räumt .{0,60}\bein(?=\s*(?:$|[^\w\s]|und\b))|gibt .{0,60}\bzu(?=\s*(?:$|[^\w\s]|und\b)))\b', re.I)
+# Dementi, offene Bestätigung und Bekennerschreiben. „Kundendaten nicht betroffen“ nach Komma oder Doppelpunkt ist kein Dementi.
+DENIES = re.compile(r'\bnicht (?:\w+ ){0,2}bestätig|\bbestätig(?:t|en|te|ten)\b[^:;,–]{0,60}\bnicht(?=\s*(?:$|[:;,.–]))|'
+                    r'(?:gruppe|gang|bande|hacker|erpresser|täter)(?: [A-Z]\w+)? bestätig', re.I)
 COMMON = set('ransomware attack attacks cyberattack cyberattacks cyber cybersecurity breach data hackers hacker hacked gang gangs group system '
              'systems network services service company city county state states national security threat report news new center university '
              'school schools hospital health department police court district public over after hit from with says said claims'.split())
@@ -376,6 +467,8 @@ def _proper_nouns(titles):
     """Eigennamen aus Überschriften im Fließtextstil. In durchgehend großgeschriebenen Titeln sind sie nicht erkennbar."""
     proper = set()
     for title in titles:
+        if deutsch.german(title):
+            continue  # Dort beginnt jedes Hauptwort groß, siehe deutsch.subject().
         words = re.findall(r"[A-Za-z][\w'’&.-]*", title)
         if len(words) < 4 or sum(w[0].isupper() for w in words) > .7 * len(words):
             continue
@@ -395,9 +488,10 @@ def _same_owner(claim, incident):
 def _named(incident, title):
     """Kurze Namen wie „USPS“ oder „Roche“ nur als Eigennamen im Originaltext suchen, nie als gewöhnliches Wort."""
     words = re.findall(r"[A-Za-z][\w&]*", unicodedata.normalize('NFKD', title).encode('ascii', 'ignore').decode())
-    if len(words) < 4 or sum(w[0].isupper() for w in words) > .7 * len(words):
+    german = deutsch.german(title)
+    if not german and (len(words) < 4 or sum(w[0].isupper() for w in words) > .7 * len(words)):
         return False
-    return any(w[0].isupper() and w.lower() in incident['short'] and (i or w.isupper() or w.lower() in incident['labels'])
+    return any(w[0].isupper() and w.lower() in incident['short'] and (i and not german or w.isupper() or w.lower() in incident['labels'])
                for i, w in enumerate(words))
 
 
@@ -419,7 +513,8 @@ def bundle(claims, reports, excluded=frozenset()):
         for k in keys:
             if k[1] and found not in index[k]:
                 index[k].append(found)
-        label = c['domain'].split('.')[0]
+        host = c['domain'].split('.')
+        label = host[0] if all(len(p) <= 3 for p in host[1:-1]) else ''
         for word in {victim_key(c['victim']), label if label in victim_key(c['victim']).split() else ''}:
             if 4 <= len(word) < 7 and ' ' not in word and word not in COMMON and word not in excluded:
                 found['short'].add(word)
@@ -433,7 +528,7 @@ def bundle(claims, reports, excluded=frozenset()):
         found['state'] = max(found['state'], c.get('state') or '')
         if c['press'] and found['status'] == 'behauptet':
             found['status'] = 'berichtet'
-        found['sources'].append(dict(name=c['source'], url=c['url'], day=c['discovered'][:10], group=c['grp'], press=c['press']))
+        found['sources'].append(dict(id=c['id'], name=c['source'], url=c['url'], day=c['discovered'][:10], group=c['grp'], press=c['press']))
 
     # Nur unterscheidbare Namen in Überschriften suchen, sonst passt „Target“ auf alles.
     first_word, short = defaultdict(list), []
@@ -445,26 +540,34 @@ def bundle(claims, reports, excluded=frozenset()):
             short.append(i)
     loose = []
     for r in reports:
+        if r['topic'] == 'Ausnutzung':
+            continue
         title = norm(r['title'])
         near = lambda i: _days(i['day'], r['day']) <= 21
         hit = next((i for w in title.split() for i in first_word.get(w, []) if has(i['key'], title) and near(i)), None) or \
             next((i for i in short if near(i) and _named(i, r['title'])), None)
         if hit:
             _attach(hit, r)
-        elif r['topic'] == 'Ransomware':
-            loose.append(r)
+        elif r['topic'] == 'Ransomware' and r.get('subject') != '':
+            loose.append(r)  # Deutsche Überschriften ohne erkennbares Opfer sind meist Ratgeber und Statistiken.
 
     proper = _proper_nouns(r['title'] for r in reports) - set(excluded)
     clusters = []
     for r in sorted(loose, key=lambda r: (r['day'], r['title'])):
         names = set(norm(r['title']).split()) & proper
-        hit = next((c for c in clusters if names & c['names'] and _days(c['incident']['day'], r['day']) <= 10), None)
+        if r.get('subject'):
+            names = _telling(r['subject'], excluded)
+        # Ein deutscher Bericht nennt das Opfer, der englische nur den ganzen Namen im Satz.
+        text, phrase = norm(r['title']), _phrase(r['subject']) if r.get('subject') else ''
+        hit = next((c for c in clusters if (names & c['names'] or phrase and any(has(phrase, t) for t in c['foreign']) or not phrase and any(has(p, text) for p in c['phrases']))
+                    and _days(c['incident']['day'], r['day']) <= 10), None)
         if hit is None:
-            hit = dict(names=set(), incident=dict(victim=r['title'], day=r['day'], first=r['day'], groups=[], sector='Unbekannt', country='',
+            hit = dict(names=set(), foreign=set(), phrases=set(), incident=dict(victim=r['title'], day=r['day'], first=r['day'], groups=[], sector='Unbekannt', country='',
                                                   status='berichtet', state='', sources=[], reports=[], headline=True))
             clusters.append(hit)
             incidents.append(hit['incident'])
         hit['names'] |= names
+        hit['phrases' if phrase else 'foreign'].add(phrase or text)
         _attach(hit['incident'], r)
     for i in incidents:
         for field in ('key', 'short', 'labels'):
@@ -478,6 +581,22 @@ def bundle(claims, reports, excluded=frozenset()):
     return sorted(incidents, key=lambda i: (i['day'], i['status'] != 'behauptet', i['victim']), reverse=True)
 
 
+def _phrase(subject):
+    words = [w for w in subject.split() if not deutsch.KIND.fullmatch(w) and not deutsch.sector(w)]
+    name = norm(' '.join(words))
+    return name if len(name) >= 5 and name not in COMMON else ''
+
+
+def _telling(subject, excluded):
+    words = {norm(w) for w in re.split(r'[\s-]+', subject) if not deutsch.KIND.fullmatch(w) and not deutsch.sector(w)}
+    return {w for w in words if len(w) >= 4 and w not in COMMON and w not in excluded} or {norm(subject)}
+
+
+def confirms(title):
+    """Spricht die Überschrift von einer Bestätigung? Ein Dementi oder das Bekenntnis der Täter ist keine."""
+    return bool(CONFIRMS.search(title) and not DENIES.search(title))
+
+
 def _attach(incident, report):
     incident['reports'].append(dict({k: report[k] for k in ('title', 'url', 'source', 'day', 'codes')}, origins=report.get('origins', [])))
     incident['state'] = max(incident['state'], report.get('state') or '')
@@ -485,7 +604,7 @@ def _attach(incident, report):
     incident['first'] = min(incident['first'], report['day'])
     if incident['sector'] == 'Unbekannt':
         incident['sector'] = report['sector']
-    if CONFIRMS.search(report['title']):
+    if confirms(report['title']):
         incident['status'] = 'bestaetigt'
     elif incident['status'] == 'behauptet':
         incident['status'] = 'berichtet'
@@ -506,10 +625,10 @@ def _relative(recent, before, days_before):
 
 
 def threat(f):
-    """Stufe aus offengelegten Faktoren. f enthält Zählwerte und je Faktor, ob die Quelle aktuell ist."""
+    """Weltweite Lage aus offengelegten Faktoren. f enthält Zählwerte und je Faktor, ob die Quelle aktuell ist. Eigene Produkte zählen nicht mit, siehe exposure."""
     number = lambda n: '{:,}'.format(n).replace(',', '.')
     times = lambda r: '{:.1f}'.format(r).replace('.', ',') + '-fache des Wochenschnitts davor'
-    factors = []
+    factors, missing = [], f.get('missing', {})
 
     def add(key, name, weight, score, value, rule, fresh):
         factors.append(dict(key=key, name=name, weight=weight, score=score if fresh else None,
@@ -526,21 +645,16 @@ def threat(f):
         score, ratio = _relative(recent, before, 23)
         add(key, name, weight, score, '{} {} in 7 Tagen, das {}'.format(number(recent), unit, times(ratio)) if ratio is not None else
             '{} {} in 7 Tagen, kein Vergleichszeitraum'.format(number(recent), unit),
-            'Vergleich mit den 23 Tagen davor: gleich viel 30, doppelt so viel 80 Punkte', f['fresh'][key])
+            'Vergleich mit den 23 Tagen davor: gleich viel 30, doppelt so viel 80 Punkte'+('. {} Artikel nur aus der deutschen Suche zählen erst mit, wenn sie 30 Tage läuft'.format(
+                number(f['news_skipped'])) if key == 'news' and f.get('news_skipped') else '')
+            +('. Ohne {}, dort fehlen aktuelle Daten'.format(', '.join(missing[key])) if missing.get(key) else ''), f['fresh'][key])
     base = sum(x['weight'] for x in factors)
     covered = sum(x['weight'] for x in factors if x['score'] is not None)
-    w = f['watch']
-    if w['entries']:
-        score = 100 if w['kev_confirmed'] else 75 if w['kev_possible'] else 60 if w['critical_confirmed'] else 40 if w['critical_possible'] else 0
-        value = ('{kev_confirmed} bestätigte und {kev_possible} mögliche Treffer im KEV-Katalog, '
-                 '{critical_confirmed} bestätigte und {critical_possible} mögliche kritische CVEs').format(**w)
-        add('watch', 'Eigene Watchlist', 40, score, value,
-            'KEV bestätigt 100, KEV möglich 75, kritisch bestätigt 60, kritisch möglich 40 Punkte', f['fresh']['kev'] and f['fresh']['critical'])
     used = [x for x in factors if x['score'] is not None]
     total = sum(x['weight'] for x in used)
     for x in factors:
         x['share'] = round(x['weight'] * x['score'] / total, 1) if x['score'] is not None and total else None
-    result = dict(factors=factors, coverage=round(100 * covered / base), score=None, level='Unbekannt', step=0)
+    result = dict(factors=factors, partial=any(missing.values()), coverage=round(100 * covered / base), score=None, level='Unbekannt', step=0)
     if covered / base < MIN_COVERAGE or not f['fresh']['kev']:
         result['reason'] = 'Zu wenige aktuelle Daten für eine Einstufung. Es liegen {} % der Gewichtung vor, nötig sind {} % und ein aktueller KEV-Katalog.'.format(
             result['coverage'], round(MIN_COVERAGE * 100))
@@ -550,13 +664,37 @@ def threat(f):
     top = sorted(used, key=lambda x: -x['share'])[:2]
     result['reason'] = 'Größter Einfluss: ' + '; '.join('{} ({})'.format(x['name'], x['value']) for x in top if x['share']) + '.' \
         if any(x['share'] for x in top) else 'Kein Faktor ist auffällig.'
-    if w['kev_confirmed'] and f['fresh']['kev'] and result['step'] < 3:
-        result.update(level='Hoch', step=3)
-        result['reason'] = 'Mindeststufe Hoch, weil ein eingesetztes Produkt nachweislich betroffen ist und ausgenutzt wird. ' + result['reason']
-    elif f.get('scan_kev') and result['step'] < 3:
-        result.update(level='Hoch', step=3)
-        result['reason'] = 'Mindeststufe Hoch, weil Tenable auf eigenen Systemen Schwachstellen gefunden hat, die CISA in den letzten 30 Tagen als ausgenutzt bestätigt hat. ' + result['reason']
     return result
+
+
+def exposure(o):
+    """Eigene Betroffenheit nach festen Regeln, unabhängig von der weltweiten Lage. parts sind einzelne Sätze, der wichtigste zuerst.
+
+    „Kein Treffer“ gibt es nur, wenn wirklich geprüft wurde. Was sich nicht prüfen ließ, steht immer dabei.
+    """
+    if not o['entries'] and not o['scan']:
+        return dict(step=0, level='Nicht geprüft', parts=['Es sind keine Produkte hinterlegt und Tenable ist nicht verbunden.'])
+    urgent, check, gaps = [], [], []
+    if o['kev_confirmed'] or o['kev_possible']:
+        (urgent if o['kev_confirmed'] else check).append('Ausgenutzte Schwachstellen in euren Produkten: {} bestätigt, {} möglich.'.format(o['kev_confirmed'], o['kev_possible']))
+    if o['scan_kev']:
+        urgent.append('Ausgenutzte Schwachstellen auf eigenen Systemen laut Tenable: {}.'.format(o['scan_kev']))
+    if o['critical_confirmed'] or o['critical_possible']:
+        check.append('Kritische Schwachstellen in euren Produkten: {} bestätigt, {} möglich.'.format(o['critical_confirmed'], o['critical_possible']))
+    if o['scan'] and not o['scan_ok']:
+        gaps.append('Tenable hat noch keine Daten geliefert.')
+    elif o['scan'] and o['scan_stale']:
+        gaps.append('Der letzte Abgleich mit Tenable ist vom {} und muss erneuert werden.'.format('.'.join(reversed(o['scan_ok'][:10].split('-')))))
+    elif o['scan'] and not o['scan_cves']:
+        gaps.append('Tenable liefert keine CVEs.')
+    if not o['current']:
+        gaps.append('Die CVE-Daten sind älter als 3 Tage.')
+    if o['unversioned']:
+        gaps.append('Einträge ohne prüfbare Version: {} von {}.'.format(o['unversioned'], o['entries']))
+    if urgent or check or gaps:
+        return dict(step=3 if urgent else 2, level='Sofort handeln' if urgent else 'Prüfen', parts=urgent+check+gaps)
+    return dict(step=1, level='Kein Treffer', parts=['Kein dringender Treffer bei den hinterlegten Produkten.' if o['entries'] else 'Kein dringender Treffer laut Tenable.',
+                                                     'Was nicht hinterlegt oder nicht gescannt ist, wurde nicht geprüft.'])
 
 
 # --- Hersteller -----------------------------------------------------------

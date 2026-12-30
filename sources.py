@@ -25,10 +25,13 @@ NO_FIX = re.compile(r'\bno (?:\w+ )?(?:fix|patch|update|solution|workaround)|not
 
 
 def text(value, limit=600):
-    value = html.unescape(str(value or ''))
-    value = re.sub(r'<(?:script|style)\b.*?</(?:script|style)\s*>', ' ', value, flags=re.I | re.S)
+    value = re.sub('[\ud800-\udfff]', '', html.unescape(str(value or '')))  # Halbe Zeichen ließen sich nicht speichern.
+    # Gesucht wird nur bis zum letzten schließenden Zeichen. So bleibt der Aufwand auch bei kaputten Texten klein.
+    end = max((m.end() for m in re.finditer(r'</(?:script|style)\s*>', value, re.I)), default=0)
+    value = re.sub(r'<(?:script|style)\b.*?</(?:script|style)\s*>', ' ', value[:end], flags=re.I | re.S) + value[end:]
     for _ in range(2):  # Manche Feeds kodieren HTML doppelt.
-        value = html.unescape(re.sub(r'</?[a-zA-Z!][^>]*>', ' ', value))
+        end = value.rfind('>') + 1
+        value = html.unescape(re.sub(r'</?[a-zA-Z!][^>]*>', ' ', value[:end]) + value[end:])
     value = ' '.join(value.split())
     return value if len(value) <= limit else value[:limit - 1].rstrip() + '…'
 
@@ -45,7 +48,7 @@ def https(url):
         host, _ = parsed.hostname or '', parsed.port
     except ValueError:
         return ''
-    if parsed.scheme != 'https' or not re.fullmatch(r'[a-z0-9_.-]+', host) or _is_onion(host) or re.search(r'[\s<>"]', url):
+    if parsed.scheme != 'https' or not re.fullmatch(r'[a-z0-9_.-]+', host) or _is_onion(host) or re.search('[\\s<>"\ud800-\udfff]', url):
         return ''
     return url
 
@@ -295,6 +298,146 @@ def cert_at(raw):
     if not result:
         raise ValueError('Leere Antwort von CERT.at')
     return result
+
+
+# --- Weitere Behörden und Hersteller --------------------------------------
+
+EXPLOITED = re.compile(r"actively exploited|under active exploitation|exploited in the wild|activement exploit|exploitation active", re.I)
+
+
+def exploited(ids, *values):
+    """CVEs, zu denen ein Satz ausdrücklich aktive Ausnutzung meldet. Nennt der Satz keine, zählt er nur bei einem Hinweis mit einer einzigen CVE.
+
+    CERT-FR führt bestätigte Fälle auch als Tabellenzeile „Exploitation | Datum | Beleg“.
+    """
+    found = set()
+    # Umbrochene Sätze gehören zusammen, Tabellenzeilen und Absätze nicht.
+    lines = [text(line, 20000) for v in values for line in re.sub(r'\r?\n(?!\s*(?:[|*#-]|\n))', ' ', str(v or '')[:200000]).splitlines()]
+    for sentence in (s for line in lines for s in re.split(r'(?<=[.!?])\s', line)):
+        negated = re.search(r"\b(?:not|no|pas|aucune)\b(?:(?!\b(?:and|but|et|mais)\b)[^.]){0,40}exploit", sentence, re.I)
+        if EXPLOITED.search(sentence) and not negated or re.match(r'\|?\s*Exploitation\s*\|[^|]*\b\d{4}\b', sentence):
+            found |= set(cves(sentence)) & set(ids) or (set(ids) if len(ids) == 1 else set())
+    return sorted(found)
+
+
+def aws(raw):
+    """Nur Titel, Nummern und Link. Die Nutzungsbedingungen von AWS erlauben keine Übernahme der Texte."""
+    result = []
+    for item in rss(raw):
+        title = item.findtext('title', '').strip()
+        key = re.search(r'/security-bulletins/(?:rss/)?(\d{4}-\d+)-aws', item.findtext('link', ''))
+        if key:
+            # Die Adresse entsteht aus der Nummer, damit ein veränderter Feed nicht auf fremde Seiten führt.
+            when = iso(item.findtext('pubDate'))
+            result.append(advisory('AWS-' + key[1], 'AWS', title, 'https://aws.amazon.com/security/security-bulletins/{}-aws/'.format(key[1]), when, when, '',
+                                   # Der Text nennt mitunter fremde CVEs zur Abgrenzung.
+                                   cves(title) or cves(item.findtext('description'))))
+    return result
+
+
+def nhs(raw):
+    result = []
+    for item in rss(raw):
+        title, link = item.findtext('title', '').strip(), https(item.findtext('link'))
+        key = re.match(r'(CC-\d+)\s*[-–]\s*', title)
+        if not key or not link.startswith('https://digital.nhs.uk/'):
+            continue
+        when, body = iso(item.findtext('pubDate')), item.findtext('description', '')
+        # Der Feed nennt die Zusammenfassung zweimal, davor die Stufe und danach das Datum.
+        parts = [text(p) for p in re.split(r'</?p>', body[:20000])]
+        # pubDate bleibt bei Änderungen stehen, der Tag der Änderung steht nur im Text.
+        changed = re.search(r'Updated:\s*(\d{1,2}) ([A-Z][a-z]{2})[a-z]* (\d{4})', ' '.join(parts))
+        months = 'JanFebMarAprMayJunJulAugSepOctNovDec'
+        day = '{}-{:02d}-{:0>2}T00:00:00Z'.format(changed[3], months.index(changed[2])//3+1, changed[1]) if changed and changed[2] in months else ''
+        parts = [p for p in dict.fromkeys(parts) if p and not re.match(r'(?:Severity|Updated):', p)]
+        entry = advisory(key[1], 'NHS England', title[key.end():], link, when, max(when, day), item.findtext('category', ''), cves(title, *parts), ' '.join(parts))
+        # In Überschriften steht oft nur „Exploited Vulnerability“, das ist dort eine Feststellung.
+        entry['exploited'] = entry['cves'] if len(entry['cves']) == 1 and re.search(r'\bexploited (?:[\w-]+ )?vulnerabilit', title, re.I) else exploited(entry['cves'], title, *parts)
+        result.append(entry)
+    return result
+
+
+# Die Überschriften von CERT-FR folgen festen Mustern. Was nicht passt, bleibt französisch.
+FR_RISKS = {'Exécution de code arbitraire à distance': 'Ausführen von Schadcode aus der Ferne', 'Exécution de code arbitraire': 'Ausführen von Schadcode', 'Contournement de la politique de sécurité': 'Umgehen von Schutzmaßnahmen',
+            'Atteinte à la confidentialité des données': 'Einsicht in vertrauliche Daten', "Atteinte à l'intégrité des données": 'Verändern von Daten', 'Élévation de privilèges': 'Erlangen höherer Rechte',
+            'Déni de service à distance': 'Ausfall aus der Ferne', 'Déni de service': 'Ausfall', 'Injection de code indirecte à distance (XSS)': 'Einschleusen von Skripten (XSS)', 'Injection SQL (SQLi)': 'Einschleusen von Datenbankbefehlen (SQLi)',
+            'Falsification de requêtes côté serveur (SSRF)': 'Gefälschte Anfragen des Servers (SSRF)', 'Injection de requêtes illégitimes par rebond (CSRF)': 'Untergeschobene Anfragen (CSRF)'}
+
+
+def french_title(title):
+    title = re.sub(r'^(?:\[[^\]]*\]\s*)+|\s*\(\d{1,2}(?:er)? [^\W\d]+ \d{4}\)$', '', ' '.join(str(title or '').split()))
+    found = re.fullmatch(r'(Multiples vulnérabilités|Vulnérabilité) dans (.+)', title)
+    if not found:
+        return title
+    what, where = ('Mehrere Schwachstellen' if found[1].startswith('M') else 'Schwachstelle'), found[2]
+    kernel, products = re.match(r"le noyau Linux(?: (?:de |d['’])(?=\w))?", where), re.match(r'les produits ', where)
+    if kernel:
+        rest = where[kernel.end():].strip()
+        place = 'im Linux-Kernel' + (' von ' if kernel[0] != 'le noyau Linux' else ' ') * bool(rest) + rest
+    elif products:
+        place = 'in Produkten von ' + where[products.end():]
+    elif re.match(r"(?:le|la|les|un|une|des|certains|plusieurs) |l['’]", where):
+        return title
+    else:
+        place = 'in ' + where
+    return what + ' ' + re.sub(r' et ', ' und ', place)
+
+
+def cert_fr(raw):
+    result = []
+    for item in rss(raw):
+        key = re.search(r'CERTFR-\d{4}-(AVI|ALE)-\d+', item.findtext('link', ''))
+        if key:
+            when, title = iso(item.findtext('pubDate')), item.findtext('title', '')
+            link = 'https://www.cert.cyber.gouv.fr/{}/{}/'.format('alerte' if key[1] == 'ALE' else 'avis', key[0])
+            # Eine „Alerte“ warnt vor unmittelbarer Gefahr. Gewöhnliche Hinweise tragen keine Stufe.
+            result.append(advisory(key[0], 'CERT-FR', french_title(title), link, when, when, 'kritisch' if key[1] == 'ALE' else '', cves(title, item.findtext('description')), item.findtext('description', '')))
+    return result
+
+
+def cert_fr_detail(entry, raw):
+    """CVEs, betroffene Produkte und Folgen aus dem Einzeldokument."""
+    data = json.loads(raw)
+    entry['cves'] = sorted({*entry['cves'], *cves(*(c.get('name') for c in data.get('cves') or []))})
+    products = []
+    for a in data.get('affected_systems') or []:
+        product = a.get('product') or {}
+        name, vendor = text(product.get('name'), 80), text((product.get('vendor') or {}).get('name'), 60)
+        products.append(name if not vendor or name.lower().startswith(vendor.lower()) else (vendor + ' ' + name).strip())
+    products = [p for p in dict.fromkeys(re.sub(r'\s*\bN/A$', '', p).replace(' et ', ' und ') for p in products) if p]
+    risks = [FR_RISKS[r['description']] for r in data.get('risks') or [] if r.get('description') in FR_RISKS]
+    entry['summary'] = text('. '.join(filter(None, ('Betroffen: ' + ', '.join(products[:8]) + (' und weitere' if len(products) > 8 else '') if products else '', 'Mögliche Folgen: ' + ', '.join(risks) if risks else ''))), 600) or entry['summary']
+    # Der Feed behält bei Nachträgen das erste Datum.
+    entry['updated'] = max([entry['updated'], *(iso(r['revision_date']) for r in data.get('revisions') or [] if r.get('revision_date'))])
+    if entry['severity']:  # Nur Warnungen, sie werden irgendwann geschlossen.
+        entry['severity'] = 'hoch' if data.get('closed_at') else 'kritisch'
+    entry['exploited'] = exploited(entry['cves'], data.get('summary'), data.get('content'))
+
+
+def cert_vde(raw):
+    result = []
+    for item in rss(raw):
+        key = re.search(r'VDE-\d{4}-\d+', item.findtext('link', ''))
+        if key:
+            when, title, body = iso(item.findtext('pubDate')), item.findtext('title', ''), re.sub(r'^\s*\[VDE-[\d-]+\]\s*', '', item.findtext('description', ''))
+            result.append(advisory(key[0], 'CERT@VDE', title, 'https://certvde.com/de/advisories/{}/'.format(key[0]), when, when, '', cves(title, body), body))
+    return result
+
+
+def cert_vde_document(page):
+    """Adresse des CSAF-Dokuments auf der Seite des Hinweises. Es liegt je Hersteller auf einer eigenen Unterseite von certvde.com."""
+    found = re.search(r'https://[a-z0-9-]+\.csaf-tp\.certvde\.com/\.well-known/csaf/white/\d{4}/vde-[\d-]+\.json', page.decode('utf-8', 'replace'))
+    return found[0] if found else ''
+
+
+def csaf_rating(raw):
+    """Stufe und Erstveröffentlichung eines CSAF-Dokuments. Als Stufe gilt die Angabe des Herausgebers, sonst der höchste CVSS-Wert."""
+    data = json.loads(raw)
+    first = ((data.get('document') or {}).get('tracking') or {}).get('initial_release_date')
+    named = SEVERITY.get(str(((data.get('document') or {}).get('aggregate_severity') or {}).get('text', '')).lower())
+    values = [(s.get(k) or {}).get('baseScore') or 0 for v in data.get('vulnerabilities') or [] for s in v.get('scores') or [] for k in ('cvss_v4', 'cvss_v3')]
+    top = max(values, default=0)
+    return named or ('kritisch' if top >= 9 else 'hoch' if top >= 7 else 'mittel' if top >= 4 else 'niedrig' if top else ''), iso(first) if first else ''
 
 
 def cert_at_daily(raw):

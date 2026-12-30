@@ -6,16 +6,16 @@ die Prüfung der Angaben. Ein Token aus dem Browser nimmt Lagebild nie an.
 import base64
 import hashlib
 import json
-import os
 import re
 import subprocess
 import time
 from urllib.parse import urlencode
 
+import datenbank
 import ki
 import sources
 
-FILE = 'login.json'
+NAME = 'login'
 DEFAULTS = dict(enabled=False, tenant='', client='', secret='')
 AUTHORITY, PROTOCOL = 'https://login.microsoftonline.com', '=https'
 GUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
@@ -29,22 +29,22 @@ class LoginError(ValueError):
 
 # --- Einstellungen --------------------------------------------------------
 
-def load(directory):
-    """Ist die Datei da, aber unlesbar, bleibt der Zugang gesperrt. Ein Defekt darf die Anmeldung nicht abschalten."""
-    if not os.path.lexists(directory / FILE):
+def load(path):
+    text = datenbank.setting(path, NAME)
+    if text is None:
         return dict(DEFAULTS)
     try:
-        data = json.loads((directory / FILE).read_text(encoding='utf-8'))
+        data = json.loads(text)
         if all(type(data[k]) is type(v) for k, v in DEFAULTS.items()):
             return {k: data[k] for k in DEFAULTS}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError):
         pass
-    print(FILE, 'ist beschädigt, der Zugang bleibt gesperrt', flush=True)
-    return dict(DEFAULTS, enabled=True)
+    print('Die Einstellungen für Microsoft sind beschädigt, diese Anmeldung ist aus', flush=True)
+    return dict(DEFAULTS)
 
 
-def save(directory, settings):
-    ki.save(directory, settings, FILE)
+def save(path, settings):
+    ki.save(path, settings, NAME)
 
 
 def update(old, data):

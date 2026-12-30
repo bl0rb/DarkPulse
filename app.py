@@ -5,6 +5,7 @@ import signal
 import time
 import zipfile
 import datetime as dt
+import getpass
 import gzip
 import hashlib
 import hmac
@@ -12,7 +13,6 @@ import html
 import base64
 import json
 import secrets
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -23,14 +23,21 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs, quote
+from urllib.parse import urlparse, parse_qs, quote, urlencode
 
 import analysis
+import datenbank
 import entra
+import deutsch
+import eigene
+import ketten
 import ki
+import konto
 import pdf
 import sources
+import suche
 import tenable
+from datenbank import sqlite3
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('LAGEBILD_DATA') or ROOT) / 'aktuell.sqlite'
@@ -45,6 +52,10 @@ BSI = 'https://wid.cert-bund.de/content/public/securityAdvisory/rss'
 CERT_EU = 'https://cert.europa.eu/publications/security-advisories-rss'
 CERT_AT = 'https://www.cert.at/cert-at.de.warnings.rss_2.0.xml'
 CERT_AT_DAILY = 'https://www.cert.at/cert-at.de.daily.rss_2.0.xml'
+CERT_FR = ('https://www.cert.cyber.gouv.fr/alerte/feed/', 'https://www.cert.cyber.gouv.fr/avis/feed/')
+CERT_VDE = 'https://certvde.com/de/advisories/feeds/rss/'
+AWS = 'https://aws.amazon.com/security/security-bulletins/rss/feed/'
+NHS = 'https://digital.nhs.uk/feed/cyber-alerts-feed.xml'
 BREACHES = 'https://haveibeenpwned.com/api/v3/breaches'
 CISCO = 'https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml'
 FORTINET = 'https://filestore.fortinet.com/fortiguard/rss/ir.xml'
@@ -65,7 +76,7 @@ NEW_FOR = 24*60
 @contextmanager
 def database():
     """Eine Transaktion: Bei Fehlern bleibt der alte Stand vollständig erhalten."""
-    db = sqlite3.connect(DB, timeout=30)
+    db = datenbank.connect(DB)
     try:
         with db:
             yield db
@@ -74,6 +85,10 @@ def database():
 
 
 def init():
+    datenbank.prepare(DB)
+    if datenbank.state(index_file()) == 'offen':
+        index_drop()  # Entsteht verschlüsselt neu.
+    catalogue()  # Der Watchlist-Abgleich nutzt die Schreibweisen der Herstellerliste.
     with database() as db:
         # Lesen und Schreiben blockieren sich so nicht gegenseitig. Beim Beenden verschwinden die Nebendateien wieder.
         db.execute('PRAGMA journal_mode=WAL')
@@ -110,6 +125,10 @@ def init():
         CREATE TABLE IF NOT EXISTS watch(id INTEGER PRIMARY KEY, vendor TEXT COLLATE NOCASE, product TEXT COLLATE NOCASE,
             version TEXT COLLATE NOCASE, created TEXT, UNIQUE(vendor,product,version));
         CREATE TABLE IF NOT EXISTS matches(watch INTEGER, kind TEXT, ref TEXT, status TEXT, reason TEXT, PRIMARY KEY(kind,ref,watch));
+        CREATE TABLE IF NOT EXISTS suppliers(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, plain TEXT UNIQUE, data TEXT, unlisted TEXT DEFAULT '', created TEXT, changed TEXT);
+        CREATE TABLE IF NOT EXISTS supplier_links(supplier INTEGER, ref TEXT, name TEXT, state TEXT, decided TEXT, PRIMARY KEY(supplier,ref));
+        CREATE TABLE IF NOT EXISTS supplier_cases(id INTEGER PRIMARY KEY AUTOINCREMENT, supplier INTEGER, first TEXT, state TEXT DEFAULT '', settled TEXT DEFAULT '', settled_by TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS supplier_proofs(supplier INTEGER, ref TEXT, fall INTEGER, level INTEGER, day TEXT, medium TEXT, title TEXT, url TEXT, via TEXT, PRIMARY KEY(supplier,ref));
         CREATE TABLE IF NOT EXISTS briefings(created TEXT PRIMARY KEY, data TEXT);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS catalog(id TEXT PRIMARY KEY, added TEXT, product TEXT, title TEXT, action TEXT, ransom INTEGER);
@@ -118,8 +137,11 @@ def init():
         CREATE TABLE IF NOT EXISTS hits(system TEXT, plugin INTEGER, severity INTEGER, port INTEGER, first INTEGER, seen INTEGER, PRIMARY KEY(system,plugin)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS plugins(id INTEGER PRIMARY KEY, name TEXT, solution TEXT, vector TEXT, score REAL);
         CREATE TABLE IF NOT EXISTS plugin_cves(plugin INTEGER, cve TEXT, PRIMARY KEY(plugin,cve)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS awards(id TEXT PRIMARY KEY, day TEXT, data TEXT);
         CREATE TABLE IF NOT EXISTS people(mail TEXT PRIMARY KEY, role TEXT, state TEXT, oid TEXT UNIQUE, name TEXT, guest INTEGER, invited TEXT, invited_by TEXT, seen TEXT);
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, mail TEXT, oid TEXT, created TEXT, expires TEXT);
+        CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, hash TEXT NOT NULL, changed TEXT);
+        CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS summaries(part TEXT PRIMARY KEY, text TEXT, model TEXT, created TEXT, checked TEXT, hash TEXT);
         """)
         if 'oid' not in {r[1] for r in db.execute('PRAGMA table_info(sessions)')}:
@@ -127,6 +149,7 @@ def init():
         if 'since' not in {r[1] for r in db.execute('PRAGMA table_info(seen)')}:
             db.execute('ALTER TABLE seen ADD COLUMN since TEXT')
             db.execute("UPDATE seen SET since=last_seen WHERE state<>''")
+    datenbank.adopt(DB, (ki.NAME, tenable.NAME, entra.NAME))
 
 
 def now(minutes=0):
@@ -211,13 +234,14 @@ MAX_RESPONSE = 100000000
 stopping = threading.Event()
 
 
-def fetch(url, compressed=False, accept=None):
+def fetch(url, compressed=False, accept=None, body=None):
     if stopping.is_set():
         raise FetchError('Abgebrochen, das Programm wird beendet')
-    command = ['curl','-q','-fsSL','--proto','=https','--max-time','120','--max-filesize','75000000',
+    command = ['curl','-q','-fsSL','--globoff','--proto','=https','--max-time','120','--max-filesize','75000000',
                '--retry','2','--retry-delay','3','--retry-max-time','60']
     command += ['--compressed'] if compressed else []
     command += ['-H','Accept: '+accept] if accept else []
+    command += ['-H','Content-Type: application/json','--data-raw',body] if body else []
     # --max-filesize zählt nur übertragene Bytes, daher hier zusätzlich eine Grenze für entpackte Daten.
     with subprocess.Popen(command+[url], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as done:
         data = done.stdout.read(MAX_RESPONSE+1)
@@ -498,21 +522,32 @@ def store_advisories(source, entries, withdrawn=()):
                            ((cve, source, kind, value, url or e['url'], e['id']) for cve, kind, value, url in e['actions']))
             if e.get('exploited'):
                 db.executemany("INSERT INTO flags VALUES(?,?,'exploited',?,?,?)",
-                               ((cve, source, source+' meldet aktive Ausnutzung', e['url'], e['id']) for cve in e['cves']))
+                               # Eine Liste nennt die ausgenutzten CVEs, sonst gilt die Angabe für alle.
+                               ((cve, source, source+' meldet aktive Ausnutzung', e['url'], e['id']) for cve in (e['exploited'] if isinstance(e['exploited'], list) else e['cves'])))
         track(db, source, {e['id']: digest(e['title'], e['severity'], e['updated']) for e in entries})
         db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', (source, max((e['updated'] for e in entries), default=now())))
 
 
-def load_details(source, entries, address, apply, limit=260):
-    """Einzeldokumente nur für neue oder geänderte Hinweise laden. Was offen bleibt, wird gemeldet und später nachgeholt."""
+def load_details(source, entries, address, apply, limit=260, renew=lambda e: False, own=()):
+    """Einzeldokumente nur für neue oder geänderte Hinweise laden. Was offen bleibt, wird gemeldet und später nachgeholt.
+
+    renew nennt Hinweise, die der Feed nach einer Änderung nicht neu datiert. Sie werden jedes Mal geladen.
+    own nennt Felder, die erst das Einzeldokument liefert. Sie bleiben stehen, bis ein neues Dokument gelesen ist.
+    """
     start, end = window()
     with database() as db:
-        done = {r[0]: r[1] for r in db.execute('SELECT id,updated FROM advisories WHERE source=? AND detail=1', (source,))}
+        db.row_factory = sqlite3.Row
+        stored = {r['id']: r for r in rows_of(db, 'SELECT id,updated,severity,summary,detail FROM advisories WHERE source=?', (source,))}
     todo = []
     for e in entries:
-        if not start <= e['updated'][:10] <= end:
+        if not renew(e) and not start <= e['updated'][:10] <= end:
             continue
-        if done.get(e['id']) == e['updated']:
+        old = stored.get(e['id'])
+        # Liefert das Einzeldokument das Datum, darf es jünger sein als im Feed.
+        same = old and old['detail'] and (old['updated'] >= e['updated'] if 'updated' in own else old['updated'] == e['updated'])
+        if old:
+            e.update({k: max(e[k], old[k]) if k == 'updated' else old[k] or e[k] for k in own})
+        if same and not renew(e):
             e['keep'] = True
         elif address(e):
             e['detail'] = 0
@@ -525,16 +560,18 @@ def load_details(source, entries, address, apply, limit=260):
         try:
             apply(e, fetch(address(e), compressed=True))
             e['detail'] = 1
-        except (FetchError, ValueError, KeyError) as exc:
-            print(source, e['id'], exc, flush=True)
+        except Exception as exc:  # Ein kaputtes Dokument darf nicht die ganze Quelle aufhalten. Es wird gemeldet und später erneut gelesen.
+            print(source, e['id'], repr(exc), flush=True)
+            # Der gespeicherte Stand ist besser als ein Hinweis ohne Einzelheiten.
+            e['skip'] = renew(e) and bool(stored.get(e['id'], {}).get('detail'))
 
     with ThreadPoolExecutor(6) as pool:
         for i, _ in enumerate(pool.map(load, batch), 1):
             status['detail'] = 'Einzelhinweis {} von {}'.format(i, len(batch))
-    missing = sum(not e['detail'] for e in todo)
+    missing = sum(not e['detail'] and not e.get('skip') for e in todo)
     if missing:
         status['notes'][source] = '{} Hinweise noch ohne CVE-Zuordnung, werden beim nächsten Abruf nachgeladen'.format(missing)
-    return entries
+    return [e for e in entries if not e.get('skip')]
 
 
 def apply_csaf(entry, raw):
@@ -561,6 +598,50 @@ def cert_at():
     store_advisories('CERT.at', entries)
     with database() as db:
         set_meta(db, 'cert_at_daily', json.dumps(daily, ensure_ascii=False))
+
+
+def cert_fr():
+    entries = [e for url in CERT_FR for e in sources.cert_fr(fetch(url, True))]
+    # Der Feed behält bei Nachträgen das erste Datum. Warnungen werden daher jedes Mal neu gelesen, gewöhnliche Hinweise alle sechs Stunden.
+    with database() as db:
+        full = (get_meta(db, 'certfr_full') or '') <= now(-6*60)
+    recent = (dt.date.fromisoformat(window()[0])-dt.timedelta(days=60)).isoformat()
+    store_advisories('CERT-FR', load_details('CERT-FR', entries, lambda e: e['url'].rstrip('/')+'/json/', sources.cert_fr_detail,
+                                             renew=lambda e: (e['updated'] >= recent if '-ALE-' in e['id'] else full and e['updated'][:10] >= window()[0]), own=('summary', 'updated')))
+    if full and not any(e.get('skip') for e in entries):
+        with database() as db:
+            set_meta(db, 'certfr_full', now())
+
+
+def apply_cert_vde(entry, raw):
+    address, document = sources.cert_vde_document(raw), None
+    try:
+        document = address and fetch(address, compressed=True)
+    except FetchError as exc:
+        if exc.code != 404:
+            raise
+    if not document:
+        # Einzelne Hersteller stellen kein Dokument bereit. Dann gelten die Nummern auf der Seite.
+        found = sources.cves(raw.decode('utf-8', 'replace'))
+        if not found:
+            raise ValueError('Seite ohne CSAF-Dokument und ohne CVE')
+        entry['cves'] = sorted({*entry['cves'], *found})
+        return
+    apply_csaf(entry, document)
+    entry['severity'], first = sources.csaf_rating(document)
+    entry['published'] = first or entry['published']  # Der Feed nennt nur die letzte Änderung.
+
+
+def cert_vde():
+    store_advisories('CERT@VDE', load_details('CERT@VDE', sources.cert_vde(fetch(CERT_VDE, True)), lambda e: e['url'], apply_cert_vde, own=('severity',)))
+
+
+def aws():
+    store_advisories('AWS', sources.aws(fetch(AWS, True)))
+
+
+def nhs():
+    store_advisories('NHS England', sources.nhs(fetch(NHS, True)))
 
 
 def breaches():
@@ -648,50 +729,89 @@ RSS = {
     'BleepingComputer': 'https://www.bleepingcomputer.com/feed/',
     'The Hacker News': 'https://feeds.feedburner.com/TheHackersNews',
     'Google News': 'https://news.google.com/rss/search?q=%28%22cyberattack%22+OR+%22data+breach%22+OR+%22ransomware+attack%22%29+when%3A30d&hl=en-US&gl=US&ceid=US:en',
+    'Google News Deutsch': 'https://news.google.com/rss/search?'+urlencode(dict(q='(Cyberangriff OR Hackerangriff OR Cyberattacke) when:30d', hl='de', gl='DE', ceid='DE:de')),
     'SANS ISC': 'https://isc.sans.edu/rssfeed.xml',
-    'CERT-EU Analysen': 'https://cert.europa.eu/publications/threat-intelligence-rss'
+    'CERT-EU Analysen': 'https://cert.europa.eu/publications/threat-intelligence-rss',
+    'BornCity': 'https://borncity.com/blog/category/sicherheit/feed/',
+    'CISA ICS Medical': 'https://www.cisa.gov/cybersecurity-advisories/ics-medical-advisories.xml'
 }
-MORE = {'CERT-EU Analysen': ['https://cert.europa.eu/publications/security-guidance-rss']}
+GERMAN = 'Google News Deutsch'
+# Google liefert je Suche höchstens 100 Treffer, deshalb drei Suchen.
+MORE = {'CERT-EU Analysen': ['https://cert.europa.eu/publications/security-guidance-rss'],
+        GERMAN: ['https://news.google.com/rss/search?'+urlencode(dict(q=q+' when:30d', hl='de', gl='DE', ceid='DE:de')) for q in (
+            '(Datenleck OR Datendiebstahl OR Datenpanne OR Ransomware)', '("von Hackern" OR "Hacker greifen" OR "Hacker erbeuten" OR "Hacker erpressen")')]}
+# Börsenmeldungen nennen den Angriff nur als Grund für einen Kurs.
+STOCKS = re.compile(r'aktien?\b|\bkursziel\b|krypto-werte|^(?=.*\bkurse?\b)(?=.*(?:euro|dollar|franken|prozent|börse|krypto|anleger|\bbricht\b|\bsinkt|\brutscht|druck|belastet))', re.I)
+DENIAL = re.compile(r'\bkein(?:e[nmr]?)? (?:(?:hinweise?|anzeichen|indizien|belege) (?:auf|für) (?:einen )?)?(?:cyber|hacker)-?(?:angriff|attacke)', re.I)
 # Fachbeiträge dieser Quellen erscheinen auch ohne passendes Schlagwort, dann unter diesem Thema.
-ANALYSIS, ANALYSES = 'Analyse', {'SANS ISC','CERT-EU Analysen'}
+ANALYSIS, ANALYSES = 'Analyse', {'SANS ISC','CERT-EU Analysen','CISA ICS Medical'}
+# Warnungen zu Medizingeräten nennen im Titel nur das Produkt.
+FIXED_SECTOR = {'CISA ICS Medical': 'Gesundheitswesen'}
 TOPICS = [
-    ('Ransomware', r'ransomware'),
-    ('Datenabfluss', r'breach|stolen data|data theft|data leak|steals? data'),
-    ('Ausnutzung', r'actively exploited|exploited in|exploitation in the wild|zero-days?\b|0-days?\b'),
-    ('Angriff', r'cyber.?attack|attacks? on|hit by|hackers? (hit|target|steal)|hacked|compromised|ddos'),
+    ('Ransomware', r'ransomware|(?:erpressungs|verschlüsselungs|krypto)-?(?:trojaner|software)'),
+    ('Datenabfluss', r'breach|stolen data|data theft|data leak|steals? data|daten-?(?:leck|panne)|datendiebstahl|datenabfluss|daten (?:gestohlen|abgeflossen|erbeutet)|datenklau|daten-diebstahl|'
+                     r'^(?=.*(?:daten|passw[oö]rt|adressen|ibans|quellcode|\bcode\b))(?=.*(?:erbeute|stehlen|stiehlt|gestohlen|geklaut|klauen|kopier(?:t|en)|abgeflossen|\bgreifen\b.*\bab\b|kommen\b.*\ban\b.*daten))|unbefugte\w* (?:zugriff|greifen)|'
+                     r'\bgreif\w+ .*\bauf .*daten\b.* zu\b|(?:erhalten|bekommen|erlang\w+|verschaff\w+) .*(?:zugang zu|zugriff auf) .*daten|kompromittiert .*daten|\blegt .*daten.* offen|hacker\b.*veröffentlichen .*daten|daten\b.* im darknet'),
+    ('Ausnutzung', r'aktiv ausgenutzt|wird ausgenutzt|von hackern ausgenutzt|aktive ausnutzung|(?:nutzen|nutzt)\b.*(?:schwachstelle|sicherheitslücke)|actively exploited|exploited in|exploitation in the wild|zero-days?\b|0-days?\b'),
+    ('Angriff', r'cyber.?attack|attacks? on|hit by|hackers? (hit|target|steal)|hacked|compromised|ddos|(?:cyber|hacker|cloud|\bit)-?(?:angriff|attacke)|gehackt|kompromittiert|it-ausfall|lahmgelegt|sicherheitsvorfall|von hackern|'
+               r'(?:hackern?|cyberkriminellen?)\b.*\b(?:greif(?:en|t)|attackier(?:en|t)|erpress(?:en|t)|erbeute(?:n|t)|knacken|infiltrier(?:en|t)|legen|verschlüssel(?:n|t)|angegriffen|lösegeld)\b|hackergruppe'),
     ('Kampagne', r'phishing campaign|malware campaign|espionage campaign')
 ]
 
 
 def reports(name, *feeds):
     start, end = window()
-    rows = []
-    for item in (i for raw in feeds for i in sources.rss(raw)):
-        title = html.unescape(item.findtext('title','')).strip()
+    rows, items = [], [i for raw in feeds for i in sources.rss(raw)]
+    newest = ''
+    for item in items:
+        title = ' '.join(html.unescape(item.findtext('title','')).replace('\u00ad','').split())[:300]
         url = item.findtext('link','').strip()
         parsed = urlparse(url)
         if parsed.scheme != 'https' or parsed.hostname != urlparse(RSS[name]).hostname and not (
                 name == 'The Hacker News' and parsed.hostname == 'thehackernews.com'):
             continue
         published = sources.iso(item.findtext('pubDate'))
+        newest = max(newest, published)
         day = published[:10]
         source = item.findtext('source',name)
         title = title.removesuffix(' - '+source)
+        if name == GERMAN:
+            # Manche Häuser hängen ihren Namen oder das Ressort zusätzlich an.
+            title = re.sub(r' - (?:Wirtschaft|Politik|Digital|Panorama)$', '', title.removesuffix(' - '+source).removesuffix('Borns IT- und Windows-Blog')).strip()
+            if STOCKS.search(title):
+                continue
         if name == 'SANS ISC':
             if title.startswith('ISC Stormcast'):
                 continue  # Podcast ohne eigenen Inhalt in der Überschrift
             title = re.sub(r',?\s*\([A-Z][a-z]{2}, [A-Z][a-z]{2} \d+\w*\)$','',title)
         topic = next((t for t,p in TOPICS if re.search(p,title,re.I)),ANALYSIS if name in ANALYSES else None)
+        if name == GERMAN and topic == 'Angriff' and DENIAL.search(title):
+            continue
         if topic and start <= day <= end:
             rows.append((title,day,url,source,topic,published,
                          sources.cves(title,item.findtext('description'))))
     with database() as db:
+        if name == GERMAN and not get_meta(db, 'german_since'):
+            set_meta(db, 'german_since', end)
         known = {r[0] for r in db.execute('SELECT title FROM reports')}
-        db.executemany('INSERT OR REPLACE INTO reports VALUES(?,?,?,?,?)',(r[:5] for r in rows))
-        db.executemany('INSERT OR REPLACE INTO report_meta VALUES(?,?,?)',((r[0],r[5],analysis.sector(r[0])) for r in rows))
+        # Google verlinkt nur weiter und nennt je Abruf einen anderen Verlag. Tag, Link und Verlag einer bekannten Meldung bleiben deshalb.
+        direct = urlparse(RSS[name]).hostname != 'news.google.com'
+        # Ändert ein Verlag die Überschrift, bleibt es derselbe Artikel. Es gilt die neueste Fassung, und sie ist keine neue Meldung.
+        rows = list({r[2]: r for r in sorted(rows, key=lambda r: r[5])}.values())
+        for title, _, url, *_ in rows:
+            old = [r[0] for r in db.execute('SELECT title FROM reports WHERE url=? AND title<>?', (url, title))]
+            for before in old:
+                known.add(title)
+                db.execute('DELETE FROM reports WHERE title=?', (before,))
+        rows.sort(key=lambda r: r[5], reverse=direct)
+        db.executemany('INSERT INTO reports VALUES(?,?,?,?,?) ON CONFLICT(title) DO UPDATE SET topic=excluded.topic'
+                       +(',day=excluded.day,url=excluded.url,source=excluded.source' if direct else ''),(r[:5] for r in rows))
+        db.executemany('INSERT INTO report_meta VALUES(?,?,?) ON CONFLICT(title) DO UPDATE SET sector=excluded.sector'
+                       +(',published=excluded.published' if direct else ''),((r[0],r[5],FIXED_SECTOR.get(name) or analysis.sector(r[0])) for r in rows))
         db.executemany("INSERT OR IGNORE INTO links VALUES('report',?,?)",((r[0],c) for r in rows for c in r[6]))
         track(db, name, {r[0]: '' for r in rows}, known)
-        db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)',(name,end))
+        db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)',(name,newest or end))
+        set_meta(db, 'feed:'+name, json.dumps(dict(read=len(items), kept=len(rows))))
 
 
 def prune():
@@ -737,9 +857,11 @@ def evaluate():
     with watch_lock:
         prune()
         refresh_matches()
+        collect_cases()
         save_briefing()
         evaluated = window()
         status['evaluated'] = now()  # Daran erkennt eine offene Seite, dass sie neu laden muss.
+    index_soon()
 
 
 def evaluate_new_day():
@@ -791,6 +913,137 @@ def refresh_matches():
     changed()
 
 
+def vendor_entry(name, count, last, products, also=(), initials=None):
+    """Ein Hersteller der Suchliste. products: Name -> Zahl der CVEs. Die Suchtexte sind vorbereitet, damit jede Eingabe schnell bleibt."""
+    names, initials = [analysis.norm(name), *also], initials or {}
+    products = dict(sorted(products.items(), key=lambda p: -p[1]))
+    texts = {p: analysis.norm(p)+(' '+initials[p] if p in initials else '') for p in products}
+    return dict(name=name, count=count, last=last, products=products, names=names, joined={analysis.joined(n) for n in names}, texts=texts, initials=initials,
+                text=' '.join(names+[n.replace(' ','') for n in names]), blob='\n'.join(texts.values()))
+
+
+@lru_cache(maxsize=1)
+def catalogue():
+    """Mitgelieferte Liste aus allen CVEs seit 1999, erzeugt von hersteller.py. Der Abgleich lernt daraus Schreibweisen."""
+    data = json.loads(sources.gunzip((ROOT/'hersteller.json.gz').read_bytes()))
+    entries = [vendor_entry(name, count, last, dict(zip(products[::2], products[1::2])), also, initials)
+               for name, count, last, products, also, initials in data['hersteller']]
+    analysis.learn([v['names'] for v in entries])
+    return data['stand'], entries
+
+
+def load_vendors():
+    """Mitgelieferte Liste, ergänzt um Hersteller und Produkte, die seitdem neu in den CVE-Daten stehen."""
+    with database() as db:
+        rows = db.execute("SELECT DISTINCT vendor,product,cve,substr(n.pub,1,4) FROM affected LEFT JOIN n ON n.id=cve WHERE vendor<>'' ORDER BY cve,vendor,product").fetchall()
+    stand, known = catalogue()
+    where = {}
+    for i, v in enumerate(known):
+        for name in v['joined']:
+            where.setdefault(name, i)
+    new = {}
+    for vendor, product, cve, year in rows:
+        key = analysis.joined(analysis.vendor_key(vendor))
+        if not key or len(vendor) > 80:
+            continue
+        i = where.get(key, where.get(analysis.joined(analysis.norm(vendor))))
+        if i is None:
+            i = where[key] = len(known)+len(new)
+        entry = new.setdefault(i, dict(name=vendor, cves=set(), last=0, products=defaultdict(set)))
+        entry['cves'].add(cve)
+        entry['last'] = max(entry['last'], int(year or 0))
+        product = analysis.product_core(product)
+        if analysis.norm(product) and len(product) <= 80:
+            entry['products'][product].add(cve)
+    result = list(known)
+    for i, entry in new.items():
+        old = known[i] if i < len(known) else None
+        have = {analysis.norm(p) for p in old['products']} if old else set()
+        # Ein führender Herstellername zählt nicht: „Microsoft Exchange Server“ steht schon als „Exchange Server“ in der Liste.
+        fresh = {}
+        for product, cves in entry['products'].items():
+            text = analysis.norm(product)
+            short = next((text[len(n)+1:] for n in (old['names'] if old else ()) if text.startswith(n+' ')), text)
+            if text not in have and short not in have:
+                have.add(text)
+                fresh[product] = len(cves)
+        if old:
+            last = max(old['last'], entry['last'])
+            result[i] = vendor_entry(old['name'], old['count'], last, {**old['products'], **fresh}, old['names'][1:], old['initials']) if fresh else dict(old, last=last)
+        else:
+            result.append(vendor_entry(entry['name'], len(entry['cves']), entry['last'] or int(window()[1][:4]), fresh))
+    return dict(stand=stand, vendors=result, products=sum(len(v['products']) for v in result))
+
+
+@lru_cache(maxsize=1)
+def statistics():
+    """Mitgelieferte Jahreswerte aus allen CVEs, erzeugt von hersteller.py."""
+    return json.loads(sources.gunzip((ROOT/'statistik.json.gz').read_bytes()))
+
+
+def history(params):
+    """Jahreswerte seit 1999, mit vendor zusätzlich der Verlauf eines Herstellers."""
+    data, vendor = statistics(), analysis.norm(params.get('vendor','')[:80])
+    if not params.get('vendor'):
+        return dict(stand=data['stand'], years=data['jahre'])
+    keys = {analysis.joined(vendor), analysis.joined(analysis.vendor_key(vendor))}
+    name = next((v['name'] for v in catalogue()[1] if keys & v['joined']), '')
+    return dict(vendor=name, years=data['verlauf'].get(name, {}))
+
+
+def match_rank(words, name):
+    text = ' '+name+' '
+    return 1 if ' '+words+' ' in text else 2 if ' '+words in text else 3
+
+
+def vendors(params):
+    """Suchliste für die Watchlist. Jedes Wort muss im Hersteller oder im Produkt vorkommen: „cisco asa“, „exchange“, „dlink“."""
+    data, words = cached('vendors', load_vendors), analysis.norm(params.get('q','')[:80]).split()
+    q, whole, found = ' '.join(words), params.get('all',''), []
+    if params.get('q','').strip() and not words:
+        return dict(stand=data['stand'], known=len(data['vendors']), products=data['products'], total=0, vendors=[])
+    for v in data['vendors']:
+        rest = [w for w in words if w not in v['text']]
+        if any(w not in v['blob'] for w in rest):
+            continue
+        hits = v['products']
+        # Zuerst der genaue Herstellername, dann Treffer am Wortanfang, dann mitten im Wort. Innerhalb davon zählt die Menge der CVEs.
+        if not words:
+            rank, weight = 0, v['count']
+        elif not rest:
+            rank, weight = 0 if analysis.joined(q) in v['joined'] else min(match_rank(q, n) for n in v['names']), v['count']
+        else:
+            hits = {p: n for p, n in hits.items() if all(w in v['texts'][p] for w in rest)}
+            if not hits:
+                continue
+            ranks = {p: match_rank(' '.join(rest), v['texts'][p]) for p in hits}
+            rank = min(ranks.values())
+            weight = max(n for p, n in hits.items() if ranks[p] == rank)
+            hits = {p: hits[p] for p in sorted(hits, key=lambda p: (ranks[p], -hits[p], p))}
+        # Ganzes Wort und Wortanfang zählen gleich, sonst stünde bei „micro“ jedes Micro-Produkt vor Microsoft.
+        found.append(((0, 1, 1, 2)[rank], -weight, v['name'], v, hits))
+    found.sort(key=lambda f: f[:3])
+    start = int(params['offset']) if re.fullmatch(r'\d{1,6}', params.get('offset','')) else 0
+    shown = [f for f in found if f[2] == whole] if whole else found[start:start+20]
+    return dict(stand=data['stand'], known=len(data['vendors']), products=data['products'], total=len(found), vendors=[
+        dict(name=v['name'], count=v['count'], last=v['last'], more=0 if whole else max(0, len(hits)-8), also=v['names'][1:4],
+             products=list(hits.items())[:None if whole else 8]) for _, _, _, v, hits in shown])
+
+
+def products(params):
+    """Eingabehilfe im Formular: passende Hersteller oder, wenn einer genannt ist, dessen Produkte."""
+    q, vendor = analysis.norm(params.get('q','')[:80]), params.get('vendor','')[:80]
+    known = cached('vendors', load_vendors)['vendors']
+    if vendor:
+        keys = {analysis.joined(analysis.vendor_key(vendor)), analysis.joined(analysis.norm(vendor))}
+        entry = next((v for v in known if keys & v['joined']), dict(products={}))
+        fits = [(p, n, entry['texts'][p]) for p, n in entry['products'].items() if q in entry['texts'][p]]
+    else:
+        # Für den Verlauf nur Hersteller anbieten, zu denen es einen gibt.
+        fits = [(v['name'], v['count'], min(v['names'], key=lambda n: not n.startswith(q))) for v in known if q in v['text'] and (not params.get('history') or v['name'] in statistics()['verlauf'])]
+    return dict(names=[name for name, _, _ in sorted(fits, key=lambda f: (not f[2].startswith(q), -f[1], f[0]))[:15]])
+
+
 def watch_add(data):
     values = []
     for field, limit in (('vendor', 80), ('product', 80), ('version', 40)):
@@ -826,13 +1079,804 @@ def watch_delete(data):
         save_briefing()
 
 
+# --- Lieferbeziehungen ----------------------------------------------------
+
+def prepare(n):
+    """Eine Vergabe mit Schlüsseln nach den heutigen Regeln, None ohne Beteiligte. Gleiche Texte liegen nur einmal im Speicher."""
+    def read(part, rule):
+        found = {}
+        for name in n[part]:
+            hit = rule(name if isinstance(name, str) else name[1])
+            if hit:
+                # Allerweltsnamen gelten je Land als eigene Firma.
+                key = hit[0]+' '+n['country'].lower() if rule is ketten.firm and hit[0] in ketten.GENERIC else hit[0]
+                if rule is ketten.firm:
+                    key = ketten.spelled(key)
+                found.setdefault(sys.intern(key), sys.intern(hit[1]))
+        return tuple(found.items())
+
+    buyers, winners = read('buyers', ketten.house), read('winners', ketten.firm)
+    if not buyers or not winners:
+        return None
+    helpers = tuple(h for h in read('helpers', ketten.firm) if h[0] not in dict(winners))
+    return dict({k: sys.intern(n.get(k) or 'Gesundheitswesen') for k in ('country','kind','sector')}, id=n['id'], day=n['day'], title=n['title'], buyers=buyers, winners=winners, helpers=helpers, mark=n.get('mark') or '', replaces=n.get('replaces') or '')
+
+
+@lru_cache(maxsize=1)
+def shipped_awards():
+    """(Stand, Vergaben, Nummern überholter Fassungen): mitgeliefert seit 2018, erzeugt von lieferanten.py."""
+    data = json.loads(sources.gunzip((ROOT/'lieferketten.json.gz').read_bytes()))
+    rows = [prepare(dict(zip(('id','day','country','title','kind','sector','buyers','winners','helpers','mark'), row))) for row in data.pop('vergaben')]
+    return data['stand'], [r for r in rows if r], frozenset(data['ersetzt'])
+
+
+def current_awards():
+    """(mitgelieferte, nachgeladene, Nummern überholter Fassungen). Überholtes bleibt gespeichert, zählt aber nirgends mit."""
+    with database() as db:
+        fresh = [json.loads(r[0]) for r in db.execute('SELECT data FROM awards')]
+    _, known, gone = shipped_awards()
+    fresh = [n for n in map(prepare, fresh) if n]
+    gone = gone | ketten.outdated([*known, *fresh])
+    return [n for n in known if n['id'] not in gone], [n for n in fresh if n['id'] not in gone], gone
+
+
+def awards():
+    """Neue Vergaben von TED holen. Fünf Tage Überlappung, weil Bekanntmachungen nachträglich erscheinen."""
+    with database() as db:
+        since = get_meta(db, 'awards_until') or shipped_awards()[0]
+    since = (dt.date.fromisoformat(since)-dt.timedelta(days=5)).isoformat()
+    token, found, page = None, [], 0
+    while True:
+        rows, token, count = ketten.ted(fetch(ketten.TED, body=ketten.request(since, token)))
+        found += rows
+        page += 1
+        status['detail'] = 'Seite {}'.format(page)
+        # Auch eine leere Seite liefert eine Marke, das Ende ist die leere Liste.
+        if not count or not token:
+            break
+        if page > 200:
+            raise ValueError('TED liefert ungewöhnlich viele Seiten')
+        time.sleep(.3)
+    with database() as db:
+        db.executemany('INSERT OR REPLACE INTO awards VALUES(?,?,?)', ((n['id'], n['day'], json.dumps(n, ensure_ascii=False)) for n in found))
+        set_meta(db, 'awards_until', window()[1])
+        track(db, 'TED', {})
+        db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', ('TED', window()[1]))
+
+
+# Branche der Vergabe -> Branche der Meldungen
+NEWS_SECTORS = {'Gesundheitswesen': 'Gesundheitswesen', 'Öffentliche Verwaltung': 'Behörden', 'Bildung': 'Bildung', 'Energie und Wasser': 'Energie', 'Verkehr und Post': 'Verkehr und Logistik', 'Wirtschaft und Finanzen': 'Finanzwesen'}
+
+
+def load_supply():
+    """Vergaben nach Lieferant und Einrichtung ordnen und mit Vorfällen und CVEs der letzten 30 Tage verbinden."""
+    with database() as db:
+        until = get_meta(db, 'awards_until')
+        headlines = db.execute("SELECT title,day,url,source,topic,coalesce(sector,'') FROM reports LEFT JOIN report_meta USING(title) ORDER BY coalesce(published,day) DESC").fetchall()
+        severe = db.execute("SELECT DISTINCT vendor,cve FROM affected JOIN n ON n.id=cve WHERE vendor<>'' AND score>=9").fetchall()
+    stand, (known, fresh, _) = shipped_awards()[0], current_awards()
+    firms, houses, notices = {}, {}, {}
+
+    def entry(store, key, name, land):
+        e = store.setdefault(key, dict(key=key, names=Counter(), notices=[], country=Counter(), land=land))
+        e['names'][name] += 1
+        return e
+
+    for n in {n['id']: n for n in [*known, *fresh]}.values():
+        notices[n['id']] = n
+        for store, part in ((firms, 'winners'), (houses, 'buyers')):
+            for key, name in n[part]:
+                e = entry(store, key, name, n['country'])
+                e['notices'].append(n)
+                e['country'][n['country']] += 1
+        for key, name in n['helpers']:
+            entry(firms, key, name, n['country']).setdefault('helping', []).append(n)
+    names = {}
+    for part, store in (('firms', firms), ('houses', houses)):
+        for e in store.values():
+            e['part'], e['alerts'], e['critical'] = part, [], 0
+            e['name'] = part == 'firms' and ketten.LABELS.get(e['key']) or max(e['names'], key=lambda n: (e['names'][n], -len(n), n))
+            e['notices'].sort(key=lambda n: (n['day'], n['id']), reverse=True)
+            e['called'] = ketten.aliases(e['key'], e['names']) if part == 'firms' else {e['key']}
+            # Bei Allerweltsnamen muss auch das Land passen.
+            e['common'] = part == 'firms' and e['key'] not in ketten.LABELS and any(n in ketten.GENERIC for n in e['called'])
+            for name in e['called']:
+                names.setdefault(name, []).append(e)
+    # Vorfälle nur bei übereinstimmendem ganzen Namen, nie über einen gemeinsamen Wortanfang.
+    for case in incidents():
+        if case.get('headline'):
+            continue  # Schlagzeilen ohne bekanntes Opfer folgen unten mit eigener Prüfung.
+        called = {ketten.bare(case['victim'])}
+        site = re.fullmatch(r'(?:www\.)?([\w-]{5,})\.(?:[a-z]{2,3}\.)?[a-z]{2,}', case['victim'].strip().lower())
+        if site:
+            called.add(ketten.bare(site[1]))
+        for e in {id(e): e for name in called for e in names.get(name, ())}.values():
+            # „BWI Group“ aus China ist nicht die BWI der Bundeswehr: Auch bei kurzen Namen muss das Land passen, außer bei bekannten Konzernen.
+            short = e['key'] not in ketten.LABELS and all(len(n) <= 4 for n in called & e['called'])
+            if (short or e['common'] or called & ketten.GENERIC) and case['country'] != e['land']:
+                continue
+            # Eine Schlagzeile, die den Namen nur erwähnt, macht aus der Behauptung der Täter keinen Bericht.
+            reports = [r for r in case['reports'] if any(ketten.victim(r['title'], n) for n in e['called'])]
+            state = case['status'] if reports or any(s.get('press') for s in case['sources']) else 'behauptet'
+            # Behaupten es nur die Täter und passt nur ein einzelnes Wort, kann es eine gleichnamige Firma sein.
+            unsure = e['key'] in ketten.LABELS and called & e['called'] <= ketten.EVERYDAY and case['country'] not in e['country'] or state == 'behauptet' and e['part'] == 'firms' and e['key'] not in ketten.LABELS and all(' ' not in n for n in called & e['called'])
+            e['alerts'].append(dict(title=case['victim'], day=case['day'], country=case['country'], groups=case['groups'], status=state, sources=(reports+case['sources'])[:2], unsure=unsure,
+                proof=[claim_proof(s['id'], s['name'], case['victim'], s['group'], s['day'], s['url'], s['press']) for s in case['sources']]+[report_proof(r) for r in reports]))
+    cves = defaultdict(set)
+    for vendor, cve in severe:
+        # Ohne Kürzung um das Land: „Linux Polska“ ist nicht der Linux-Kernel.
+        for e in names.get(ketten.bare(vendor), ()):
+            if e['part'] == 'firms' and (e['key'] in ketten.LABELS or len(ketten.bare(vendor)) >= 4 and any(ketten.cut(ketten.RIGHTS, ketten.plain(n)) == ketten.bare(vendor) for n in e['names'])):
+                cves[e['key']].add(cve)
+    for key, found in cves.items():
+        firms[key]['critical'] = len(found)
+    # In Überschriften zählen nur unverwechselbare Namen: mehrere Wörter, bekannte Konzerne oder Lieferanten mit vielen Vergaben.
+    telling = {name: e for name, found in names.items() for e in found if name not in ketten.GENERIC and name not in analysis.COMMON and name not in ('rise', 'epic') and
+               (' ' in name and len(name) >= 8 or len(name) >= 3 and e['key'] in ketten.LABELS or len(name) >= 5 and len(e['notices']) >= 10)}
+    news = []
+    for title, day, url, source, topic, sector in headlines:
+        tokens = analysis.norm(title).split()
+        spans = [(i, i+size, telling[' '.join(tokens[i:i+size])]) for size in range(1, 7) for i in range(len(tokens)-size+1) if ' '.join(tokens[i:i+size]) in telling and ' '.join(tokens[i:i+size+1]) not in ketten.WHOLE]
+        # „CompuGroup Medical“ schlägt einen kürzeren Namen, der darin steckt.
+        found = {(e['part'], e['key']): (e, ' '.join(tokens[a:b])) for a, b, e in spans if not any(c <= a and b <= d and d-c > b-a for c, d, _ in spans)}
+        if topic in ('Ransomware','Datenabfluss','Angriff'):
+            for e, name in found.values():
+                if ketten.victim(title, name) and not any(title == s.get('title') for a in e['alerts'] for s in a['sources']):
+                    e['alerts'].append(dict(title=title, day=day, groups=[], status='berichtet', sources=[dict(title=title, source=source, url=url)], proof=[report_proof(dict(title=title, day=day, url=url, source=source))]))
+        if sector in NEWS_SECTORS.values() or found and topic in ('Ransomware','Datenabfluss','Angriff'):
+            news.append(dict(title=title, day=day, url=url, source=source, topic=topic, sector=sector, names=[dict(key=e['key'], part=e['part'], name=e['name']) for e, _ in found.values()][:4]))
+    for store in (firms, houses):
+        for e in store.values():
+            e['alerts'].sort(key=lambda a: a['day'], reverse=True)
+    return dict(until=until or stand, firms=firms, houses=houses, news=news, notices=list(notices.values()))
+
+
+def warning(e):
+    """Leer, „behauptet“ oder „berichtet“. Eine reine Behauptung der Täter darf nicht wie ein gemeldeter Vorfall aussehen."""
+    return '' if not e['alerts'] else 'behauptet' if all(a['status'] == 'behauptet' for a in e['alerts']) else 'berichtet'
+
+
+def shown_alerts(e):
+    """Ohne die ausführlichen Belege, die nur die eigene Lieferantenliste braucht."""
+    return [{k: v for k, v in a.items() if k != 'proof'} for a in e['alerts']]
+
+
+REGION = {'DACH': {'DEU','AUT','CHE'}}
+
+
+def running_since():
+    """Rahmenverträge laufen in der Regel höchstens vier Jahre. Was davor vergeben wurde, gilt als frühere Beziehung."""
+    return (dt.date.fromisoformat(window()[1])-dt.timedelta(days=4*365+1)).isoformat()
+
+
+def supply(params):
+    """Suchliste der Lieferanten oder Einrichtungen, mit id die Kette eines Eintrags."""
+    data, part = cached('supply', load_supply), 'houses' if params.get('part') == 'houses' else 'firms'
+    area = REGION.get(params.get('country','')) or ({params['country']} if params.get('country') else None)
+    branch = params.get('sector','')
+    inside = lambda n: (not area or n['country'] in area) and (not branch or n['sector'] == branch)
+    if params.get('id'):
+        return supply_chain(data, part, params['id'][:200], inside)
+    words, rows = analysis.norm(params.get('q','')[:80]).split(), []
+    for e in data[part].values():
+        text = ' '.join([e['key'], *map(analysis.norm, e['names'])])
+        if any(w not in text for w in words):
+            continue
+        found, helping = [n for n in e['notices'] if inside(n)], [n for n in e.get('helping', ()) if inside(n)]
+        # Reine Unterauftragnehmer nur auf Suche, sie haben keine eigene Vergabe.
+        if found or words and helping:
+            rows.append(supply_row(e, found, part, helping))
+    rows.sort(key=lambda r: (-r['current'], -r['partners'], -r['count'], -r['helping'], r['name']))
+    start = int(params['offset']) if re.fullmatch(r'\d{1,6}', params.get('offset','')) else 0
+    alerts = [dict(supply_row(e, found, kind, helping), alerts=shown_alerts(e)) for kind in ('firms','houses') for e in data[kind].values() if e['alerts']
+              for found, helping in [([n for n in e['notices'] if inside(n)], [n for n in e.get('helping', ()) if inside(n)])] if found or helping]
+    alerts.sort(key=lambda a: (a['alerts'][0]['day'], a['current']), reverse=True)
+    chosen = [n for n in data['notices'] if inside(n)]
+    # Meldungen der Branche und solche, die einen Lieferanten oder Auftraggeber der Auswahl nennen.
+    news = [n for n in data['news'] if (n['sector'] in NEWS_SECTORS.values() if not branch else n['sector'] == NEWS_SECTORS.get(branch))
+            or any(any(map(inside, data[x['part']][x['key']]['notices'])) for x in n['names'])]
+    # Beim Kürzen bleiben Meldungen mit genanntem Namen, die Reihenfolge ist trotzdem nach Datum.
+    kept = {id(n) for n in sorted(news, key=lambda n: not n['names'])[:40]}
+    return dict(until=data['until'], notices=len(chosen), firms=len({w[0] for n in chosen for w in n['winners']}), houses=len({b[0] for n in chosen for b in n['buyers']}),
+                sectors=Counter(n['sector'] for n in data['notices'] if not area or n['country'] in area).most_common(), total=len(rows), rows=rows[start:start+20], alerts=alerts, news=[n for n in news if id(n) in kept], news_total=len(news))
+
+
+def supply_row(e, found, part, helping=()):
+    """partners zählt alle Geschäftspartner seit 2018, current nur die der letzten vier Jahre."""
+    other, since = 'buyers' if part == 'firms' else 'winners', running_since()
+    return dict(key=e['key'], part=part, name=e['name'], count=len(found), helping=len(helping), partners=len({p[0] for n in found for p in n[other]}), current=len({p[0] for n in found if n['day'] >= since for p in n[other]}),
+                last=max((n['day'] for n in found or helping), default=''), country=e['country'].most_common(1)[0][0] if e['country'] else '',
+                kinds=[k for k, _ in Counter(n['kind'] for n in found or helping).most_common(3)], critical=e['critical'], warned=warning(e))
+
+
+def supply_chain(data, part, key, inside):
+    e = data[part].get(key)
+    if not e:
+        raise ValueError('Dieser Eintrag ist nicht vorhanden')
+    other, store = ('buyers', data['houses']) if part == 'firms' else ('winners', data['firms'])
+    found, helping, partners, since = [n for n in e['notices'] if inside(n)], [n for n in e.get('helping', ()) if inside(n)], {}, running_since()
+    for n in found:
+        for p, _ in n[other]:
+            partners.setdefault(p, []).append(n)
+    brief = lambda n: dict(id=n['id'], day=n['day'], title=n['title'], kind=n['kind'], url=ketten.NOTICE+n['id'], joint=len(n['buyers']) > 1 and len(n['winners']) > 1)
+    rows = [dict(key=p, name=store[p]['name'], count=len(ns), last=ns[0]['day'], old=ns[0]['day'] < since, country=ns[0]['country'], critical=store[p]['critical'], warned=warning(store[p]), notices=[brief(n) for n in ns[:6]]) for p, ns in partners.items()]
+    rows.sort(key=lambda r: (not r['warned'], r['old'], -r['count'], r['name']))
+    # Zweite Stufe: Bei einem Lieferanten, wen dessen Kunden noch beauftragen. Bei einer Einrichtung, wer dieselben Lieferanten nutzt.
+    # Nur laufende Beziehungen auf beiden Seiten, sonst verbindet das Bild Verträge, die Jahre auseinanderliegen.
+    back, shared = 'winners' if part == 'firms' else 'buyers', {}
+    for p, ns in partners.items():
+        for q in {q[0] for n in store[p]['notices'] if ns[0]['day'] >= since and n['day'] >= since and inside(n) for q in n[back]} - {key}:
+            shared.setdefault(q, []).append(p)
+    second = sorted(((q, ps) for q, ps in shared.items() if len(ps) > 1), key=lambda s: (-len(s[1]), data[part][s[0]]['name']))[:12]
+    helpers = Counter(h for n in found for h, _ in n['helpers']) if part == 'firms' else Counter()
+    leads = Counter(w for n in e.get('helping', []) if inside(n) for w, _ in n['winners'])
+    small = lambda q, count: dict(key=q, name=data['firms'][q]['name'], count=count, warned=warning(data['firms'][q]))
+    base = supply_row(e, found, part, helping)
+    return dict(base, everywhere=len(e['notices']), spellings=[n for n, _ in e['names'].most_common(6)], alerts=shown_alerts(e), rows=rows[:200], more=max(0, len(rows)-200),
+                second=[dict(key=q, name=data[part][q]['name'], count=len(ps), through=ps[:60], warned=warning(data[part][q])) for q, ps in second],
+                helpers=[small(q, c) for q, c in helpers.most_common(12)], leads=[small(q, c) for q, c in leads.most_common(12)])
+
+
+# --- Eigene Lieferanten ---------------------------------------------------
+# Regeln und Grenzen stehen in eigene.py. Die Liste bleibt in dieser Datenbank: Sie geht weder an die KI noch in Briefing, PDF, Suchindex oder Vollbild.
+
+OWN_TOPICS = ('Ransomware','Datenabfluss','Angriff')
+
+
+def own_index():
+    """Öffentliche Lieferanten nach Schreibweise und nach Wort, zum Vorschlagen und Wiederfinden einer Zuordnung."""
+    spelled, words = defaultdict(set), defaultdict(set)
+    for key, e in cached('supply', load_supply)['firms'].items():
+        for name in e['names']:
+            spelled[ketten.plain(name)].add(key)
+            for word in ketten.bare(name).split():
+                if len(word) >= 4 and word not in ketten.GENERIC and word not in analysis.COMMON:
+                    words[word].add(key)
+    return spelled, words
+
+
+def own_resolve(ref, name):
+    """Schlüssel können sich mit neuen Namensregeln ändern. Dann zählt die Schreibweise, unter der die Zuordnung bestätigt wurde."""
+    firms, plain = cached('supply', load_supply)['firms'], ketten.plain(name)
+    # Konzerne heißen in der Anzeige anders als in den Vergaben, ihr Schlüssel ist dafür fest.
+    if ref in firms and (ref in ketten.LABELS or any(ketten.plain(n) == plain for n in firms[ref]['names'])):
+        return ref
+    found = cached('own_index', own_index)[0].get(plain, ())
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def own_proposals(name, rejected):
+    """Bis zu fünf öffentliche Einträge, die gemeint sein könnten. Zugeordnet wird nie von selbst."""
+    firms, (spelled, words) = cached('supply', load_supply)['firms'], cached('own_index', own_index)
+    exact, hit = spelled.get(ketten.plain(name), set()), ketten.firm(name)
+    keys = [*sorted(exact), *([hit[0], ketten.SPELLED.get(hit[0].replace(' ', ''), '')] if hit else [])]
+    rare = sorted((len(words[w]), w) for w in ketten.bare(name).split() if w in words and len(words[w]) <= 8)
+    keys += [k for _, w in rare[:1] for k in sorted(words[w], key=lambda k: -len(firms[k]['notices']))[:3]]
+    result = []
+    for key in dict.fromkeys(keys):
+        if key in firms and key not in rejected:
+            e = firms[key]
+            notices = e['notices'] or e.get('helping', [])
+            result.append(dict(ref=key, name=e['name'], country=e['country'].most_common(1)[0][0] if e['country'] else notices[0]['country'], count=len(e['notices']),
+                               customers=list(dict.fromkeys(b[1] for n in notices for b in n['buyers']))[:2], url=ketten.NOTICE+notices[0]['id'],
+                               exact=exact == {key} and key not in ketten.LABELS, group=key in ketten.LABELS))
+    return result[:5]
+
+
+def names_itself(p, own, entry):
+    """Nennt der Beleg den Lieferanten mit vollem Namen, obwohl der abgelehnte Eintrag anders heißt? Dann gilt das Nein nicht für ihn."""
+    if not own or own == entry['key'] or entry['key'] not in ketten.LABELS and own in entry['called']:
+        return False
+    if p['victim']:
+        return ketten.bare(p['victim']) == own
+    return ketten.victim(p['title'], own) and not any(n != own and ' '+own+' ' in ' '+n+' ' and ketten.victim(p['title'], n) for n in entry['called'])
+
+
+def own_meant(p, names, home):
+    """Ist wirklich eine dieser Firmen gemeint und keine Schwester in einem anderen Land oder mit längerem Namen?"""
+    if p['victim']:
+        return not ketten.lands(p['victim'])-home
+    return any(ketten.victim(p['title'], n) and not ketten.sister(p['title'], n, home) for n in names)
+
+
+def own_evidence(supplier, links, claims, reports):
+    """Belege aus den laufenden Meldungen: {Kennung: Beleg}. via nennt den Weg der Zuordnung und wie sicher er ist: 0 fraglich, 1 sicher, 2 auch die Webseite passt."""
+    firms, own, bare, found = cached('supply', load_supply)['firms'], eigene.comparable(supplier['name']), ketten.bare(supplier['name']), {}
+
+    def add(item, way, sure):
+        kept = found.setdefault(item['ref'], dict(item, via={}))
+        kept['via'][way] = max(int(sure), kept['via'].get(way, 0))
+
+    blocked, named_home = set(), ketten.lands(supplier['name'])
+    for link in links:
+        key = own_resolve(link['ref'], link['name'])
+        if not key:
+            continue
+        home = named_home or {c for c, _ in firms[key]['country'].most_common(1)} or {'DEU'}
+        for alert in firms[key]['alerts']:
+            for p in alert['proof']:
+                if link['state'] == 'nein':
+                    if not names_itself(p, own, firms[key]):
+                        blocked.add(p['ref'])
+                    continue
+                # Hinter einem Konzern stehen viele Firmen. Ein Vorfall bei einer Schwester ist kein Vorfall beim eigenen Lieferanten.
+                group = key in ketten.LABELS
+                names = {bare, key} if group else firms[key]['called'] | {bare}
+                add(p, 'link '+link['ref'], not alert.get('unsure') and own_meant(p, names, home) and not (group and p['victim'] and ketten.bare(p['victim']) not in names))
+    # Mehrere Wörter sind unverwechselbar genug. Ein einzelnes Wort kann eine gleichnamige Firma sein.
+    telling, site, home = ' ' in own and len(own) >= 8, supplier['data']['domain'], named_home or {'DEU'}
+    for p in {id(p): p for p in [*(claims['name'].get(own, ()) if own else ()), *(claims['domain'].get(site, ()) if site else ())]}.values():
+        named, hosted = bool(own) and ketten.bare(p['victim']) == own, bool(site) and p['domain'] == site
+        if p['ref'] not in blocked:
+            add(p, 'name', 2 if hosted and (named or set(ketten.bare(p['victim']).split()) & set(bare.split())) else named and telling and own_meant(p, (own,), home))
+    for text, p in reports if own else ():
+        if ' '+own+' ' in text and p['ref'] not in blocked and ketten.victim(p['title'], own):
+            add(p, 'name', telling and own_meant(p, (own,), home))
+    return found
+
+
+def collect_cases(only=None):
+    """Meldungen zu den eigenen Lieferanten als offene Fälle festhalten. Sie bleiben, auch wenn die Meldung nach 30 Tagen verschwindet."""
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        suppliers = own_rows(db, only)
+        if not suppliers:
+            return
+        links = defaultdict(list)
+        for r in db.execute('SELECT * FROM supplier_links'):
+            links[r['supplier']].append(dict(r))
+        claims = dict(name=defaultdict(list), domain=defaultdict(list))
+        for r in db.execute('SELECT * FROM claims'):
+            p = claim_proof(r['id'], r['source'], r['victim'], r['grp'], r['discovered'][:10], r['url'], r['press'])
+            p['domain'] = re.sub(r'^www\.', '', (r['domain'] or '').strip().lower())
+            claims['name'][ketten.bare(r['victim'])].append(p)
+            claims['domain'][p['domain']].append(p)
+        reports = [(' '+analysis.norm(r['title'])+' ', report_proof(r)) for r in db.execute('SELECT * FROM reports WHERE topic IN ('+in_list(OWN_TOPICS)+')')]
+        def reopen(case, level, sure):
+            """Aus einer geklärten Behauptung der Täter ist ein Bericht geworden. Es zählt der ganze Fall, nicht der einzelne Beleg."""
+            if case['state'] == 'geklaert' and case['level'] == 1 < level and (sure > 0 or case['sure'] <= 0):
+                db.execute("UPDATE supplier_cases SET state='',settled='',settled_by='' WHERE id=?", (case['id'],))
+                case.update(state='', settled='')
+            case['level'] = max(case['level'], level)
+
+        for s in suppliers:
+            found = own_evidence(s, links[s['id']], claims, reports)
+            known = {r['ref']: dict(r, via=json.loads(r['via'])) for r in db.execute('SELECT * FROM supplier_proofs WHERE supplier=?', (s['id'],))}
+            cases = {r['id']: dict(r, sure=-1, level=0) for r in db.execute('SELECT * FROM supplier_cases WHERE supplier=?', (s['id'],))}
+            for p in known.values():
+                case = cases[p['fall']]
+                case.update(sure=max([case['sure'], *(v for w, v in p['via'].items() if w != 'eigene')]), level=max(case['level'], p['level']))
+            for ref, p in sorted(found.items(), key=lambda x: (x[1]['day'], x[0])):
+                old, sure = known.get(ref), max(p['via'].values())
+                # Dieselbe Gruppe nennt dieselbe Firma lange nach dem Klären erneut: ein neuer Vorfall unter alter Kennung.
+                if old and cases[old['fall']]['state'] == 'geklaert' and eigene.days(p['day'], old['day']) > eigene.SPAN:
+                    db.execute("UPDATE supplier_proofs SET ref=ref||' '||day WHERE supplier=? AND ref=?", (s['id'], ref))
+                    old = None
+                if old:
+                    via, level = {**old['via'], **p['via']}, max(old['level'], p['level'])
+                    if (via, level) != (old['via'], old['level']):
+                        db.execute('UPDATE supplier_proofs SET via=?,level=?,url=?,medium=? WHERE supplier=? AND ref=?', (json.dumps(via), level, p['url'], p['medium'], s['id'], ref))
+                    reopen(cases[old['fall']], level, sure)
+                    continue
+                case = eigene.place(cases.values(), dict(p, sure=sure))
+                if case is None:
+                    number = db.execute('INSERT INTO supplier_cases(supplier,first) VALUES(?,?)', (s['id'], p['day'])).lastrowid
+                    case = cases[number] = dict(id=number, first=p['day'], state='', settled='', sure=sure, level=p['level'])
+                reopen(case, p['level'], sure)
+                case['sure'] = max(case['sure'], sure)
+                db.execute('INSERT INTO supplier_proofs VALUES(?,?,?,?,?,?,?,?,?)', (s['id'], ref, case['id'], p['level'], p['day'], p['medium'], p['title'], p['url'], json.dumps(p['via'])))
+
+
+def claim_proof(key, source, victim, group, day, url, press):
+    """Beleg aus der Leak-Beobachtung. Erst ein verlinkter Pressebericht macht aus der Behauptung der Täter eine Meldung."""
+    return dict(ref='taeter '+key, level=2 if press else 1, day=day, medium=urlparse(press).hostname or source if press else source, title=victim+(' ('+group+')' if group else ''), url=press or url, victim=victim)
+
+
+def report_proof(r):
+    return dict(ref='bericht '+r['url'], level=3 if analysis.confirms(r['title']) else 2, day=r['day'], medium=r['source'], title=r['title'], url=r['url'], victim='')
+
+
+def own_rows(db, only=None):
+    rows = db.execute('SELECT id,name,data,unlisted,changed FROM suppliers'+(' WHERE id=?' if only else '')+' ORDER BY name COLLATE NOCASE', (only,) if only else ()).fetchall()
+    blank = dict.fromkeys(eigene.FIELDS, '')
+    return [dict(id=r[0], name=r[1], data=dict(blank, **json.loads(r[2])), unlisted=r[3], changed=r[4]) for r in rows]
+
+
+def own_list(params):
+    """Alle eigenen Lieferanten mit Zuordnung und Fällen. kurz=1 liefert nur, was die Startseite braucht."""
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        suppliers, fresh = own_rows(db), fresh_sources(db)
+        links, proofs, cases = defaultdict(list), defaultdict(list), defaultdict(list)
+        for r in db.execute('SELECT * FROM supplier_links ORDER BY decided'):
+            links[r['supplier']].append(dict(r))
+        for r in db.execute('SELECT * FROM supplier_proofs ORDER BY level DESC,day DESC'):
+            proofs[r['fall']].append(dict(r, via=json.loads(r['via']), sure=any(json.loads(r['via']).values())))
+        for r in db.execute('SELECT * FROM supplier_cases ORDER BY first DESC,id DESC'):
+            cases[r['supplier']].append(dict(r))
+    order, rows = ('gemeldet','behauptet','pruefen','zuordnen','ruhig'), []
+    rejected = {s: {own_resolve(l['ref'], l['name']) or l['ref'] for l in found if l['state'] == 'nein'} for s, found in links.items()}
+    for s in suppliers:
+        confirmed = [dict(ref=l['ref'], name=l['name'], key=own_resolve(l['ref'], l['name'])) for l in links[s['id']] if l['state'] == 'ja']
+        listed = []
+        for c in cases[s['id']]:
+            found = proofs[c['id']]
+            # Nach „Ja, unsere Firma“ zählen auch spätere Belege, die genau diesen Namen nennen.
+            ours = any('bestaetigt' in p['via'] for p in found)
+            sure = [p for p in found if p['sure'] or ours and 'name' in p['via'] and (p['ref'].startswith('taeter ') or not ketten.sister(p['title'], ketten.bare(s['name']), ketten.lands(s['name']) or {'DEU'}))]
+            listed.append(dict(id=c['id'], first=c['first'], last=max((p['day'] for p in found), default=c['first']), state=c['state'], settled=c['settled'], settled_by=c['settled_by'], sure=bool(sure),
+                               status=eigene.LEVELS[max((p['level'] for p in sure or found), default=1)], count=len(found),
+                               proofs=[{k: p[k] for k in ('day','medium','title','url','level')} for p in found[:6]]))
+        for c in listed:
+            c['kind'] = 'pruefen' if not c['sure'] else 'behauptet' if c['status'] == 'behauptet' else 'gemeldet'
+        # Der stärkste Fall steht vorn und bestimmt die Marke des Lieferanten.
+        opened = sorted((c for c in listed if not c['state']), key=lambda c: order.index(c['kind']))
+        # Nach dem Klären kam etwas Neues: Das soll auffallen.
+        for c in opened:
+            c['again'] = any(o['state'] == 'geklaert' and o['first'] <= c['first'] for o in listed)
+        linked = any(l['key'] for l in confirmed)
+        proposals = [] if linked or s['unlisted'] else own_proposals(s['name'], rejected.get(s['id'], ()))
+        # Ohne passenden öffentlichen Eintrag gibt es nichts zu entscheiden. Dann zählen Name und Webseite, sofern sie etwas taugen.
+        matched = linked or not proposals and bool(s['data']['domain'] or eigene.comparable(s['name']))
+        state = opened[0]['kind'] if opened else 'ruhig' if matched else 'zuordnen'
+        rows.append(dict(s, **s.pop('data'), links=confirmed, matched=matched, named=bool(eigene.comparable(s['name'])), proposals=proposals, state=state, open=opened, past=[c for c in listed if c['state']]))
+    weight = {'hoch': 0, 'mittel': 1, '': 2, 'gering': 3}
+    rows.sort(key=lambda r: (order.index(r['state']), weight[r['weight']], analysis.norm(r['name'])))
+    result = dict(total=len(rows), counts={**dict.fromkeys(order, 0), **Counter(r['state'] for r in rows)}, unmatched=sum(not r['matched'] for r in rows),
+                  # Ohne frische Daten wäre „keine Meldung“ eine Behauptung ins Blaue.
+                  stale=[n for n in ('ransomware.live','RansomLook','Google News','Google News Deutsch') if n not in fresh])
+    if params.get('kurz'):
+        return dict(result, rows=[{k: r[k] for k in ('id','name','state','weight','open')} for r in rows if r['open']][:8])
+    return dict(result, rows=rows)
+
+
+def own_id(db, data):
+    if type(data.get('id')) is not int or not db.execute('SELECT 1 FROM suppliers WHERE id=?', (data['id'],)).fetchone():
+        raise ValueError('Dieser Lieferant ist nicht mehr vorhanden')
+    return data['id']
+
+
+def own_store(db, number, name, fields):
+    """Anlegen oder ändern. Name und Lieferantennummer gibt es nur einmal."""
+    others = [r for r in own_rows(db) if r['id'] != number]
+    if any(ketten.plain(r['name']) == ketten.plain(name) for r in others):
+        raise ValueError('Diesen Lieferanten gibt es schon')
+    if fields['number'] and any(r['data']['number'] == fields['number'] for r in others):
+        raise ValueError('Diese Lieferantennummer ist schon vergeben')
+    row = (name, ketten.plain(name), json.dumps({k: v for k, v in fields.items() if v}, ensure_ascii=False), now()+' '+secrets.token_hex(4))
+    if number:
+        before = db.execute('SELECT plain FROM suppliers WHERE id=?', (number,)).fetchone()[0]
+        db.execute('UPDATE suppliers SET name=?,plain=?,data=?,changed=? WHERE id=?', (*row, number))
+        if before != row[1]:
+            db.execute("UPDATE suppliers SET unlisted='' WHERE id=?", (number,))
+        return number
+    if len(others) >= eigene.MOST:
+        raise ValueError('Die Liste ist auf {} Lieferanten begrenzt'.format(eigene.MOST))
+    return db.execute('INSERT INTO suppliers(name,plain,data,changed,created) VALUES(?,?,?,?,?)', (*row, now())).lastrowid
+
+
+def own_link(db, number, ref, state='ja'):
+    firms = cached('supply', load_supply)['firms']
+    if not isinstance(ref, str) or ref not in firms:
+        raise ValueError('Dieser öffentliche Eintrag ist nicht vorhanden')
+    db.execute('INSERT OR REPLACE INTO supplier_links VALUES(?,?,?,?,?)', (number, ref, firms[ref]['name'], state, now()))
+
+
+def own_save(data, user):
+    number, ref, changed = data.pop('id', None), data.pop('ref', None), data.pop('changed', None)
+    name, fields = eigene.check(data)
+    cached('supply', load_supply)  # vorab, damit die Schreibsperre kurz bleibt
+    with watch_lock:
+        with database() as db:
+            if number is not None:
+                number = own_id(db, {'id': number})
+                if db.execute('SELECT changed FROM suppliers WHERE id=?', (number,)).fetchone()[0] != changed:
+                    raise ValueError('Dieser Lieferant wurde inzwischen geändert. Bitte neu öffnen')
+            # Der Knopf auf der öffentlichen Karte schickt nur Name und Eintrag. Steht die Firma schon in der Liste, bestätigt er die Zuordnung.
+            same = db.execute('SELECT id FROM suppliers WHERE plain=?', (ketten.plain(name),)).fetchone() if ref is not None and number is None and not any(fields.values()) else None
+            number = same[0] if same else own_store(db, number, name, fields)
+            if ref is not None:
+                own_link(db, number, ref)
+        collect_cases(number)
+    return dict(id=number)
+
+
+def own_delete(data, user):
+    with watch_lock, database() as db:
+        own_forget(db, own_id(db, data))
+
+
+def own_forget(db, number=None):
+    for table, column in (('supplier_proofs','supplier'),('supplier_cases','supplier'),('supplier_links','supplier'),('suppliers','id')):
+        db.execute(f'DELETE FROM {table}'+(f' WHERE {column}=?' if number else ''), (number,) if number else ())
+
+
+def own_clear(data, user):
+    if data.get('sure') is not True:
+        raise ValueError('Ungültige Anfrage')
+    with watch_lock, database() as db:
+        own_forget(db)
+
+
+def own_assign(data, user):
+    """Zuordnung zum öffentlichen Eintrag: ja, nein oder „Keine davon“. all bestätigt alle, deren voller Name genau einmal vorkommt."""
+    if data.get('all') is True:
+        with watch_lock:
+            chosen = [(r['id'], p['ref']) for r in own_list({})['rows'] for p in r['proposals'] if p['exact']]
+            with database() as db:
+                for number, ref in chosen:
+                    own_link(db, number, ref)
+            collect_cases()
+        return dict(done=len(chosen))
+    cached('supply', load_supply)
+    with watch_lock:
+        with database() as db:
+            number = own_id(db, data)
+            if data.get('unlisted') is True:
+                db.execute('UPDATE suppliers SET unlisted=? WHERE id=?', (window()[1], number))
+            elif data.get('state') in ('ja','nein'):
+                ref, gone = data.get('ref'), 0
+                # Alte Zuordnungen, deren Eintrag nicht mehr zu finden ist, verschwinden mit. Lösen geht auch für sie.
+                for old, name in db.execute("SELECT ref,name FROM supplier_links WHERE supplier=? AND state='ja'", (number,)).fetchall():
+                    key = own_resolve(old, name)
+                    if data['state'] == 'nein' and ref in (old, key) or data['state'] == 'ja' and key is None:
+                        own_unlink(db, number, old, key)
+                        db.execute('DELETE FROM supplier_links WHERE supplier=? AND ref=?', (number, old))
+                        ref, gone = key if key and data['state'] == 'nein' else ref, gone+1
+                public = ref in cached('supply', load_supply)['firms'] if isinstance(ref, str) else False
+                if data['state'] == 'ja' or public or not gone:
+                    own_link(db, number, ref, data['state'])
+                if data['state'] == 'ja':
+                    db.execute("UPDATE suppliers SET unlisted='' WHERE id=?", (number,))
+                elif public:
+                    own_unlink(db, number, ref, ref)
+            else:
+                raise ValueError('Ungültige Anfrage')
+        collect_cases(number)
+
+
+def own_unlink(db, number, ref, key):
+    """Belege, die nur über diesen Eintrag kamen, gehören nicht zum Lieferanten. Alles andere bleibt. key ist der heutige Schlüssel des Eintrags oder None."""
+    firms, own = cached('supply', load_supply)['firms'], eigene.comparable(db.execute('SELECT name FROM suppliers WHERE id=?', (number,)).fetchone()[0])
+    foreign = {p['ref'] for a in firms[key]['alerts'] for p in a['proof'] if not names_itself(p, own, firms[key])} if key else set()
+    for proof, via in db.execute('SELECT ref,via FROM supplier_proofs WHERE supplier=?', (number,)).fetchall():
+        via = json.loads(via)
+        left = {w: s for w, s in via.items() if w != 'link '+ref and not (w == 'name' and proof in foreign)}
+        if not left:
+            db.execute('DELETE FROM supplier_proofs WHERE supplier=? AND ref=?', (number, proof))
+        elif left != via:
+            db.execute('UPDATE supplier_proofs SET via=? WHERE supplier=? AND ref=?', (json.dumps(left), number, proof))
+    db.execute('DELETE FROM supplier_cases WHERE supplier=? AND id NOT IN (SELECT fall FROM supplier_proofs)', (number,))
+
+
+def own_case(data, user):
+    """Fall klären, als falsche Firma markieren, wieder öffnen oder selbst eine Meldung des Lieferanten eintragen."""
+    action = data.get('action')
+    with watch_lock, database() as db:
+        if action == 'melden':
+            number, day = own_id(db, data), window()[1]
+            # Ein Doppelklick ist kein zweiter Vorfall.
+            if db.execute("SELECT 1 FROM supplier_cases c JOIN supplier_proofs p ON p.fall=c.id WHERE c.supplier=? AND c.state='' AND p.ref LIKE 'eigene %' AND p.day=?", (number, day)).fetchone():
+                return
+            case = db.execute('INSERT INTO supplier_cases(supplier,first) VALUES(?,?)', (number, day)).lastrowid
+            db.execute('INSERT INTO supplier_proofs VALUES(?,?,?,3,?,?,?,?,?)', (number, 'eigene {}'.format(case), case, day, '', 'Der Lieferant hat uns informiert', '', json.dumps({'eigene': 1})))
+            return
+        if type(data.get('case')) is not int or not db.execute('SELECT 1 FROM supplier_cases WHERE id=?', (data['case'],)).fetchone():
+            raise ValueError('Dieser Fall ist nicht mehr vorhanden')
+        if action == 'unsere':
+            for ref, via in db.execute('SELECT ref,via FROM supplier_proofs WHERE fall=?', (data['case'],)).fetchall():
+                db.execute('UPDATE supplier_proofs SET via=? WHERE fall=? AND ref=?', (json.dumps(dict(json.loads(via), bestaetigt=1)), data['case'], ref))
+        elif action in ('geklaert','falsch','offen'):
+            db.execute('UPDATE supplier_cases SET state=?,settled=?,settled_by=? WHERE id=?', ('' if action == 'offen' else action, '' if action == 'offen' else now(), '' if action == 'offen' else user['name'] or user['mail'], data['case']))
+        else:
+            raise ValueError('Ungültige Anfrage')
+
+
+def own_compare(db, raw):
+    rows = own_rows(db)
+    return dict(eigene.compare(raw, [dict(r['data'], id=r['id'], name=r['name']) for r in rows]), digest=digest([[r['id'], r['changed']] for r in rows]))
+
+
+def own_check(data, user):
+    """Vorschau, speichert nichts."""
+    with database() as db:
+        return own_compare(db, data.get('text'))
+
+
+def own_import(data, user):
+    with watch_lock:
+        with database() as db:
+            found = own_compare(db, data.get('text'))
+            if found['digest'] != data.get('digest'):
+                raise ValueError('Die Liste wurde inzwischen geändert. Bitte noch einmal prüfen')
+            done, known = Counter(), {r['id']: r for r in own_rows(db)}
+            for row in found['rows']:
+                if row['state'] in ('neu','geaendert') or row['state'] == 'aehnlich' and data.get('similar') is True:
+                    old = known[row['id']]['data'] if 'id' in row else dict.fromkeys(eigene.FIELDS, '')
+                    own_store(db, row.get('id'), row['name'], dict(old, **row['fields']))
+                    done['geaendert' if 'id' in row else 'neu'] += 1
+        collect_cases()
+    return dict(new=done['neu'], changed=done['geaendert'])
+
+
+def own_export():
+    with database() as db:
+        return eigene.export([dict(r['data'], name=r['name']) for r in own_rows(db)])
+
+
+def own_search(q):
+    """Treffer in der eigenen Liste, frisch gelesen statt aus dem Index. So bleibt nach dem Löschen nichts zurück."""
+    wanted, without, _ = suche.terms(q)
+    if not wanted:
+        return []
+    with database() as db:
+        rows = own_rows(db)
+    found = []
+    for r in rows:
+        body = ' '.join(r['data'][f] for f in ('service','products','parent','domain','number','instead') if r['data'][f])
+        text = suche.fold(r['name']), suche.fold(body)
+        near = suche.grade(*text, json.dumps([wanted, without])) if all(w in ' '.join(text) for w in wanted) else -1
+        if near >= 0:
+            found.append((near, dict(ref=str(r['id']), day='', data=dict(id=r['id']), title=suche.excerpt(r['name'], wanted, whole=True), text=suche.excerpt(body, wanted) if body else [])))
+    return [r for _, r in sorted(found, key=lambda f: f[0])]
+
+
+# --- Volltextsuche --------------------------------------------------------
+
+index_lock, index_wanted, index_broken = threading.Lock(), threading.Event(), threading.Event()
+
+
+def index_file():
+    return DB.with_name('suche.sqlite')
+
+
+def fixed_rows():
+    """Mitgelieferte Listen: Hersteller mit Produkten und die Vergaben."""
+    for v in catalogue()[1]:
+        yield 'hersteller', v['name'], str(v['last']), dict(count=v['count'], products=len(v['products'])), v['name'], ' · '.join([*v['names'][1:], *v['products'], *v['initials'].values()])
+    for n in current_awards()[0]:
+        yield award_row(n)
+
+
+def award_row(n):
+    people = lambda part: [dict(key=k, name=name) for k, name in n[part][:4]]
+    return ('vergabe', n['id'], n['day'], dict(url=ketten.NOTICE+n['id'], kind=n['kind'], sector=n['sector'], country=n['country'], buyers=people('buyers'), winners=people('winners')),
+            n['title'] or 'Vergabe '+n['id'], ' · '.join([*(name for part in ('buyers','winners','helpers') for _, name in n[part]), n['kind'], n['sector'], n['id']]))
+
+
+def current_rows():
+    """Alles aus den laufenden Abrufen."""
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        grouped = lambda sql: [(r[0], r[1]) for r in db.execute(sql)]
+        gather = defaultdict(list)
+        for key, text in grouped("SELECT DISTINCT cve,trim(vendor||' '||product) FROM affected") + grouped("SELECT cve,text FROM actions"):
+            gather[key].append(text)
+        cves = rows_of(db, 'SELECT c.id,c.pub,c.score,c.added,c.product,c.title,c.description,c.summary,names.name FROM combined c LEFT JOIN names USING(id)')
+        old = rows_of(db, 'SELECT * FROM catalog WHERE id NOT IN (SELECT id FROM combined)')
+        links = defaultdict(list)
+        for kind, ref, cve in db.execute('SELECT kind,ref,cve FROM links'):
+            links[kind, ref].append(cve)
+        advisories = rows_of(db, 'SELECT id,source,title,url,updated,summary,severity FROM advisories')
+        news = rows_of(db, 'SELECT r.*,sector FROM reports r LEFT JOIN report_meta USING(title)')
+        leaks = rows_of(db, 'SELECT * FROM breaches')
+        found = defaultdict(list)
+        for system, name in db.execute('SELECT DISTINCT system,plugins.name FROM hits JOIN plugins ON plugins.id=plugin'):
+            found[system].append(name or '')
+        systems = rows_of(db, 'SELECT * FROM systems')
+    join = lambda *values: ' · '.join(str(v) for v in values if v)
+    for r in cves:
+        yield 'cve', r['id'], r['pub'] or r['added'], dict(score=r['score'], kev=bool(r['added'])), join(r['id'], r['name'] or r['title']), join(r['description'], r['summary'], r['product'], *dict.fromkeys(gather[r['id']]))
+    for r in old:
+        yield 'cve', r['id'], r['added'], dict(score=None, kev=True), join(r['id'], r['title']), join(r['product'], r['action'])
+    for r in advisories:
+        yield 'warnung', r['id'], (r['updated'] or '')[:10], dict(url=r['url'], source=r['source'], severity=r['severity']), r['title'], join(r['id'], r['source'], r['summary'], *links['advisory', r['id']])
+    for r in news:
+        yield 'meldung', r['title'], r['day'], dict(url=r['url'], source=r['source']), r['title'], join(r['source'], r['topic'], r['sector'], *links['report', r['title']])
+    used = Counter()
+    for i in incidents():
+        place = WORLD[i['country']][0] if i['country'] in WORLD else i['country']
+        source = (i['reports']+i['sources'] or [{}])[0]
+        # Namen in fremder Schrift bündelt der Abgleich nicht. Zwei Vorfälle dürfen dann nicht denselben Schlüssel haben.
+        ref = i['victim']+' '+i['first']
+        used[ref] += 1
+        yield 'vorfall', ref+(' #{}'.format(used[ref]) if used[ref] > 1 else ''), i['day'], dict(url=source.get('url') or '', source=source.get('source') or source.get('name') or '', status=i['status'], groups=i['groups']), i['victim'], join(*i['groups'], i['sector'], place, *(r['title'] for r in i['reports']))
+    for b in leaks:
+        yield 'panne', b['id'], b['added'][:10], dict(url=b['url'], accounts=b['accounts']), b['title'], join(b['domain'], b['data'])
+    shipped = {n['id'] for n in shipped_awards()[1]}
+    for n in current_awards()[1]:
+        if n['id'] not in shipped:
+            yield award_row(n)
+    supplies = cached('supply', load_supply)
+    for part in ('firms','houses'):
+        for e in supplies[part].values():
+            yield 'partner', part+' '+e['key'], e['notices'][0]['day'] if e['notices'] else '', dict(part=part, key=e['key'], name=e['name'], count=len(e['notices']), warned=warning(e)), e['name'], join(*(n for n in e['names'] if n != e['name']))
+    for r in systems:
+        yield 'system', r['id'], '', dict(ip=r['ip'], os=r['os']), r['name'] or r['ip'], join(r['ip'], r['os'], r['repository'], *found[r['id']])
+
+
+def index_soon():
+    """Den Index im Hintergrund auffrischen. Kommt währenddessen ein neuer Auftrag, läuft danach noch eine Runde."""
+    index_wanted.set()
+    threading.Thread(target=index_run, daemon=True).start()
+
+
+def index_drop():
+    """Der Index enthält nichts, was es nicht auch anderswo gibt."""
+    for suffix in ('','-wal','-shm'):
+        index_file().with_name('suche.sqlite'+suffix).unlink(missing_ok=True)
+
+
+def index_build():
+    have = suche.stamps(index_file())
+    if not have or index_broken.is_set():
+        index_drop()
+        index_broken.clear()
+        have = {}
+    fixed = digest(*(hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in ('hersteller.json.gz','lieferketten.json.gz','ketten.py')),
+                   # Berichtigt ein Abruf eine mitgelieferte Vergabe, verschwindet die alte Fassung auch aus der Suche.
+                   sorted(current_awards()[2]))
+    if have.get('fest') != suche.VERSION+' '+fixed:
+        suche.build(index_file(), 'fest', fixed, fixed_rows())
+    suche.build(index_file(), 'laufend', now(), current_rows())
+
+
+def damaged(exc):
+    """Beschädigt, nicht nur gesperrt oder ohne Platz."""
+    return isinstance(exc, sqlite3.DatabaseError) and not isinstance(exc, sqlite3.OperationalError)
+
+
+def index_run():
+    with index_lock:
+        while index_wanted.is_set():
+            index_wanted.clear()
+            try:
+                try:
+                    index_build()
+                except sqlite3.DatabaseError as exc:
+                    if not damaged(exc):
+                        raise
+                    index_broken.set()
+                    index_build()
+                status['errors'].pop('Volltextsuche', None)
+            except Exception as exc:
+                status['errors']['Volltextsuche'] = 'Der Suchindex konnte nicht aufgebaut werden: '+str(exc)
+                print('Volltextsuche:', repr(exc), file=sys.stderr, flush=True)
+
+
+def search(params):
+    kind = params.get('kind','')
+    if kind and kind not in suche.KINDS:
+        raise ValueError('Unbekannter Filter')
+    offset = int(params['offset']) if re.fullmatch(r'\d{1,6}', params.get('offset','')) else 0
+    have, found = suche.stamps(index_file()), dict(total=0, counts={}, groups=[], ignored=[])
+    if have:
+        try:
+            found = suche.search(index_file(), params.get('q',''), '' if kind == 'eigener' else kind, offset)
+        except sqlite3.DatabaseError as exc:
+            if not damaged(exc):
+                raise
+            have = {}
+            index_broken.set()
+            index_soon()
+    mine = own_search(params.get('q',''))
+    if mine:
+        found.update(total=found['total']+len(mine), counts={'eigener': len(mine), **found['counts']})
+        if kind in ('','eigener'):
+            found['groups'] = [dict(kind='eigener', total=len(mine), rows=mine[offset:offset+suche.PAGE] if kind else mine[:5]), *([] if kind else found['groups'])]
+    elif kind == 'eigener':
+        found['groups'] = []
+    # Ohne Fehlertext, der könnte Pfade verraten. Die Einzelheiten stehen im Protokoll.
+    return dict(found, ready=set(have) >= set(suche.PARTS), failed='Volltextsuche' in status['errors'])
+
+
 # --- Ablauf „Alles aktualisieren“ -----------------------------------------
 
 HANDLERS = {'modified': nvd, 'Microsoft': msrc, 'GitHub Advisories': github, 'Cisco': cisco, 'Fortinet': fortinet,
-            'BSI / CERT-Bund': bsi, 'CERT-EU': cert_eu, 'CERT.at': cert_at,
-            'Have I Been Pwned': breaches, 'FIRST EPSS': epss, 'ransomware.live': ransomware_live, 'RansomLook': ransomlook}
-SOURCES = ['CISA','modified','CVE List','Microsoft','GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','FIRST EPSS',
-           'ransomware.live','RansomLook','Have I Been Pwned',*RSS]
+            'BSI / CERT-Bund': bsi, 'CERT-EU': cert_eu, 'CERT.at': cert_at, 'CERT-FR': cert_fr, 'CERT@VDE': cert_vde, 'AWS': aws, 'NHS England': nhs,
+            'Have I Been Pwned': breaches, 'FIRST EPSS': epss, 'ransomware.live': ransomware_live, 'RansomLook': ransomlook, 'TED': awards}
+SOURCES = ['CISA','modified','CVE List','Microsoft','GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England','FIRST EPSS',
+           'ransomware.live','RansomLook','Have I Been Pwned','TED',*RSS]
 # Diese Anbieter begrenzen Abrufe. Innerhalb der Frist gilt der letzte Stand als aktuell.
 COOLDOWN = {'ransomware.live': 30, 'RansomLook': 30, 'GitHub Advisories': 15}
 
@@ -840,7 +1884,7 @@ COOLDOWN = {'ransomware.live': 30, 'RansomLook': 30, 'GitHub Advisories': 15}
 # Der automatische Abruf richtet sich nach dem Rhythmus der Anbieter. Häufiger gäbe es dort nichts Neues, nur unnötige Last.
 # Abgezogen werden zwei Minuten Spielraum. Bei ransomware.live sind sie aufgeschlagen, weil 30 Minuten dort Pflicht sind.
 PACE = {'GitHub Advisories': 15, 'ransomware.live': 32, 'RansomLook': 30, 'CISA': 60, 'modified': 120, 'CVE List': 60, 'Microsoft': 120, 'Cisco': 60, 'Fortinet': 60, 'BSI / CERT-Bund': 30, 'CERT-EU': 60,
-        'CERT.at': 60, 'Have I Been Pwned': 60, 'CERT-EU Analysen': 240, 'SANS ISC': 30, 'FIRST EPSS': 240}
+        'CERT.at': 60, 'CERT-FR': 60, 'CERT@VDE': 240, 'AWS': 120, 'NHS England': 60, 'Have I Been Pwned': 60, 'CERT-EU Analysen': 240, 'SANS ISC': 30, 'FIRST EPSS': 240, 'BornCity': 60, 'Google News Deutsch': 30, 'CISA ICS Medical': 240, 'TED': 720}
 
 
 def cooling(name, limits=COOLDOWN):
@@ -856,8 +1900,8 @@ def start_sync(auto=False):
         return False
     # Der automatische Abruf überspringt Quellen. Deren Fehler und Hinweise gelten weiter.
     kept = {k: {n: v for n, v in status.get(k, {}).items() if auto and n in (*SOURCES, SCAN)} for k in ('errors', 'notes')}
-    status.update(job='Start', detail='', step=0, **kept)
-    threading.Thread(target=sync, args=(auto,), daemon=True).start()
+    status.update(job='Start', detail='', plan=[], **kept)
+    threading.Thread(target=sync, name='Abruf', args=(auto,), daemon=True).start()
     return True
 
 
@@ -897,12 +1941,14 @@ def sync(auto=False):
     try:
         with database() as db:
             set_meta(db, 'sync_started', now())
-        for i,name in enumerate(SOURCES,1):
-            status.update(job=name, step=i, detail='')
+        # Etwas Spielraum, sonst fiele jeder zweite Abruf wegen weniger Sekunden aus.
+        pace = {k: v-2 for k, v in PACE.items()}
+        due = [name for name in SOURCES if not (auto and cooling(name, pace)) or name=='CISA' and no_catalog()]
+        # Der Ablauf steht vorab fest, damit die Oberfläche zeigen kann, wie viel ansteht.
+        status['plan'] = [*due, *([SCAN] if scan_due(auto) else []), REVIEW]
+        for name in due:
+            status.update(job=name, detail='')
             try:
-                # Etwas Spielraum, sonst fiele jeder zweite Abruf wegen weniger Sekunden aus.
-                if auto and cooling(name, {k: v-2 for k, v in PACE.items()}) and not (name=='CISA' and no_catalog()):
-                    continue
                 for kind in ('errors', 'notes'):
                     status.setdefault(kind, {}).pop(name, None)
                 if not auto and cooling(name):
@@ -923,9 +1969,11 @@ def sync(auto=False):
                     db.execute("""INSERT INTO fetches VALUES(?,NULL,NULL,?,?) ON CONFLICT(source) DO UPDATE SET
                         tried=excluded.tried,error=excluded.error""", (name, now(), str(exc)[:300]))
             changed()
-        if tenable.ready(tenable.load(DB.parent)) and not (auto and cooling(SCAN, {SCAN: 58}) and not scan_outdated()):
+        if scan_due(auto):  # Neu geprüft, weil der Abruf eine gefundene CVE dringend gemacht haben kann.
+            if SCAN not in status['plan']:
+                status['plan'] = [*due, SCAN, REVIEW]
             scan_fetch()
-        status.update(job='Auswertung', detail='')
+        status.update(job=REVIEW, detail='')
         evaluate()
     except Exception as exc:
         status['errors']['Datenbank'] = str(exc)
@@ -943,7 +1991,7 @@ def finish():
 
 # --- Abgleich mit dem eigenen Tenable Security Center ---------------------
 
-SCAN = 'Tenable'
+SCAN, REVIEW = 'Tenable', 'Auswertung'
 scan_guard, scan_waiting = threading.RLock(), threading.Lock()
 
 
@@ -969,14 +2017,18 @@ def scan_outdated():
         return not checked.issuperset(relevant(db, dict(db.execute('SELECT cve,severity FROM scan').fetchall())))
 
 
+def scan_due(auto):
+    return tenable.ready(tenable.load(DB)) and not (auto and cooling(SCAN, {SCAN: 58}) and not scan_outdated())
+
+
 def scan_fetch():
     """Zuerst alle gefundenen CVEs mit Anzahl, dann die betroffenen Systeme zu denen, die nach Lagebild dringend sind."""
-    settings = tenable.load(DB.parent)
+    settings = tenable.load(DB)
     status.update(job=SCAN, detail='')
 
     def progress(text):
         status['detail'] = text
-        if tenable.load(DB.parent) != settings:
+        if tenable.load(DB) != settings:
             raise tenable.Cancelled  # Mit alten Schlüsseln geht keine weitere Anfrage hinaus.
 
     try:
@@ -1011,7 +2063,7 @@ def scan_fetch():
         if isinstance(exc, tenable.UnknownCertificate):
             message = 'Das Zertifikat des Servers hat sich geändert. Bitte unter „Tenable“ die Verbindung neu prüfen und speichern'
         with scan_guard:
-            if tenable.load(DB.parent) != settings:
+            if tenable.load(DB) != settings:
                 return
             status.setdefault('errors', {})[SCAN] = message
             print(SCAN,message if isinstance(exc, tenable.TenableError) else repr(exc),flush=True)
@@ -1024,9 +2076,9 @@ def scan_fetch():
 def scan_worker():
     with lock_when_free():
         try:
-            if tenable.ready(tenable.load(DB.parent)):
+            if tenable.ready(tenable.load(DB)):
                 scan_fetch()
-            status.update(job='Auswertung', detail='')
+            status.update(job=REVIEW, detail='')
             evaluate()
         except Exception as exc:
             status['errors']['Datenbank'] = str(exc)
@@ -1038,7 +2090,7 @@ def lock_when_free():
     """Wartet auf einen laufenden Abruf. Mehrere Aufträge in dieser Zeit werden zu einem zusammengefasst."""
     lock.acquire()
     scan_waiting.release()
-    status.update(job=SCAN, step=0, detail='')
+    status.update(job=SCAN, plan=[SCAN, REVIEW], detail='')
     try:
         yield
     finally:
@@ -1046,7 +2098,7 @@ def lock_when_free():
 
 
 def start_scan(data=None):
-    if data is not None and not tenable.ready(tenable.load(DB.parent)):
+    if data is not None and not tenable.ready(tenable.load(DB)):
         raise ValueError('Die Verbindung zu Tenable ist nicht eingerichtet oder ausgeschaltet')
     if scan_waiting.acquire(False):
         threading.Thread(target=scan_worker, daemon=True).start()
@@ -1055,7 +2107,7 @@ def start_scan(data=None):
 def scan_save(data):
     """Speichert erst, wenn die Anmeldung gelingt. Ein unbekanntes Zertifikat geht zur Bestätigung an die Oberfläche."""
     with scan_guard:
-        old = tenable.load(DB.parent)
+        old = tenable.load(DB)
         new = dict(tenable.DEFAULTS) if data.get('forget') is True else tenable.update(old, data)
     if new['enabled']:
         try:
@@ -1063,9 +2115,9 @@ def scan_save(data):
         except tenable.UnknownCertificate as exc:
             return dict(ok=False, fingerprint=exc.fingerprint, changed=bool(new['pin']))
     with scan_guard:
-        if data.get('forget') is not True and tenable.load(DB.parent) != old:
+        if data.get('forget') is not True and tenable.load(DB) != old:
             raise ValueError('Die Einstellungen wurden inzwischen geändert. Bitte noch einmal speichern')
-        tenable.save(DB.parent, new)
+        tenable.save(DB, new)
         # Ergebnisse eines anderen Servers oder einer abgeschalteten Verbindung sind keine Aussage über den jetzigen Stand.
         if not new['enabled'] or tenable.ki.origin(old['url']) != tenable.ki.origin(new['url']):
             with database() as db:
@@ -1073,6 +2125,7 @@ def scan_save(data):
                 db.execute('DELETE FROM fetches WHERE source=?', (SCAN,))
             status.setdefault('errors', {}).pop(SCAN, None)
             changed()
+            index_soon()  # Die Systeme sollen auch aus der Suche sofort verschwinden.
     start_scan()
 
 
@@ -1185,7 +2238,7 @@ def scan_overview(db):
 
 def scan_state():
     """Für die Oberfläche. Von den Schlüsseln erfährt sie nur, ob sie gespeichert sind."""
-    settings = tenable.load(DB.parent)
+    settings = tenable.load(DB)
     return dict(active=tenable.ready(settings), enabled=settings['enabled'], url=settings['url'], days=settings['days'], key=bool(settings['access'] or settings['secret']),
                 fingerprint=settings['pin'])
 
@@ -1209,14 +2262,21 @@ PATTERNS = {code:re.compile(r'(?<!\w)(?:'+'|'.join(re.escape(n) for n in
             for code,data in WORLD.items()}
 
 
-@lru_cache(maxsize=4096)
+GERMAN_PATTERNS = deutsch.land_patterns(WORLD)
+
+
+@lru_cache(maxsize=16384)
 def mentions(title):
-    return [code for code,pattern in PATTERNS.items() if pattern.search(title)]
+    """Genannte Länder. Ohne Land und Ort zählt der Sitz einer bekannten Firma, aber nur in Meldungen über Angriffe."""
+    codes = [code for code,pattern in (GERMAN_PATTERNS if deutsch.german(title) else PATTERNS).items() if pattern.search(title)]
+    home = deutsch.firm(title)
+    # Nennt die Überschrift nur das Land der Täter, bleibt der Sitz der Firma die bessere Angabe.
+    return codes+[home[0]] if home and home[0] not in codes and not set(codes)-set(origins(title)) else codes
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16384)
 def origins(title):
-    return analysis.origins(title, PATTERNS)
+    return deutsch.origins(title, GERMAN_PATTERNS) if deutsch.german(title) else analysis.origins(title, PATTERNS)
 
 
 # --- Abfragen für die Oberfläche ------------------------------------------
@@ -1236,6 +2296,10 @@ def load_incidents():
         r['codes'], r['origins'] = mentions(r['title']), origins(r['title'])
     excluded = {w for names in ALIASES.values() for n in names for w in analysis.norm(n).split()}
     excluded |= {w for data in WORLD.values() for w in analysis.norm(data[1]).split()}
+    lands = list(GERMAN_PATTERNS.values())
+    for r in news:
+        if deutsch.german(r['title']):
+            r['subject'] = deutsch.subject(r['title'], lands)
     return analysis.bundle(claims, news, excluded)
 
 
@@ -1331,11 +2395,12 @@ def query(params):
             args += names
         counts = db.execute('SELECT count(*),sum(added IS NOT NULL),sum(score>=9),sum(ransom)'+base,args).fetchone()
         counts = [x or 0 for x in counts]
-        publishers = [r[0] for r in db.execute('SELECT DISTINCT source FROM reports WHERE day BETWEEN ? AND ? ORDER BY source COLLATE NOCASE',(start,until))]
-        news = """ FROM reports LEFT JOIN report_meta USING(title) WHERE day BETWEEN ? AND ? AND (title LIKE ? OR source LIKE ? OR topic LIKE ?)"""
-        values=[*shown,*args[2:5]]
+        publishers = [r[0] for r in db.execute('SELECT source FROM reports WHERE day BETWEEN ? AND ? GROUP BY source COLLATE NOCASE ORDER BY source COLLATE NOCASE',(start,until))]
+        news = """ FROM reports LEFT JOIN report_meta USING(title) WHERE day BETWEEN ? AND ?"""
+        values=[*shown]
+        wanted=params.get('q','')[:100].casefold()
         if kind=='news' and params.get('source'):
-            news+=' AND source=?'
+            news+=' AND source=? COLLATE NOCASE'
             values.append(params['source'])
         if watch and watch!='excluded':
             news += ' AND title IN ('+matched('report', watch)+')'
@@ -1350,6 +2415,8 @@ def query(params):
         on_topic=lambda r: not topic or (r['topic']!=topic[1:] if topic.startswith('!') else r['topic']==topic)
         for r in db.execute("SELECT reports.*,published,coalesce(sector,'Unbekannt') sector,"+BEST.format('report','title')+' watch,'
                             +STATE.format('title',in_list(RSS))+' state'+news+' ORDER BY day DESC,published DESC,title',values):
+            if wanted and wanted not in ' '.join((r['title'],r['source'],r['topic'])).casefold():
+                continue
             codes=located[layer](r['title'])
             # Für die Karte beim Aufschlüsseln: alle Länder, auch wenn gerade eines gewählt ist.
             if start<=r['day']<=until and on_topic(r) and (not sector or r['sector']==sector):
@@ -1473,25 +2540,56 @@ def fresh_sources(db):
     return {r[0] for r in db.execute('SELECT source FROM fetches WHERE ok>?', (limit,))}
 
 
+def settling(db):
+    """Titel, die nur aus der deutschen Suche stammen, solange sie noch keine 30 Tage läuft.
+
+    Google liefert rückwirkend vor allem frische Meldungen. Im Wochenvergleich sähe das wie eine Welle von Angriffen aus.
+    """
+    since = get_meta(db, 'german_since')
+    if not since or since <= window()[0]:
+        return frozenset()
+    found = lambda condition, *names: {r[0] for r in db.execute('SELECT id FROM seen WHERE source '+condition, names)}
+    return found('=?', GERMAN)-found('IN ('+in_list(set(RSS)-{GERMAN})+')')
+
+
 def threat_facts(db):
+    """Zählwerte für die weltweite Lage. Watchlist und Tenable gehören nicht dazu, siehe own_facts."""
     start, end = window()
     week = (dt.date.fromisoformat(end)-dt.timedelta(days=6)).isoformat()
     one = lambda statement, *args: db.execute(statement, args).fetchone()[0]
-    pair = lambda table, column, extra='': (one(f'SELECT count(*) FROM {table} WHERE {column}>=?{extra}', week),
-                                            one(f'SELECT count(*) FROM {table} WHERE {column}>=? AND {column}<?{extra}', start, week))
-    fresh = fresh_sources(db)
-    relevant = [i for i in incidents()]
-    watch = {}
-    for name, condition in (('kev', 'ref IN (SELECT id FROM k)'), ('critical', 'ref IN (SELECT id FROM n WHERE score>=9)')):
-        for state, clause in (('confirmed', matched('cve','confirmed')), ('possible', matched('cve','possible'))):
-            watch[name+'_'+state] = one('SELECT count(DISTINCT ref) FROM ('+clause+') WHERE '+condition)
-    return dict(kev7=one('SELECT count(*) FROM k WHERE added>=?', week), epss10=one('SELECT count(*) FROM epss WHERE epss>=.1'),
-                critical=pair('n','pub',' AND score>=9'), news=pair('reports','day'," AND topic IN ('Angriff','Ausnutzung')"),
-                ransom=(sum(i['day']>=week for i in relevant), sum(start<=i['day']<week for i in relevant)),
+    split = lambda days: (sum(d>=week for d in days), sum(start<=d<week for d in days))
+    pair = lambda table, column, extra='': split([r[0] for r in db.execute(f'SELECT {column} FROM {table} WHERE {column}>=?{extra}', (start,))])
+    fresh, young = fresh_sources(db), settling(db)
+    # Fällt eine Quelle aus, fehlen ihre Meldungen nur in der letzten Woche. Deshalb zählt sie dann in beiden Zeiträumen nicht mit.
+    channels = defaultdict(set)
+    for title, source in db.execute('SELECT id,source FROM seen WHERE source IN ('+in_list(RSS)+')'):
+        channels[title].add(source)
+    lost = lambda names: [n for n in names if n not in fresh and db.execute('SELECT 1 FROM fetches WHERE source=? AND ok IS NOT NULL', (n,)).fetchone()]
+    current = lambda title: title not in young and (title not in channels or bool(channels[title] & fresh))
+    reports = [(r[0], r[1]) for r in db.execute("SELECT title,day FROM reports WHERE topic IN ('Angriff','Ausnutzung')")]
+    news = split([day for title, day in reports if current(title)])
+    ransom = split([i['day'] for i in incidents() if any(s['name'] in fresh for s in i['sources']) or not i['sources'] and any(current(r['title']) for r in i['reports'])])
+    missing = dict(news=lost(RSS), ransom=lost(('ransomware.live','RansomLook')))
+    return dict(news_skipped=sum(day>=week and title in young for title, day in reports), missing=missing,
+                kev7=one('SELECT count(*) FROM k WHERE added>=?', week), epss10=one('SELECT count(*) FROM epss WHERE epss>=.1'),
+                critical=pair('n','pub',' AND score>=9'), news=news, ransom=ransom,
+                # Mit weniger als zehn Artikeln aus den übrigen Quellen wäre der Wochenvergleich Zufall.
                 fresh=dict(kev='CISA' in fresh, epss='FIRST EPSS' in fresh, critical='modified' in fresh,
-                           news='Google News' in fresh, ransom=bool(fresh & {'ransomware.live','RansomLook'})),
-                scan_kev=one('SELECT count(*) FROM scan WHERE hosts>0 AND cve IN (SELECT id FROM k)'),
-                watch=dict(entries=one('SELECT count(*) FROM watch'), **watch))
+                           news=bool(fresh & (set(RSS)-{GERMAN})) and (not missing['news'] or sum(news)>=10), ransom=bool(fresh & {'ransomware.live','RansomLook'})))
+
+
+def own_facts(db):
+    """Zählwerte zur eigenen Betroffenheit aus Watchlist und Tenable, samt dem, was sich nicht prüfen ließ."""
+    one = lambda statement, *args: db.execute(statement, args).fetchone()[0]
+    fresh, watch = fresh_sources(db), {}
+    for name, condition in (('kev', 'ref IN (SELECT id FROM k)'), ('critical', 'ref IN (SELECT id FROM n WHERE score>=9)')):
+        for state in ('confirmed', 'possible'):
+            watch[name+'_'+state] = one('SELECT count(DISTINCT ref) FROM ('+matched('cve', state)+') WHERE '+condition)
+    scanned = db.execute('SELECT ok FROM fetches WHERE source=?', (SCAN,)).fetchone()
+    return dict(entries=one('SELECT count(*) FROM watch'), **watch,
+                unversioned=one("SELECT count(*) FROM watch WHERE product='' OR version='' OR version GLOB '19[0-9][0-9]' OR version GLOB '20[0-9][0-9]'"),
+                current={'CISA', 'modified'} <= fresh, scan=tenable.ready(tenable.load(DB)), scan_ok=scanned[0] if scanned else None, scan_stale=SCAN not in fresh,
+                scan_cves=one('SELECT count(*) FROM scan'), scan_kev=one('SELECT count(*) FROM scan WHERE hosts>0 AND cve IN (SELECT id FROM catalog)'))
 
 
 def watch_metrics(db):
@@ -1503,14 +2601,15 @@ def watch_metrics(db):
         ids = [r[0] for r in db.execute(f'SELECT DISTINCT ref AS id FROM ({everything}) JOIN combined ON combined.id=ref WHERE {condition}')]
         marks = ','.join('?'*len(ids)) if len(ids) < 900 else None
         confirmed = {r[0] for r in db.execute(matched('cve','confirmed'))}
-        no_version = {r[0] for r in db.execute("SELECT ref FROM matches WHERE kind='cve' AND reason LIKE 'Keine Version%' OR reason LIKE 'Nur der Hersteller%'")}
+        no_version = {r[0] for r in db.execute("SELECT ref FROM matches WHERE kind='cve' AND reason LIKE 'Keine Version%' OR reason LIKE 'Nur der Hersteller%' OR reason LIKE 'Die Jahreszahl gehört%'")}
         result[name] = dict(total=len(ids), confirmed=len(confirmed & set(ids)), no_version=len((no_version-confirmed) & set(ids)))
     new = changes(db, True, 0)
     result['new'] = dict(total=new['total'], confirmed=new['confirmed'], no_version=0)
     return result
 
 
-KINDS = [('cve', CVE_SOURCES), ('advisory', ('GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at')), ('report', tuple(RSS)),
+ADVISORIES = ('GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England')
+KINDS = [('cve', CVE_SOURCES), ('advisory', ADVISORIES), ('report', tuple(RSS)),
          ('claim', ('ransomware.live','RansomLook')), ('breach', ('Have I Been Pwned',))]
 
 
@@ -1580,7 +2679,7 @@ def zero_days(db):
     return sorted(rows, key=lambda r: (r['pub'] or '', r['id']), reverse=True), headlines
 
 
-def heatmap(db):
+def heatmap(db, without=frozenset()):
     start, end = window()
     first = dt.date.fromisoformat(start)
     days = [(first+dt.timedelta(days=i)).isoformat() for i in range(30)]
@@ -1588,9 +2687,10 @@ def heatmap(db):
     rows = [('CVEs veröffentlicht', count('SELECT pub,count(*) FROM n')), ('Davon kritisch', count('SELECT pub,count(*) FROM n WHERE score>=9')),
             ('KEV-Aufnahmen', count('SELECT added,count(*) FROM k')),
             ('Sicherheitshinweise', count('SELECT substr(updated,1,10),count(*) FROM advisories')),
-            ('Ransomware-Vorfälle', Counter(i['first'] for i in incidents())),
+            ('Ransomware-Vorfälle', Counter(i['day'] for i in incidents())),  # derselbe Tag wie im Radar und auf der Startseite
             ('Datenpannen', count('SELECT substr(added,1,10),count(*) FROM breaches'))]
-    rows += [('Berichte: '+topic, count("SELECT day,count(*) FROM reports WHERE topic='"+topic+"'")) for topic in [*(t for t, _ in TOPICS), ANALYSIS]]
+    reports = Counter((r[1], r[2]) for r in db.execute('SELECT title,topic,day FROM reports') if r[0] not in without)
+    rows += [('Berichte: '+topic, {d: n for (t, d), n in reports.items() if t == topic}) for topic in [*(t for t, _ in TOPICS), ANALYSIS]]
     return dict(days=days, rows=[dict(name=name, values=[values.get(d,0) for d in days]) for name, values in rows])
 
 
@@ -1601,7 +2701,8 @@ def source_status(db):
     for r in db.execute("SELECT source,state,count(*) c FROM seen WHERE state<>'' GROUP BY 1,2"):
         counts[r['source']][r['state']] = r['c']
     empty = dict(ok=None, previous=None, tried=None, error=None)
-    return [dict(fetches.get(name, empty), source=name, stamp=feeds.get(name), new=counts[name]['new'], changed=counts[name]['changed'],
+    numbers = {r[0][5:]: json.loads(r[1]) for r in db.execute("SELECT key,value FROM meta WHERE key LIKE 'feed:%'")}
+    return [dict(fetches.get(name, empty), **numbers.get(name, {}), source=name, stamp=feeds.get(name), new=counts[name]['new'], changed=counts[name]['changed'],
                  note=status.get('notes', {}).get(name)) for name in SOURCES]
 
 
@@ -1615,18 +2716,22 @@ def build_overview():
         ranking = [tuple(r) for r in db.execute("""SELECT DISTINCT n.id,vendor,k.id IS NOT NULL FROM n JOIN affected ON cve=n.id LEFT JOIN k ON k.id=n.id
                                                    WHERE score>=9 AND vendor<>''""")]
         critical = db.execute('SELECT count(*) FROM n WHERE score>=9').fetchone()[0]
-        ticker = rows_of(db, """SELECT 'report' kind,title id,title,source,url,published at,day FROM reports LEFT JOIN report_meta USING(title)
-            UNION ALL SELECT 'advisory',id,title,source,url,updated,substr(updated,1,10) FROM advisories WHERE severity IN ('kritisch','hoch')
+        news = rows_of(db, """SELECT 'report' kind,title id,title,source,url,published at,day FROM reports LEFT JOIN report_meta USING(title)
+            ORDER BY day DESC,at DESC LIMIT 25""")
+        warnings = rows_of(db, """SELECT 'advisory' kind,id,title,source,url,updated at,substr(updated,1,10) day FROM advisories WHERE severity IN ('kritisch','hoch')
             UNION ALL SELECT 'breach',id,'Datenpanne: '||title,'Have I Been Pwned',url,added,substr(added,1,10) FROM breaches
             ORDER BY day DESC,at DESC LIMIT 25""")
+        # Höchstens 10 Plätze sind für Warnungen reserviert, sonst verdrängen an vollen Nachrichtentagen Berichte jede Warnung.
+        warnings = warnings[:max(10, 25-len(news))]
+        ticker = sorted(news[:25-len(warnings)]+warnings, key=lambda r: (r['day'], r['at'] or ''), reverse=True)
         briefing = db.execute('SELECT data FROM briefings ORDER BY created DESC LIMIT 1').fetchone()
         start, end = window()
-        return dict(start=start, end=end, threat=analysis.threat(threat_facts(db)), metrics=watch_metrics(db),
-                    watch=rows_of(db, """SELECT watch.*,(SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='bestaetigt') confirmed,
+        return dict(start=start, end=end, threat=analysis.threat(threat_facts(db)), own=analysis.exposure(own_facts(db)), metrics=watch_metrics(db),
+                    watch=[dict(w, known=any(n in analysis.KNOWN for n in analysis.vendor_names(w['vendor']))) for w in rows_of(db, """SELECT watch.*,(SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='bestaetigt') confirmed,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='moeglich') possible,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='nicht') excluded,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind<>'cve' AND status<>'nicht') mentions
-                        FROM watch ORDER BY vendor,product,version"""),
+                        FROM watch ORDER BY vendor,product,version""")],
                     changes=changes(db, False), watch_changes=changes(db, True), briefing=json.loads(briefing[0]) if briefing else None,
                     ticker=ticker, heatmap=heatmap(db), vendors=analysis.vendor_ranking(ranking),
                     vendors_missing=critical-len({r[0] for r in ranking}), critical=critical, zero_days=cases, zero_headlines=headlines[:20],
@@ -1684,7 +2789,7 @@ def build_briefing():
     with database() as db:
         db.row_factory = sqlite3.Row
         db.execute('BEGIN')
-        level = analysis.threat(threat_facts(db))
+        level, own = analysis.threat(threat_facts(db)), analysis.exposure(own_facts(db))
         metrics, news = watch_metrics(db), changes(db, False, 0)
         entries = db.execute('SELECT count(*) FROM watch').fetchone()[0]
         start, end = window()
@@ -1723,7 +2828,7 @@ def build_briefing():
         recent = db.execute('SELECT count(*),sum(ransom) FROM k WHERE added>=?', (week,)).fetchone()
         points.append(dict(text='CISA hat in den letzten 7 Tagen {} als ausgenutzt bestätigt, davon {} mit Ransomware-Bezug.'.format(
             plural(recent[0],'Schwachstelle','Schwachstellen'), recent[1] or 0), url='https://www.cisa.gov/known-exploited-vulnerabilities-catalog', source='CISA KEV'))
-        for r in rows_of(db, """SELECT title,url,source FROM advisories WHERE severity='kritisch' AND source IN ('BSI / CERT-Bund','CERT-EU','CERT.at')
+        for r in rows_of(db, """SELECT title,url,source FROM advisories WHERE severity='kritisch' AND source IN ('BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR')
                                 ORDER BY updated DESC LIMIT 3"""):
             points.append(dict(text='Kritische Warnung: '+r['title'], url=r['url'], source=r['source']))
         week_cases = [i for i in incidents() if i['day']>=week]
@@ -1766,7 +2871,7 @@ def build_briefing():
             observe.append(dict(text='Ohne Update laut BSI: '+r['title'], url=r['url'], source=r['source']))
         fetches = source_status(db)
         fetched = sorted(f['ok'] for f in fetches if f['ok'])
-        return dict(created=now(), data_from=fetched[0], data_to=fetched[-1], start=start, end=end, threat=level, metrics=metrics, watch_entries=entries, points=points, products=products,
+        return dict(created=now(), data_from=fetched[0], data_to=fetched[-1], start=start, end=end, threat=level, own=own, metrics=metrics, watch_entries=entries, points=points, products=products,
                     updates=updates, watch_updates=own_first, observe=observe, zero_days=len(zero_days(db)[0]),
                     sources=[dict(source=f['source'], ok=f['ok'], error=f['error']) for f in fetches])
 
@@ -1790,13 +2895,14 @@ def report_pdf(params):
     data = overview({})
     if not data['briefing']:
         raise LookupError('Noch kein Briefing vorhanden. Bitte zuerst aktualisieren.')
-    return pdf.briefing(data['briefing'], data, kind)
+    return pdf.briefing(data['briefing'], data, kind, params.get('lang') == 'en')
 
 
 # --- KI-Zusammenfassungen -------------------------------------------------
 
 AI_TASKS = {
-    'uebersicht': 'Fasse die Bedrohungslage der letzten 7 Tage zusammen: Was ist auffällig, welche Schwachstellen werden ausgenutzt?',
+    'uebersicht': 'Schreibe für die Geschäftsführung höchstens vier kurze Sätze zur Lage der letzten 7 Tage: Wie ernst ist sie, was hat sich verändert, welche Lieferanten sind betroffen, '
+                  'was ist jetzt zu entscheiden? Keine CVE-Nummern und keine Fachbegriffe.',
     'meldungen': 'Fasse die neuesten Berichte und kritischen Sicherheitshinweise zusammen. Bündele Berichte zum selben Vorfall.',
     'ransomware': 'Fasse die Ransomware-Lage der letzten 7 Tage im Vergleich zur Woche davor zusammen: Gruppen, Branchen, Länder und belegte Fälle.',
     'auswertung': 'Fasse die Auswertung der letzten 30 Tage zusammen: Entwicklung je Kategorie, Hersteller mit vielen kritischen CVEs und Zero-Days. '
@@ -1812,8 +2918,7 @@ def ai_facts(watch):
     data, news, ransom = overview({}), query({'filter':'news'}), ransomware({'days':'7'})
     end = dt.date.fromisoformat(data['end'])
     week, before = ((end-dt.timedelta(days=n)).isoformat() for n in (6, 13))
-    # Watchlist und Tenable fließen in die Stufe ein. Sie wäre dann ein Hinweis auf eigene Systeme.
-    own, scanned = bool(data['watch']), data['tenable']['active']
+    own = bool(data['watch'])
     with database() as db:
         db.row_factory = sqlite3.Row
         exploited = [dict(id=r['id'], title=label(r), added=r['added'], epss=analysis.percent(r['epss']) if r['epss'] is not None else None,
@@ -1822,12 +2927,17 @@ def ai_facts(watch):
         likely = [dict(id=r['id'], title=label(r), epss=analysis.percent(r['epss'])) for r in cve_rows(db, 'epss>=.1 AND added IS NULL ORDER BY epss DESC LIMIT 5')]
         advisories = rows_of(db, """SELECT title,source,substr(updated,1,10) day,unpatched FROM advisories WHERE severity='kritisch'
                                     ORDER BY updated DESC LIMIT 12""")
+        weekly = heatmap(db, settling(db))['rows']
     threat = data['threat']
     names = lambda pairs: {WORLD[k][0] if k in WORLD else k: n for k, n in pairs}
     totals = lambda values: dict(letzte_7_tage=sum(values[-7:]), sieben_tage_davor=sum(values[-14:-7]))
     facts = {
-        'uebersicht': dict(faktoren=[f['name']+': '+f['value'] for f in threat['factors'] if watch or f['key']!='watch'],
-                           neu_als_ausgenutzt_bestaetigt=exploited, ausnutzung_wahrscheinlich=likely, kritische_warnungen=advisories[:5]),
+        'uebersicht': dict(# Die Stufe beschreibt nur die weltweite Lage und verrät nichts über eigene Systeme.
+                           bedrohungsstufe_weltweit=dict(stufe=threat['level'], punkte_von_100=threat['score']),
+                           faktoren=[f['name']+': '+f['value'] for f in threat['factors']],
+                           neu_als_ausgenutzt_bestaetigt=exploited, ausnutzung_wahrscheinlich=likely, kritische_warnungen=advisories[:5],
+                           # Auch hier nur Namen, über die Medien berichten.
+                           lieferanten_mit_belegtem_vorfall=[dict(name=a['name'], oeffentliche_auftraggeber=a['current']) for a in supply({'country':'DACH'})['alerts'] if a['part']=='firms' and a['warned']=='berichtet'][:6]),
         'meldungen': dict(berichte=[dict(titel=r['title'], quelle=r['source'], tag=r['day'], thema=r['topic']) for r in news['rows'][:30]],
                           berichte_je_thema_30_tage=news['topics'], kritische_hinweise=advisories),
         # Namen angeblich Betroffener gehen nicht mit, solange nur die Täter sie nennen.
@@ -1835,14 +2945,12 @@ def ai_facts(watch):
                            belegstatus=ransom['statuses'], gruppen=dict(ransom['groups'][:8]), branchen=dict(ransom['sectors'][:8]),
                            laender=names(ransom['locations'].most_common(8)),
                            berichte=[r['title'] for i in incidents() if i['status']!='behauptet' and i['day']>=week for r in i['reports'][:1]][:12]),
-        'auswertung': dict(kategorien={r['name']: totals(r['values']) for r in data['heatmap']['rows']},
+        'auswertung': dict(kategorien={r['name']: totals(r['values']) for r in weekly},
                            kritische_cves_je_hersteller=[dict(hersteller=v['vendor'], anzahl=v['count'], davon_ausgenutzt=v['kev']) for v in data['vendors'][:10]],
                            zero_days=[dict(id=z['id'], titel=z['title'], beleg=z['evidence'][0]['text'], update='dokumentiert' if z['patch'] else 'nicht dokumentiert')
                                       for z in data['zero_days'][:10]],
                            datenpannen=[dict(dienst=b['title'], aufgenommen=b['added'][:10], vorfall=b['happened'], konten=b['accounts'], status=b['status'])
                                         for b in data['breaches'][:10]])}
-    if (watch or not own) and not scanned:
-        facts['uebersicht']['bedrohungsstufe'] = dict(stufe=threat['level'], punkte_von_100=threat['score'])
     if watch and own and data['briefing']:
         briefing = data['briefing']
         facts['watchlist'] = dict(produkte=[dict(name=p['name'], bestaetigt=p['confirmed'], moeglich=p['possible'], ausgenutzt=p['kev'], kritisch=p['critical'])
@@ -1860,7 +2968,7 @@ def summarize(settings, force):
         old = dict(db.execute('SELECT part,hash FROM summaries').fetchall())
     ai_work['parts'] = {}
     for part, values in facts.items():
-        if ki.load(DB.parent) != settings:
+        if ki.load(DB) != settings:
             return  # Zwischendurch geändert oder abgeschaltet. Mit den alten Einstellungen geht nichts mehr hinaus.
         data = json.dumps(values, ensure_ascii=False)
         mark = digest(data, AI_TASKS[part], ki.SYSTEM, settings['url'], settings['model'])
@@ -1888,7 +2996,7 @@ def ai_worker():
             force = ai_work['force']
             ai_work.update(pending=False, force=False)
         try:
-            settings = ki.load(DB.parent)
+            settings = ki.load(DB)
             if ki.ready(settings):
                 summarize(settings, force)
             ai_work['error'] = ''
@@ -1902,7 +3010,7 @@ def ai_worker():
 
 def start_ai(force=False):
     """Läuft neben dem Abruf her, damit ein langsames Modell nichts aufhält. Doppelte Aufträge werden zusammengefasst."""
-    if not ki.ready(ki.load(DB.parent)):
+    if not ki.ready(ki.load(DB)):
         return
     with ai_guard:
         ai_work.update(pending=True, force=force or ai_work['force'])
@@ -1918,7 +3026,7 @@ def ai_progress():
 
 def ai_state():
     """Für die Oberfläche. Vom Schlüssel erfährt sie nur, ob einer gespeichert ist."""
-    settings = ki.load(DB.parent)
+    settings = ki.load(DB)
     active = ki.ready(settings)
     with database() as db:
         db.row_factory = sqlite3.Row
@@ -1930,26 +3038,147 @@ def ai_state():
 
 def ai_save(data):
     with ai_guard:
-        ki.save(DB.parent, ki.update(ki.load(DB.parent), data))
+        ki.save(DB, ki.update(ki.load(DB), data))
     ai_work.update(error='', parts={})
     start_ai()
 
 
 def ai_run(data):
-    if not ki.ready(ki.load(DB.parent)):
+    if not ki.ready(ki.load(DB)):
         raise ValueError('Die KI ist nicht eingerichtet oder ausgeschaltet')
     start_ai(True)
 
 
 # --- Zugang ---------------------------------------------------------------
 
-# Ohne eingerichtete Anmeldung darf jeder alles, der die Adresse erreicht. Mit Anmeldung gilt: Mitglieder lesen, pflegen die
-# Watchlist und stoßen Abrufe an. Verwalter richten zusätzlich Verbindungen ein und laden Personen ein.
+# Ohne Anmeldung ist nichts zu sehen. Es gibt genau ein lokales Admin-Konto mit Passwort, angelegt beim ersten Öffnen. Weitere Personen
+# kommen über Microsoft Entra ID: Mitglieder lesen, pflegen die Watchlist und stoßen Abrufe an, Verwalter dürfen dasselbe wie der Admin.
 ADMIN, MEMBER = 'verwalter', 'mitglied'
-SESSION, LOGIN_TIME = 12*60, 10  # Minuten
+SESSION, LOGIN_TIME, DEVICE = 12*60, 10, 180*24*60  # Minuten
 # Offene Einrichtungen und schon benutzte Vorgänge. Der Schlüssel gilt bis zum Neustart und verlässt das Programm nicht.
 setups, used, running, login_lock, KEY = {}, {}, set(), threading.Lock(), secrets.token_bytes(32)
 exchange = threading.BoundedSemaphore(20)
+LOCAL = 'lokal'  # Steht bei Sitzungen des Admin-Kontos an der Stelle der Objekt-ID.
+# Fehlversuche je Herkunft. Sonst könnte jemand mit dauernden Versuchen den Admin aussperren: Der eigene Rechner, der öffentliche Name
+# und jeder Browser, der schon einmal angemeldet war, zählen getrennt.
+brakes = {}
+
+
+def brake_of(origin):
+    with login_lock:
+        while len(brakes) >= 200:
+            del brakes[next(iter(brakes))]
+        return brakes.setdefault(origin, konto.Brake())
+
+
+def device_mark(token, password_hash):
+    """Kennzeichen eines bekannten Browsers. Es ersetzt kein Passwort und verfällt mit einem neuen."""
+    return token+'.'+hmac.new(password_hash.encode(), token.encode(), hashlib.sha256).hexdigest()
+
+
+def known_device(value):
+    with database() as db:
+        known = account(db)
+    token = value.partition('.')[0]
+    return token if known and token and hmac.compare_digest(value.encode(), device_mark(token, known['hash']).encode()) else ''
+setup_code = '-'.join(''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(4)) for _ in range(3))
+
+
+def account(db):
+    row = db.execute('SELECT name,hash FROM account').fetchone()
+    return dict(name=row[0], hash=row[1]) if row else None
+
+
+def code_needed():
+    """Wer die Seite zuerst öffnet, legt das Admin-Konto an. Erreichen sie auch andere Rechner, gehört ein Code aus dem Protokoll dazu."""
+    alone = os.environ.get('LAGEBILD_NUR_LOKAL') == '1' or os.environ.get('LAGEBILD_HOST','127.0.0.1') in ('127.0.0.1','localhost','::1')
+    return not alone or bool(public_site()) or entra.load(DB)['enabled']
+
+
+def open_session(db, address, oid):
+    token = secrets.token_urlsafe(32)
+    db.execute('DELETE FROM sessions WHERE expires<?', (now(),))
+    db.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (hashed(token), address, oid, now(), now(SESSION)))
+    return token
+
+
+def save_account(db, name, password_hash):
+    db.execute('INSERT OR REPLACE INTO account VALUES(1,?,?,?)', (name, password_hash, now()))
+    db.execute('DELETE FROM sessions WHERE oid=?', (LOCAL,))
+
+
+def field(data, name):
+    value = data.get(name)
+    return value if isinstance(value, str) and len(value) <= 1000 else ''
+
+
+def account_create(data, brake):
+    with database() as db:
+        if account(db):
+            raise konto.Denied('Das Admin-Konto gibt es schon. Bitte die Seite neu laden und anmelden', 409)
+    # Der Code hat fast 60 Bit und braucht deshalb keine Bremse.
+    if code_needed() and not hmac.compare_digest(re.sub('[^A-Z0-9]','',field(data,'code').upper()).encode(), setup_code.replace('-','').encode()):
+        raise konto.Denied('Der Einrichtungscode stimmt nicht')
+    name = konto.check_name(data.get('name'))
+    fresh = konto.digest(konto.check_password(data.get('password'), name))
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if account(db):
+            raise konto.Denied('Das Admin-Konto gibt es schon. Bitte die Seite neu laden und anmelden', 409)
+        save_account(db, name, fresh)
+        return open_session(db, '', LOCAL)
+
+
+def account_login(data, brake):
+    with database() as db:
+        known = account(db)
+    if not known:
+        raise konto.Denied('Es gibt noch kein Admin-Konto. Bitte die Seite neu laden', 409)
+    # Das Passwort wird auch bei falschem Namen geprüft. Sonst verriete die Antwortzeit, ob der Name stimmt.
+    if not brake.run(lambda: konto.matches(field(data,'password'), known['hash']) & (' '.join(field(data,'name').split()).casefold() == known['name'].casefold())):
+        raise konto.Denied('Name oder Passwort ist falsch')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if account(db) != known:
+            raise konto.Denied('Das Passwort wurde gerade geändert. Bitte noch einmal anmelden')
+        return open_session(db, '', LOCAL)
+
+
+def account_change(data, brake, user):
+    """Neues Passwort. Alle anderen Sitzungen des Admin-Kontos enden."""
+    if not user['local']:
+        raise ValueError('Dieses Passwort ändert nur, wer mit dem Admin-Konto angemeldet ist')
+    with database() as db:
+        known = account(db)
+    if not brake.run(lambda: konto.matches(field(data,'old'), known['hash'])):
+        raise konto.Denied('Das bisherige Passwort ist falsch', 400)
+    fresh = konto.digest(konto.check_password(data.get('password'), known['name']))
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if account(db) != known:
+            raise ValueError('Das Passwort wurde gerade an anderer Stelle geändert')
+        save_account(db, known['name'], fresh)
+        return open_session(db, '', LOCAL)
+
+
+def account_reset():
+    """Aufruf „python app.py passwort“ auf dem Rechner selbst, falls das Passwort verloren ging."""
+    try:
+        init()
+    except datenbank.StoreError as exc:
+        sys.exit(str(exc))
+    with database() as db:
+        known = account(db)
+    try:
+        name = konto.check_name(known['name'] if known else input('Name des Admin-Kontos: '))
+        password = konto.check_password(getpass.getpass('Neues Passwort für {}: '.format(name)), name)
+        if getpass.getpass('Noch einmal: ') != password:
+            raise ValueError('Die beiden Eingaben sind verschieden')
+    except ValueError as exc:
+        sys.exit(str(exc))
+    with database() as db:
+        save_account(db, name, konto.digest(password))
+    print('Gespeichert. Alle bisherigen Sitzungen dieses Kontos sind beendet.')
 
 
 def hashed(token):
@@ -2010,7 +3239,7 @@ def login_finish(params, cookie):
         running.add(state)
         setup = setups.pop(state, None)
     try:
-        settings = setup['settings'] if setup else entra.load(DB.parent)
+        settings = setup['settings'] if setup else entra.load(DB)
         if signed(json.dumps(settings, sort_keys=True)) != flow['settings']:
             raise entra.LoginError('Die Einstellungen der Anmeldung haben sich inzwischen geändert. Bitte noch einmal anmelden')
         if 'code' not in params:
@@ -2021,19 +3250,16 @@ def login_finish(params, cookie):
             person = entra.redeem(settings, flow['redirect'], params['code'], flow['verifier'], flow['nonce'])
         finally:
             exchange.release()
-        token = secrets.token_urlsafe(32)
         with database() as db:
             db.execute('BEGIN IMMEDIATE')
             db.row_factory = sqlite3.Row
-            if not setup and entra.load(DB.parent) != settings:
+            if not setup and entra.load(DB) != settings:
                 raise entra.LoginError('Die Einstellungen der Anmeldung haben sich inzwischen geändert. Bitte noch einmal anmelden')
             address = setup_finish(db, setup, person) if setup else admit(db, person)
-            db.execute('DELETE FROM sessions WHERE expires<?', (now(),))
-            if address:
-                db.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (hashed(token), address, person['oid'], now(), now(SESSION)))
+            token = open_session(db, address, person['oid']) if address else ''
         if setup:
             # Erst wenn die Person sicher gespeichert ist. Umgekehrt wäre bei einem Fehler die Anmeldung an und niemand käme hinein.
-            entra.save(DB.parent, settings)
+            entra.save(DB, settings)
         with login_lock:
             for key in [k for k, end in used.items() if end<time.time()]:
                 del used[key]
@@ -2074,21 +3300,25 @@ def login_setup(data, host, origin, user):
         raise ValueError('Microsoft erlaubt ohne https nur localhost. Bitte Lagebild unter '+site(host)+' öffnen und dort einrichten')
     if site(host).startswith('https:') and not origin.startswith('https:'):
         raise ValueError('Unter diesem Namen braucht die Anmeldung https. Bitte '+site(host)+' verwenden')
-    old = entra.load(DB.parent)
+    old = entra.load(DB)
     settings = entra.update(old, data)
-    address = user['mail'] if user else entra.mail(data.get('mail'))
+    address = user['mail'] or entra.mail(data.get('mail'))
     if not address:
         raise ValueError('Bitte deine Mailadresse eintragen, mit der du dich bei Microsoft anmeldest')
-    return login_begin(host, settings, True, dict(mail=address, before=old))
+    with database() as db:
+        proof = account(db)
+    return login_begin(host, settings, True, dict(mail=address, before=old, account=proof if user['local'] else None))
 
 
 def setup_finish(db, setup, person):
-    if entra.load(DB.parent) != setup['before']:
+    if entra.load(DB) != setup['before']:
         raise entra.LoginError('Die Anmeldung wurde inzwischen anders eingerichtet')
     bound = db.execute('SELECT oid,role FROM people WHERE mail=?', (setup['mail'],)).fetchone()
     tenant = setup['settings']['tenant']
-    if setup['before']['enabled']:
-        # Eine Änderung im laufenden Betrieb muss dieselbe Person abschließen, die sie begonnen hat.
+    if setup['account'] and account(db) != setup['account']:
+        raise entra.LoginError('Das Admin-Konto wurde inzwischen geändert')
+    if not setup['account']:
+        # Hat eine Person mit Microsoft-Konto die Änderung begonnen, muss dieselbe sie abschließen.
         if not bound or bound['oid'] != person['oid'] or bound['role'] != ADMIN:
             raise entra.LoginError('Bitte melde dich mit deinem eigenen Verwalterkonto an')
     elif setup['mail'] not in person['mails']:
@@ -2099,7 +3329,7 @@ def setup_finish(db, setup, person):
             db.execute('DELETE FROM people')
         db.execute('DELETE FROM people WHERE oid=? OR mail=?', (person['oid'], setup['mail']))
         db.execute('INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?)', (setup['mail'], ADMIN, 'aktiv', person['oid'], person['name'], person['guest'], now(), setup['mail'], now()))
-        db.execute('DELETE FROM sessions')
+        db.execute('DELETE FROM sessions WHERE oid<>?', (LOCAL,))
     set_meta(db, 'people_tenant', tenant)
     return setup['mail']
 
@@ -2107,35 +3337,33 @@ def setup_finish(db, setup, person):
 def acting_admin(db, user):
     """Innerhalb der Transaktion geprüft: Wer gerade entfernt oder herabgestuft wurde, ändert nichts mehr."""
     db.execute('BEGIN IMMEDIATE')
-    if not user or not db.execute("SELECT 1 FROM people WHERE mail=? AND role=? AND state='aktiv'", (user['mail'], ADMIN)).fetchone():
+    if not user or not (account(db) if user['local'] else db.execute("SELECT 1 FROM people WHERE mail=? AND role=? AND state='aktiv'", (user['mail'], ADMIN)).fetchone()):
         raise ValueError('Das dürfen nur Verwalter')
 
 
 def login_off(data, user):
     with database() as db:
         acting_admin(db, user)
-        db.execute('DELETE FROM sessions')
-    entra.save(DB.parent, dict(entra.DEFAULTS))
+        db.execute('DELETE FROM sessions WHERE oid<>?', (LOCAL,))
+    entra.save(DB, dict(entra.DEFAULTS))
 
 
-def session_user(token):
+def session_user(token, microsoft):
+    """Die Person zur Sitzung. Konten von Microsoft gelten nur, solange diese Anmeldung eingeschaltet ist."""
     if not token:
         return None
     with database() as db:
+        row = db.execute("SELECT '',name,? FROM sessions,account WHERE sessions.hash=? AND expires>? AND oid=?", (ADMIN, hashed(token), now(), LOCAL)).fetchone()
+        if row or not microsoft:
+            return dict(zip(('mail','name','role'), row), local=True) if row else None
         row = db.execute("SELECT people.mail,name,role FROM sessions JOIN people USING(mail,oid) WHERE hash=? AND expires>? AND state='aktiv'", (hashed(token), now())).fetchone()
-    return dict(zip(('mail','name','role'), row)) if row else None
+    return dict(zip(('mail','name','role'), row), local=False) if row else None
 
 
 def people_list(params):
     with database() as db:
         db.row_factory = sqlite3.Row
         return dict(people=rows_of(db, 'SELECT mail,role,state,name,guest,invited,invited_by,seen FROM people ORDER BY state<>\'wartet\',mail'))
-
-
-def needs_admin(db):
-    """Nach jeder Änderung muss mindestens ein Verwalter mit eigenem Konto übrig sein."""
-    if not db.execute("SELECT 1 FROM people WHERE role=? AND state='aktiv' AND oid IS NOT NULL", (ADMIN,)).fetchone():
-        raise ValueError('Es muss mindestens ein aktiver Verwalter übrig bleiben')
 
 
 def people_change(data, user):
@@ -2152,7 +3380,7 @@ def people_change(data, user):
                 raise ValueError('Diese Adresse ist bereits eingeladen')
             if db.execute('SELECT count(*) FROM people').fetchone()[0] >= 500:
                 raise ValueError('Es sind höchstens 500 Personen möglich')
-            db.execute("INSERT INTO people VALUES(?,?,'eingeladen',NULL,'',0,?,?,NULL)", (address, data['role'], now(), user['mail']))
+            db.execute("INSERT INTO people VALUES(?,?,'eingeladen',NULL,'',0,?,?,NULL)", (address, data['role'], now(), user['mail'] or user['name']))
             return
         if not known:
             raise ValueError('Diese Person steht nicht mehr in der Liste')
@@ -2165,46 +3393,55 @@ def people_change(data, user):
             db.execute("UPDATE people SET state='aktiv' WHERE mail=?", (address,))
         else:
             raise ValueError('Ungültige Anfrage')
-        needs_admin(db)
 
 
 # --- Webserver ------------------------------------------------------------
 
-STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css'),
-          '/theme.js':('theme.js','text/javascript'),
+STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/symbole.js':('symbole.js','text/javascript'),'/style.css':('style.css','text/css'),
+          '/theme.js':('theme.js','text/javascript'),'/login.js':('login.js','text/javascript'),'/sprache.js':('sprache.js','text/javascript'),'/englisch.js':('englisch.js','text/javascript'),
           **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in ('flux','eclipse','strix','signal','prism','klassisch')},
           '/world.json':('world.json','application/json')}
-API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
 POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':watch_add,'/watch/delete':watch_delete,'/ai':ai_save,'/ai/run':ai_run,
          '/tenable':scan_save,'/tenable/run':start_scan}
 # Diese Aufrufe bekommen zusätzlich die angemeldete Person.
 ACCESS = {'/people':people_change,'/login/off':login_off}
-ADMIN_ONLY = {'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
+# Anmelden mit dem Admin-Konto. Die ersten beiden gehen ohne Sitzung.
+SIGN_IN = {'/login/einrichten':account_create,'/login/lokal':account_login}
+# Eigene Lieferanten pflegt jeder Angemeldete, wie die Watchlist. Die ganze Liste einlesen, ausgeben oder löschen darf nur ein Verwalter.
+OWN = {'/eigene/speichern':own_save,'/eigene/loeschen':own_delete,'/eigene/zuordnen':own_assign,'/eigene/fall':own_case,'/eigene/leeren':own_clear,'/eigene/pruefen':own_check,'/eigene/import':own_import}
+# Nur hier sind größere Anfragen erlaubt, und erst nach der Prüfung der Anmeldung.
+LARGE = {'/eigene/pruefen','/eigene/import'}
+ADMIN_ONLY = {'/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
 # Ohne Anmeldung erreichbar: Aussehen der Anmeldeseite und der Anmeldevorgang selbst.
-PUBLIC = {'/style.css','/theme.js','/login','/login/antwort',*(path for path in STATIC if path.startswith('/icons/'))}
+PUBLIC = {'/style.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,*(path for path in STATIC if path.startswith('/icons/'))}
 
 
 HIDDEN = 'Einzelheiten sieht ein Verwalter'
 
 
-def for_person(data, active, user):
+def for_person(data, microsoft, user):
     """Angaben zur Person ergänzen. Mitglieder sehen weder Adressen noch Fehlertexte der eingerichteten Verbindungen.
     Der Name des KI-Modells bleibt als Kennzeichnung an den Texten stehen.
     """
-    settings = entra.load(DB.parent)
-    admin = not active or user['role'] == ADMIN
-    data['me'] = dict(user or {}, login=active, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
+    settings = entra.load(DB)
+    admin = user['role'] == ADMIN
+    data['me'] = dict(user, microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
     if not admin:
         data.update(scan=dict(data['scan'], error=HIDDEN if data['scan']['error'] else None), ai=dict(data['ai'], url='', model='', error=HIDDEN if data['ai']['error'] else '', errors={k: HIDDEN for k in data['ai']['errors']}), tenable=dict(data['tenable'], url='', fingerprint=''))
     return data
+
+
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128  # Der Vorgabewert 5 weist gleichzeitige Anfragen ab.
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 30
 
     def log_request(self, code='-', size='-'):
-        # Die Antwort von Microsoft enthält einen Einmalcode. Er gehört nicht ins Protokoll.
-        self.requestline = re.sub(r'^(\S+ /login[^\s?]*)\?\S*', r'\1?…', getattr(self,'requestline',''))
+        # Weder der Einmalcode von Microsoft noch Suchbegriffe gehören ins Protokoll.
+        self.requestline = re.sub(r'^(\S+ [^\s?]*)\?\S*', r'\1?…', getattr(self,'requestline',''))
         super().log_request(code, size)
 
     def reply(self, data, kind='application/json', code=200, cookies=(), **headers):
@@ -2229,7 +3466,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def health(self):
         try:
-            db = sqlite3.connect(DB, timeout=2)
+            db = datenbank.connect(DB, timeout=2)
             try:
                 db.execute('SELECT 1 FROM feeds LIMIT 1').fetchall()
             finally:
@@ -2256,12 +3493,12 @@ class Handler(BaseHTTPRequestHandler):
                 return value.strip()
         return ''
 
-    def read_body(self):
+    def read_body(self, most=4096, seconds=10):
         length = int(self.headers.get('Content-Length') or 0)
-        if not 0 <= length <= 4096:
+        if not 0 <= length <= most:
             return None
         # Die Gesamtfrist verhindert, dass jemand eine Anfrage lange offen hält.
-        raw, end = b'', time.monotonic()+10
+        raw, end = b'', time.monotonic()+seconds
         self.connection.settimeout(5)
         while len(raw) < length:
             part = self.rfile.read1(length-len(raw))
@@ -2273,21 +3510,34 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Ungültige Anfrage')
         return body
 
+    def discard_body(self):
+        """Verwerfen statt lesen. Bliebe der Rest liegen, sähe der Browser einen Verbindungsabbruch statt der Meldung."""
+        left, end = min(int(self.headers.get('Content-Length') or 0), 4_000_000), time.monotonic()+10
+        self.connection.settimeout(5)
+        self.close_connection = True
+        while left > 0 and time.monotonic() < end:
+            part = self.rfile.read1(min(left, 65536))
+            if not part:
+                break
+            left -= len(part)
+
     def login_page(self, message='', code=200, cookies=(), setup=False):
         note = '<p class="warning" role="alert">'+html.escape(message)+'.</p><p><a href="/login?konto=andere">Mit einem anderen Konto anmelden</a></p>' if message else ''
+        with database() as db:
+            missing = not account(db)
         page = (ROOT/'login.html').read_text(encoding='utf-8')
+        for name, shown in (('einrichten',missing),('code',missing and code_needed()),('anmelden',not missing),('microsoft',entra.load(DB)['enabled'])):
+            page = re.sub('<!--{0}-->(.*?)<!--/{0}-->'.format(name), r'\1' if shown else '', page, flags=re.S)
         if setup:
             note = note.split('<p><a')[0]
-            page = page.replace('href="/login">Mit Microsoft anmelden','href="/#zugang">Zurück zur Einrichtung')
+            note += '<p><a href="/#zugang">Zurück zur Einrichtung</a></p>'
         self.reply(page.replace('<!--meldung-->',note).encode(),'text/html',code,cookies)
 
     def login_flow(self, path, params, host):
-        settings = entra.load(DB.parent)
+        settings = entra.load(DB)
         if path == '/login':
             if not settings['enabled']:
                 return self.reply(b'','text/plain',303,Location='/')
-            if not settings['client']:
-                return self.login_page('Die Einstellungen der Anmeldung sind beschädigt. Bitte im Protokoll nachsehen',503)
             if host.startswith('127.0.0.1'):
                 return self.reply(b'','text/plain',303,Location=site(host)+'/login')
             url, browser = login_begin(host, settings, params.get('konto')=='andere')
@@ -2311,24 +3561,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403,'Dieser Hostname ist nicht freigegeben')
         try:
             if self.command == 'POST':
-                if self.headers.get('Origin') not in ('http://'+host,'https://'+host) or u.path not in (*POSTS,*ACCESS,'/login/setup','/login/ende'):
+                if self.headers.get('Origin') not in ('http://'+host,'https://'+host) or u.path not in (*POSTS,*ACCESS,*OWN,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
                     return self.error(403,'Anfrage abgelehnt')
-                body = self.read_body()
+                if u.path in LARGE:
+                    early = session_user(self.read_cookie('session'), entra.load(DB)['enabled'])
+                    if not early or early['role'] != ADMIN:
+                        self.discard_body()
+                        return self.error(403 if early else 401, 'Das dürfen nur Verwalter' if early else 'Bitte anmelden')
+                body = self.read_body(4_000_000, 30) if u.path in LARGE else self.read_body(8192) if u.path == '/eigene/speichern' else self.read_body()
                 if body is None:
                     return self.error(413,'Anfrage zu groß')
             # Erst jetzt, unmittelbar vor der Ausführung, zählt die Berechtigung.
-            active = entra.load(DB.parent)['enabled']
-            token = self.read_cookie('session') if active else ''
-            user = session_user(token)
-            if active and not user and u.path not in PUBLIC:
+            microsoft = entra.load(DB)['enabled']
+            token = self.read_cookie('session')
+            user = session_user(token, microsoft)
+            if not user and u.path not in PUBLIC:
                 if u.path == '/' and self.command != 'POST':
                     return self.login_page()
                 if u.path == '/briefing.pdf' and self.command != 'POST':
                     return self.login_page(code=401)
                 return self.error(401,'Bitte anmelden')
-            if user and user['role'] != ADMIN and (u.path in ADMIN_ONLY):
+            if user and user['role'] != ADMIN and u.path in ADMIN_ONLY:
                 return self.error(403,'Das dürfen nur Verwalter')
             if self.command == 'POST':
+                if u.path in SIGN_IN or u.path == '/login/passwort':
+                    if self.secure() and not self.headers['Origin'].startswith('https:'):
+                        # Der Browser würde das geschützte Cookie verwerfen, und das Passwort wäre schon lesbar unterwegs.
+                        raise ValueError('Unter diesem Namen braucht die Anmeldung https. Bitte '+site(host)+' verwenden')
+                    device = known_device(self.read_cookie('geraet'))
+                    brake = brake_of('passwort' if user else device or self.secure())
+                    fresh = SIGN_IN[u.path](body, brake) if u.path in SIGN_IN else account_change(body, brake, user)
+                    with database() as db:
+                        mark = device_mark(device or secrets.token_urlsafe(16), account(db)['hash'])
+                    return self.reply(b'{"ok":true}',cookies=[self.cookie('session',fresh,SESSION),self.cookie('geraet',mark,DEVICE)])
                 if u.path == '/login/ende':
                     with database() as db:
                         db.execute('DELETE FROM sessions WHERE hash=?',(hashed(token),))
@@ -2337,9 +3602,11 @@ class Handler(BaseHTTPRequestHandler):
                     url, browser = login_setup(body, host, self.headers['Origin'], user)
                     return self.reply(json.dumps({'url':url}).encode(),cookies=[self.cookie('login',browser,LOGIN_TIME)])
                 if u.path in ACCESS:
-                    if not active:
-                        raise ValueError('Die Anmeldung ist nicht eingeschaltet')
+                    if not microsoft:
+                        raise ValueError('Die Anmeldung mit Microsoft ist nicht eingeschaltet')
                     return self.reply(json.dumps(ACCESS[u.path](body, user) or {'ok':True}).encode())
+                if u.path in OWN:
+                    return self.reply(json.dumps(OWN[u.path](body, user) or {'ok':True}).encode())
                 return self.reply(json.dumps(POSTS[u.path](body) or {'ok':True}).encode())
             params = {k:v[0] for k,v in parse_qs(u.query).items()}
             if u.path in ('/login','/login/antwort'):
@@ -2352,12 +3619,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/people':
                 return self.reply(json.dumps(people_list(params)).encode())
             if u.path == '/overview':
-                return self.reply(json.dumps(for_person(overview(params), active, user)).encode())
+                return self.reply(json.dumps(for_person(overview(params), microsoft, user)).encode())
             if u.path in API:
                 data = API[u.path](params)
-                if u.path == '/data' and user and user['role'] != ADMIN and SCAN in data['errors']:
+                if u.path == '/data' and user['role'] != ADMIN and SCAN in data['errors']:
                     data['errors'][SCAN] = HIDDEN
                 return self.reply(json.dumps(data).encode())
+            if u.path == '/eigene.csv':
+                return self.reply(own_export(),'text/csv',Content_Disposition='attachment; filename="lieferanten-'+window()[1]+'.csv"')
             if u.path == '/briefing.pdf':
                 data = report_pdf(params)
                 name = 'lagebild-{}-{}.pdf'.format(params.get('kind','technik'),window()[1])
@@ -2368,7 +3637,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404,str(exc))
         except (ValueError,OverflowError) as exc:
             message = 'Ungültige Anfrage' if isinstance(exc,(UnicodeError,json.JSONDecodeError)) else str(exc)
-            return self.error(400,message)
+            return self.error(exc.code if isinstance(exc,konto.Denied) else 400,message)
         except sqlite3.Error as exc:
             print('Datenbank',exc,flush=True)
             return self.error(503,'Datenbank nicht verfügbar: '+str(exc))
@@ -2396,15 +3665,22 @@ def is_empty():
 
 def main():
     status['interval'] = interval()
-    init()
+    try:
+        init()
+    except datenbank.StoreError as exc:
+        sys.exit(str(exc))
+    with database() as db:
+        missing = not account(db)
+    if missing and code_needed():
+        print('Noch gibt es kein Admin-Konto. Einrichtungscode für die Anmeldeseite:',setup_code,flush=True)
     evaluate()  # Nach einem Programmupdate kann das gespeicherte Briefing veraltet aufgebaut sein.
     host,port = os.environ.get('LAGEBILD_HOST','127.0.0.1'),int(os.environ.get('LAGEBILD_PORT','64411'))
     try:
-        server = ThreadingHTTPServer((host,port),Handler)
+        server = Server((host,port),Handler)
     except OSError:
         if 'LAGEBILD_PORT' in os.environ:
             raise
-        server = ThreadingHTTPServer((host,0),Handler)
+        server = Server((host,0),Handler)
     server.daemon_threads = True
     server.allowed_hosts = allowed_hosts(server.server_port)
     url = 'http://'+min(server.allowed_hosts)
@@ -2427,4 +3703,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    account_reset() if sys.argv[1:] == ['passwort'] else main()

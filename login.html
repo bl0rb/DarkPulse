@@ -6,16 +6,45 @@
 <meta name="color-scheme" content="dark">
 <title>Anmelden · Lagebild</title>
 <link rel="icon" id="icon" type="image/svg+xml" href="/icons/strix.svg">
+<script src="/englisch.js"></script>
+<script src="/sprache.js"></script>
 <script src="/theme.js"></script>
+<script src="/login.js" defer></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body class="loginPage">
 <main class="panel login">
+<select class="langSelect" aria-label="Sprache / Language" title="Deutsch, English oder automatisch nach Browser" translate="no"><option value="auto">Auto</option><option value="de">DE</option><option value="en">EN</option></select>
+<img class="loginIcon" src="/icons/strix.svg" alt="" width="72" height="72">
 <h1>Lagebild</h1>
-<p>Zugang haben nur eingeladene Personen. Melde dich mit deinem Firmenkonto an.</p>
 <!--meldung-->
-<a class="button primary" href="/login">Mit Microsoft anmelden</a>
-<p class="caption">Keine Einladung? Wende dich an die Person, die Lagebild bei euch verwaltet.</p>
+<!--microsoft-->
+<a class="button microsoft" href="/login"><svg viewBox="0 0 21 21" width="21" height="21" aria-hidden="true"><path fill="#f25022" d="M0 0h10v10H0z"/><path fill="#7fba00" d="M11 0h10v10H11z"/><path fill="#00a4ef" d="M0 11h10v10H0z"/><path fill="#ffb900" d="M11 11h10v10H11z"/></svg>Mit Microsoft anmelden</a>
+<p class="caption">Für eingeladene Personen, mit dem Firmenkonto</p>
+<p class="or"><span>oder mit dem Admin-Konto</span></p>
+<!--/microsoft-->
+<!--einrichten-->
+<p>Willkommen. Lege zuerst das Admin-Konto an. Danach ist Lagebild nur noch mit Anmeldung zu sehen.</p>
+<form class="aiForm" data-path="/login/einrichten">
+<label>Name<input name="name" required maxlength="60" autocomplete="username" value="admin"></label>
+<label>Passwort<input name="password" type="password" required minlength="12" maxlength="200" autocomplete="new-password" aria-describedby="hint"></label>
+<label>Passwort wiederholen<input name="again" type="password" required maxlength="200" autocomplete="new-password"></label>
+<!--code--><label>Einrichtungscode<input name="code" required maxlength="20" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></label>
+<p class="caption">Der Code steht im Protokoll: <code>docker compose logs lagebild</code></p><!--/code-->
+<p class="caption" id="hint">Mindestens 12 Zeichen. Am besten ein Satz oder ein Passwort aus deinem Passwortmanager.</p>
+<button type="submit" class="button primary">Admin-Konto anlegen</button>
+<p role="alert" class="errorText"></p>
+</form>
+<!--/einrichten-->
+<!--anmelden-->
+<form class="aiForm" data-path="/login/lokal">
+<label>Name<input name="name" required maxlength="60" autocomplete="username"></label>
+<label>Passwort<input name="password" type="password" required maxlength="200" autocomplete="current-password"></label>
+<button type="submit" class="button primary">Anmelden</button>
+<p role="alert" class="errorText"></p>
+</form>
+<!--/anmelden-->
+<p class="credit">Eine Entwicklung von <a href="https://werkworks.de" target="_blank" rel="noopener">WerkWorks</a></p>
 </main>
 </body>
 </html>

@@ -1,19 +1,18 @@
 """KI-Zusammenfassungen über einen OpenAI-kompatiblen Endpunkt (…/chat/completions).
 
-Die Einstellungen samt Schlüssel liegen in einer eigenen Datei neben der Datenbank, nur für den Besitzer lesbar.
+Die Einstellungen samt Schlüssel liegen in der verschlüsselten Datenbank.
 Der Schlüssel geht ausschließlich an die eingetragene Adresse: nie an die Oberfläche, ins Protokoll oder in die Prozessliste.
 """
 import ipaddress
 import json
-import os
 import re
 import subprocess
-import tempfile
 from urllib.parse import urlsplit
 
+import datenbank
 import sources
 
-FILE = 'ki.json'
+NAME = 'ki'
 DEFAULTS = dict(enabled=False, url='', model='', key='', watch=False)
 MAX_ANSWER = 2000000
 MAX_TEXT = 1800
@@ -36,27 +35,17 @@ class AnswerError(AiError):
 
 # --- Einstellungen --------------------------------------------------------
 
-def load(directory, file=FILE, defaults=DEFAULTS):
+def load(path, name=NAME, defaults=DEFAULTS):
     try:
-        data = json.loads((directory / file).read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        data = {}
+        data = json.loads(datenbank.setting(path, name) or '{}')
     except ValueError:
-        print(file, 'ist beschädigt und wird ignoriert', flush=True)
+        print('Einstellungen', name, 'sind beschädigt und werden ignoriert', flush=True)
         data = {}
     return {k: data[k] if isinstance(data, dict) and type(data.get(k)) is type(v) else v for k, v in defaults.items()}
 
 
-def save(directory, settings, file=FILE):
-    # mkstemp legt die Datei mit den Rechten 0600 an. Der Austausch erfolgt in einem Schritt.
-    handle, name = tempfile.mkstemp(prefix='.' + file + '-', dir=directory)
-    try:
-        with os.fdopen(handle, 'w', encoding='utf-8') as output:
-            json.dump(settings, output)
-        os.replace(name, directory / file)
-    except BaseException:
-        os.unlink(name)
-        raise
+def save(path, settings, name=NAME):
+    datenbank.store(path, name, json.dumps(settings))
 
 
 def ready(settings):
