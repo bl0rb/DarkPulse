@@ -90,6 +90,8 @@ function countUp(el){
  requestAnimationFrame(step)
  setTimeout(()=>{if(counting.get(el)===run){el.textContent=text;counting.delete(el)}},COUNT+600)
 }
+// Rechnernamen und Domains brechen nach dem Punkt um. Beim Kopieren bleibt der Text unverändert.
+const dots=text=>String(text).split('.').flatMap((part,i,all)=>[raw(part+(i<all.length-1?'.':'')),i<all.length-1?h('wbr'):null])
 const tag=(text,tone='')=>h('span',{cls:'tag '+tone,text})
 // Nur https-Ziele werden verlinkt, auch wenn der Server bereits filtert.
 const link=(text,url)=>/^https:\/\//.test(url||'')?h('a',{href:url,target:'_blank',rel:'noopener noreferrer'},text,' ↗'):h('span',null,text)
@@ -127,11 +129,13 @@ function numbers(per,days,series,bar=true){
    many?h('td',null,h('b',{text:num(sums[i])})):null,series.map(s=>cell(s.values[i])))).reverse()))))
 }
 
+// Lange Domains und Versionsnummern bekommen eine eigene Zeile, sonst reißen sie mittendrin.
+const LONG=/\S{17}|\d{5}\.\d/
 // Karte mit festem Aufbau: Name und Status oben, eine große Zahl, Inhalt, Angaben, Aktionen unten.
 const tile=({key,tone,title,tags,figure,unit,facts,foot,sign,state,id},...body)=>fresh(h('article',{cls:'tile '+(tone||''),data:key?{tile:key}:null},
  h('div',{cls:'tileHead'},sign?symbol(sign):null,h('h3',null,title),tags?h('div',{cls:'tags'},tags):null),
  figure!=null?h('p',{cls:'figure'},h('strong',{data:{count:figure},text:figure}),h('span',{text:unit})):null,body,
- facts?h('dl',{cls:'facts'},facts.filter(f=>f&&f[1]!=null&&f[1]!=='').map(([name,value])=>h('div',null,h('dt',{text:name}),h('dd',null,value)))):null,
+ facts?h('dl',{cls:'facts'},facts.filter(f=>f&&f[1]!=null&&f[1]!=='').map(([name,value])=>h('div',{cls:typeof value==='string'&&LONG.test(value)?'wide':''},h('dt',{text:name}),h('dd',null,value)))):null,
  foot?h('div',{cls:'tileFoot'},foot):null),id||key,state)
 // Kartenraster. Lange Listen zeigen erst den Anfang, der Rest kommt auf Knopfdruck und bleibt beim Aktualisieren offen.
 const openTiles=new Set()
@@ -926,7 +930,7 @@ async function loadRansom(reset=false){
 const incidentRow=i=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showIncident(i)},symbol(i.sector),h('span',{cls:'title'},h('b',{text:i.victim}),h('br'),h('small',{text:[i.groups.join(', ')||'Gruppe unbekannt',i.sector==='Unbekannt'?'Branche unbekannt':i.sector,i.country?country(i.country):'Land unbekannt',plural(i.sources.length+i.reports.length,'Quelle','Quellen')].join(' · ')+' '}),badges(i)),tag(...STATUS[i.status]),h('time',{text:date(i.day)})),i.victim+i.first,i.state)
 function drawRansom(){if(rCurrent)trend('rTrend',{...rCurrent,color:'#9887ef',unit:'Vorfälle',pick:rRange.toggle})}
 function showIncident(i){
- dialog(i.victim,h('p',{cls:'tags'},tag(...STATUS[i.status])),i.status==='behauptet'?h('p',{text:'Bisher ist das nur eine Behauptung der Gruppe. Lagebild hat keinen unabhängigen Bericht zugeordnet.'}):h('p',{text:i.status==='bestaetigt'?'Mindestens eine Überschrift spricht von einer Bestätigung. Bitte im Artikel prüfen.':'Es gibt einen öffentlichen Bericht. Er kann sich auf die Behauptung der Gruppe stützen.'}),
+ dialog(dots(i.victim),h('p',{cls:'tags'},tag(...STATUS[i.status])),i.status==='behauptet'?h('p',{text:'Bisher ist das nur eine Behauptung der Gruppe. Lagebild hat keinen unabhängigen Bericht zugeordnet.'}):h('p',{text:i.status==='bestaetigt'?'Mindestens eine Überschrift spricht von einer Bestätigung. Bitte im Artikel prüfen.':'Es gibt einen öffentlichen Bericht. Er kann sich auf die Behauptung der Gruppe stützen.'}),
   table(['Angabe','Wert'],[['Gruppe',i.groups.join(', ')||'Unbekannt'],['Branche',i.sector],['Land',i.country?country(i.country)+' ('+i.country_origin+')':'Unbekannt'],['Zeitraum der Meldungen',date(i.first)+(i.first===i.day?'':' – '+date(i.day))]]),
   i.sources.length?[h('h3',{text:'Einträge aus Leak-Beobachtung'}),h('ul',null,i.sources.map(s=>h('li',null,date(s.day)+' · '+s.group+' · ',link(s.name,s.url),s.press?[' · ',link('Bericht',s.press)]:null)))]:null,
   i.reports.length?[h('h3',{text:'Medienberichte'}),h('ul',null,i.reports.map(r=>h('li',null,date(r.day)+' · ',raw(r.title+' '),link(raw(r.source),r.url))))]:null)
@@ -1499,7 +1503,7 @@ async function loadSystems(reset=false){
   if(sOffset&&sOffset*30>=d.total){sOffset=Math.max(0,Math.ceil(d.total/30)-1);return loadSystems()}
   $('sRows').className='grid system'
   fill('sRows',d.rows.length?d.rows.map(s=>h('button',{type:'button',cls:'row',data:{key:s.id},onclick:()=>showSystem(s.id)},tag(...URGENCY[s.level]),
-   h('span',{cls:'title'},h('b',{text:s.name||s.ip||'Ohne Namen'}),h('br'),h('small',{text:[s.name?s.ip:'',s.os,s.repository,s.acr==null?'':'Wichtigkeit '+cvss(s.acr)+' von 10'].filter(Boolean).join(' · ')})),
+   h('span',{cls:'title'},h('b',null,s.name||s.ip?dots(s.name||s.ip):'Ohne Namen'),h('br'),h('small',{text:[s.name?s.ip:'',s.os,s.repository,s.acr==null?'':'Wichtigkeit '+cvss(s.acr)+' von 10'].filter(Boolean).join(' · ')})),
    h('span',{cls:'title'},s.worst.title,h('br'),h('small',{text:s.worst.cve+' · '+impactText(s.worst)})),
    h('span',{cls:'tags'},s.exploited?tag(num(s.exploited)+' ausgenutzt','red'):null,s.ransom?tag(num(s.ransom)+' Ransomware','purple'):null,h('small',{text:plural(s.total,'Fund','Funde')})))):h('p',{cls:'empty',text:d.reported?'Tenable meldet '+d.cve+' auf '+plural(d.reported,'System','Systemen')+'. Einzeln liest Lagebild sie nur für ausgenutzte und aktuelle schwere Schwachstellen ein, der Rest steht im Security Center.':$('sSearch').value?'Keine Treffer. Durchsucht werden nur Systeme mit ausgenutzten oder aktuellen schweren Schwachstellen, alles andere zeigt das Security Center.':$('sLevel').value?'Keine Systeme in dieser Auswahl.':state&&scanGap(state.scan)||'Keine Systeme mit ausgenutzten oder aktuellen schweren Schwachstellen gemeldet.'}))
   $('sTotal').words=d.total?num(sOffset*30+1)+'–'+num(sOffset*30+d.rows.length)+' von '+num(d.total):'Keine Treffer'
@@ -1511,7 +1515,7 @@ async function showSystem(id){
  let s
  try{s=await get('/tenable/system',{id})}catch(e){return token===dSeq&&dialog('System',h('p',{text:e.message}))}
  if(token!==dSeq)return
- dialog(s.name||s.ip||'Ohne Namen',h('p',{cls:'caption',text:[s.name?s.ip:'',s.os,s.repository,s.acr==null?'':'Wichtigkeit laut Tenable '+cvss(s.acr)+' von 10','zuletzt gesehen '+unix(s.seen)].filter(Boolean).join(' · ')}),
+ dialog(s.name||s.ip?dots(s.name||s.ip):'Ohne Namen',h('p',{cls:'caption',text:[s.name?s.ip:'',s.os,s.repository,s.acr==null?'':'Wichtigkeit laut Tenable '+cvss(s.acr)+' von 10','zuletzt gesehen '+unix(s.seen)].filter(Boolean).join(' · ')}),
   h('p',{cls:'tags'},tag(...URGENCY[s.level]),s.open?tag(num(s.open)+' aus dem Netz ohne Anmeldung angreifbar','orange'):null),
   s.hits.map(f=>h('section',{cls:'hit'},h('h3',null,f.known?cveButton(f.cve,f.title):f.title),
    h('p',{cls:'tags'},tag(...URGENCY[f.level]),f.ransom?tag('Ransomware','purple'):null,h('small',null,f.known?f.cve:nvd(f.cve))),

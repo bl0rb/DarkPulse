@@ -3223,6 +3223,14 @@ class ImportanceTest(Base):
         self.assertLess(time.process_time() - started, 5)
 
 
+class LayoutTest(unittest.TestCase):
+    def test_dialog_tables_keep_words_whole(self):
+        """„anywhere“ in Tabellenzellen ließe Spalten auf einen Buchstaben schrumpfen und risse Wörter auseinander."""
+        style = (app.ROOT / 'style.css').read_text(encoding='utf-8')
+        self.assertIn('dialog th,dialog td{overflow-wrap:break-word', style)
+        self.assertIsNone(re.search(r'\bt[hd]\s*\{[^}]*overflow-wrap:anywhere', style))
+
+
 class LanguageTest(unittest.TestCase):
     # Namen und technische Wörter, die im Englischen gleich bleiben oder nie auf der Seite stehen
     SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News'}

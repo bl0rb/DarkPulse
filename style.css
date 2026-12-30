@@ -239,6 +239,7 @@ button,.button{white-space:nowrap}.metric,.cards button,.row,.rank button{white-
 dialog #tip{position:fixed}
 .bar{margin:.857rem 0}.bar .flex{flex-wrap:nowrap}.bar .name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar .linkish{font-weight:400;color:var(--ink);white-space:nowrap}
+@media(max-width:30em){.bar .name,.bar .linkish{white-space:normal}}
 .track{height:.714rem;margin-top:.357rem}.track div{height:100%;background:var(--s1);border-radius:0 .286rem .286rem 0;min-width:2px}
 
 #list,#rList,.listTitle{margin:1.857rem 0 .429rem;font-size:1.5rem}
@@ -320,10 +321,13 @@ code{font-family:ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
 .prose p{max-width:78ch}
 
 dialog{width:min(54.286rem,94%);max-height:88vh;padding:1.714rem 1.857rem;overflow:auto;overflow-wrap:anywhere}
+/* „anywhere“ ließe Tabellenspalten auf einen Buchstaben schrumpfen. So bestimmt das längste Wort die Breite. */
+dialog th,dialog td{overflow-wrap:break-word;hyphens:auto;hyphenate-limit-chars:12 5 5}dialog :is(th,td):last-child{padding-right:0}
 dialog:modal{overscroll-behavior:contain}
 dialog::backdrop{background:var(--veil);overflow:hidden;overscroll-behavior:contain}
 dialog>form{float:right;margin:0 0 .571rem .857rem}
 dialog h1{font-size:1.5rem;letter-spacing:-.4px}
+@media(max-width:30em){button,.button,.tag{white-space:normal}dialog{padding:1.143rem}dialog h1{font-size:1.214rem;letter-spacing:0;clear:both}dialog :is(th,td){padding-right:.571rem}}
 .ratings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.714rem;margin:1.143rem 0}
 .ratings div{border:1px solid var(--line);border-radius:.571rem;padding:.857rem}
 .ratings strong{display:block;font-size:1.714rem;letter-spacing:-.5px}
@@ -374,8 +378,10 @@ h1{font-size:1.929rem}.hero{margin:1.286rem 0 .857rem}.pad{padding:1.071rem}foot
 .tile:hover{border-color:var(--tone,var(--aqua));box-shadow:0 .571rem 1.714rem -.857rem var(--tone,var(--aqua))}
 .tile>*{margin:0}.tileHead{display:flex;justify-content:space-between;align-items:flex-start;gap:.571rem .857rem;flex-wrap:wrap}.tile h3{margin:0;font-size:1.071rem;line-height:1.35;min-width:0;overflow-wrap:anywhere;flex:1 1 13rem}.tile h3 .linkish,.tile h3 a{white-space:normal;text-align:left;font-size:inherit}
 .tile .tags{flex:0 1 auto;min-width:0;max-width:100%}.tile p{overflow-wrap:anywhere}
+/* Nur sehr lange Wörter erhalten einen Trennstrich. */
+.tile h3,.hub b,.flowCard b,h2,.ownMatch li>span,.facts dd a{hyphens:auto;hyphenate-limit-chars:16 6 5}
 .figure{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .571rem;color:var(--muted)}.figure strong{font-size:2rem;line-height:1.15;letter-spacing:-.03em;color:var(--ink);font-variant-numeric:tabular-nums}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:.571rem 1rem}.facts dt{color:var(--muted);font-size:.857rem}.facts dd{margin:0;overflow-wrap:anywhere}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:.571rem 1rem}.facts dt{color:var(--muted);font-size:.857rem}.facts dd{margin:0;overflow-wrap:anywhere}.facts .wide{grid-column:1/-1}
 .tileFoot{margin-top:auto;padding-top:.286rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.571rem}.tileFoot button,.tileFoot select{min-height:2.571rem;flex:0 1 auto}
 .tile details{margin:0}.tile summary{margin-left:-.571rem;padding:.286rem .571rem}
 .cases{list-style:none;margin:0;padding:0;display:grid;gap:.571rem}.cases li{display:grid;gap:0 .714rem;grid-template-columns:max-content minmax(0,1fr)}.cases li>*{grid-column:2;overflow-wrap:anywhere}.cases time{grid-column:1;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -530,8 +536,8 @@ body:has(#kiosk:not([hidden])):before,body:has(#kiosk:not([hidden])) main *{anim
 /* Eigene Lieferanten */
 #oTools{margin:.857rem 0}#oDone:empty,#oFilter:empty,#oTools:empty{display:none}#oDone{color:var(--good)}#oFilter{margin-bottom:.857rem}.owned{color:var(--muted)}.ownHere{margin:.571rem 0 1rem}.ownHere:empty{display:none}
 .ownCase{display:grid;gap:.571rem;padding:.714rem .857rem;border-radius:var(--r-control);background:color-mix(in srgb,var(--tone,var(--idle)) 9%,var(--inset))}.ownCase p,.ownMatch p{margin:0}.ownCase button,.ownMatch button:not(.linkish){min-height:2.286rem}
-.ownMatch h4{margin:0 0 .429rem}.ownMatch ul,.ownLines{list-style:none;margin:0 0 .571rem;padding:0}.ownMatch li{display:flex;justify-content:space-between;align-items:center;gap:.857rem;padding:.571rem 0;border-top:1px solid var(--line)}.ownMatch li>span:first-child{min-width:0;overflow-wrap:anywhere}.ownMatch small{display:block;color:var(--muted)}.ownMatch small.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pair{display:flex;flex:none;gap:.286rem}
-dialog .ownLines{padding:0}dialog .cases{padding:0;margin-top:1rem}dialog button{max-width:100%}.ownLines li{padding:.429rem 0;border-top:1px solid var(--line)}
+.ownMatch h4{margin:0 0 .429rem}.ownMatch ul,.ownLines{list-style:none;margin:0 0 .571rem;padding:0}.ownMatch li{display:flex;justify-content:space-between;align-items:center;gap:.857rem;padding:.571rem 0;border-top:1px solid var(--line)}.ownMatch li>span:first-child{min-width:0;overflow-wrap:anywhere}.ownMatch small{display:block;color:var(--muted)}.ownMatch small.cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}.pair{display:flex;flex:none;gap:.286rem}
+dialog .ownLines{padding:0}dialog .cases{padding:0;margin-top:1rem}dialog button{max-width:100%;white-space:normal}.ownLines li{padding:.429rem 0;border-top:1px solid var(--line)}
 .ownForm{display:grid;gap:1rem;clear:both}.ownForm label{display:grid;gap:.286rem;color:var(--muted)}.ownForm label>*{color:var(--ink);width:100%}.ownForm .fields{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));margin-top:1rem}.ownForm p{margin:0}
 textarea{width:100%;min-height:10rem;padding:.714rem;background:var(--inset);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-control);font:var(--ui-size)/1.5 ui-monospace,Menlo,Consolas,monospace;resize:vertical;tab-size:16}label.button:has(:focus-visible){outline:2px solid var(--aqua);outline-offset:2px}
 .importRows{max-height:22rem;overflow:auto}.importRows li{display:flex;flex-wrap:wrap;align-items:center;gap:.286rem .714rem}.importRows small{color:var(--muted);flex-basis:100%}
