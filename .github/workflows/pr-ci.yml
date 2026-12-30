@@ -19,8 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.9 ist die älteste unterstützte Fassung (Start ohne Docker auf dem Mac), 3.14 steckt im Image.
-        python: ['3.9', '3.14']
+        # 3.9 ist die älteste unterstützte Fassung (Start ohne Docker auf dem Mac), 3.15 steckt im Image.
+        python: ['3.9', '3.15']
     # Das Image bringt curl mit, das alle Abrufe übernimmt.
     container: python:${{ matrix.python }}
     steps:
