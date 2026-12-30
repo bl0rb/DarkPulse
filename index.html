@@ -6,8 +6,11 @@
 <meta name="color-scheme" content="dark">
 <title>Lagebild · CVE Monitor</title>
 <link rel="icon" id="icon" type="image/svg+xml" href="/icons/strix.svg">
+<script src="/englisch.js"></script>
+<script src="/sprache.js"></script>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
+<script src="/symbole.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -16,8 +19,10 @@
 <img id="logo" src="/icons/strix.svg" alt="">
 <b>Lagebild</b>
 <div class="links">
-<a href="#uebersicht">Übersicht</a><a href="#meldungen">Meldungen</a><a href="#ransomware">Ransomware</a><a href="#auswertung">Auswertung</a><a href="#watchlist">Watchlist</a><a href="#tenable">Tenable</a><a href="#ki" data-admin>KI</a><a href="#quellen">Quellen</a><a href="#zugang" data-admin>Zugang</a>
+<a href="#uebersicht">Übersicht</a><a href="#briefing">Briefing</a><a href="#meldungen">Meldungen</a><a href="#ransomware">Ransomware</a><a href="#auswertung">Auswertung</a><a href="#lieferketten">Lieferketten</a><a href="#watchlist">Watchlist</a><a href="#tenable">Tenable</a><a class="minor" href="#ki" title="KI" data-admin><span>KI</span></a><a class="minor" href="#quellen" title="Quellen"><span>Quellen</span></a><a class="minor" href="#zugang" title="Zugang" data-admin><span>Zugang</span></a>
 </div>
+<form id="qForm" role="search"><input type="search" id="qInput" maxlength="200" autocomplete="off" aria-label="Alles durchsuchen" aria-keyshortcuts="/" placeholder="Alles durchsuchen  ( / )"></form>
+<select class="langSelect" aria-label="Sprache / Language" title="Deutsch, English oder automatisch nach Browser" translate="no"><option value="auto">Auto</option><option value="de">DE</option><option value="en">EN</option></select>
 <button id="design" type="button">Design</button>
 <button id="kioskOpen" type="button">Vollbild</button>
 <button id="logout" type="button" hidden>Abmelden</button>
@@ -26,11 +31,15 @@
 </header>
 
 <main>
-<div class="hero flex"><div><h1 id="pageTitle" tabindex="-1">Bedrohungslage</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div></div>
-<progress id="progress" hidden aria-label="Fortschritt der Aktualisierung"></progress>
+<div class="hero"><div><h1 id="pageTitle" tabindex="-1">Bedrohungslage</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div><div id="rings"><button type="button" id="ringStart" title="Alles aktualisieren" aria-label="Alles aktualisieren"><svg viewBox="0 0 120 120" aria-hidden="true"></svg></button><progress id="progress" class="sr" hidden aria-label="Fortschritt der Aktualisierung"></progress></div></div>
 <p id="notice" role="alert"></p>
 
 <section class="page" id="page-uebersicht">
+  <div class="lead">
+    <article class="panel pad" id="threat" aria-label="Bedrohungsstufe"></article>
+    <div class="jumps" id="jumps"></div>
+  </div>
+  <article class="panel pad ai" data-ai="uebersicht" aria-label="KI-Zusammenfassung" hidden></article>
   <article class="panel attacks" id="attacks" aria-label="Angriffe">
     <div class="attackHead">
       <div><h2 id="aTitle" tabindex="-1">Angriffe weltweit</h2><p class="caption" id="aInfo"></p></div>
@@ -47,31 +56,29 @@
       <div class="list"><div id="aRows"></div></div>
     </div>
   </article>
-  <article class="panel pad ai" data-ai="uebersicht" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad" id="ownPanel" hidden><div class="flex"><h2>Unsere Lieferanten</h2><a class="button right" href="#lieferketten">Liste öffnen</a></div><div class="ownFigures" id="ownFigures"></div><div id="ownOpen"></div></article>
+  <article class="panel pad" id="hotPanel"><div class="flex"><h2 id="hotTitle" tabindex="-1">Am stärksten betroffene Lieferanten</h2><a class="button right" href="#lieferketten">Alle Lieferketten</a></div>
+    <div class="segments" id="hotTabs" role="group" aria-label="Lieferant wählen"></div>
+    <div class="chainBox" id="hotMap"></div><p class="caption" id="hotInfo"></p></article>
+  <article class="panel pad"><div class="flex"><h2>Jetzt handeln</h2><span class="right flex"><a class="button" href="/briefing.pdf?kind=leitung">PDF für die Leitung</a><a class="button" href="#briefing">Ganzes Briefing</a></span></div><div id="todo"></div></article>
+</section>
+
+<section class="page" id="page-briefing" hidden>
   <article class="panel pad" id="scanPanel" aria-label="Eigene Systeme" hidden></article>
-  <div class="lead">
-    <article class="panel pad" id="threat" aria-label="Bedrohungsstufe"></article>
-    <article class="panel pad" id="metricPanel">
-      <h2>Meine Watchlist heute</h2>
-      <p class="caption" id="metricInfo"></p>
-      <div class="metrics" id="metrics"></div>
-    </article>
-  </div>
   <section class="ticker panel" aria-label="Nachrichtenticker">
     <button type="button" id="tickerToggle">Pause</button>
     <div class="tickerView" id="tickerView"></div>
   </section>
-  <div class="columns">
-    <article class="panel pad">
+  <article class="panel pad">
       <div class="flex"><h2>Security Briefing</h2><span class="right flex"><a class="button" href="/briefing.pdf?kind=leitung">PDF Geschäftsführung</a><a class="button" href="/briefing.pdf?kind=technik">PDF IT-Leitung</a></span></div>
       <div id="briefing"></div>
-    </article>
-    <article class="panel pad" id="newPanel">
+      <div id="threatWhy"></div>
+  </article>
+  <article class="panel pad" id="newPanel">
       <div class="flex"><h2 id="newTitle" tabindex="-1">Was ist neu?</h2><label class="check right"><input type="checkbox" id="onlyWatch"> Nur Watchlist</label></div>
       <p class="caption" id="newInfo"></p>
       <div id="newItems"></div>
-    </article>
-  </div>
+  </article>
 </section>
 
 <section class="page" id="page-meldungen" hidden>
@@ -100,7 +107,7 @@
   <section id="mapPanel" class="panel map">
     <div class="mapArea">
       <div class="flex"><h2 id="mapTitle"></h2>
-      <select id="layer" class="right" aria-label="Kartenebene"><option value="mention">Ländernennungen</option><option value="incident">Belegte Vorfallsorte</option><option value="origin">Zugeschriebene Herkunft</option></select></div>
+      <select id="layer" class="right" aria-label="Kartenebene"><option value="mention">Länderbezug</option><option value="incident">Gemeldete Vorfälle nach Land</option><option value="origin">Zugeschriebene Herkunft</option></select></div>
       <div class="caption" id="mapCaption"></div>
       <div class="worldmap" id="map"></div>
       <div class="caption">Karte von <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a></div>
@@ -145,6 +152,17 @@
 
 <section class="page" id="page-auswertung" hidden>
   <article class="panel pad ai" data-ai="auswertung" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad" id="history"><h2 id="lTitle" tabindex="-1">Schwachstellen seit 1999</h2>
+    <p id="lInfo" role="status"></p>
+    <div class="flex"><nav class="path plainPath" id="lPath" aria-label="Auswahl der Statistik"></nav>
+      <form id="yearForm" class="flex right"><label class="sr" for="lVendor">Verlauf eines Herstellers</label><input id="lVendor" list="historyList" maxlength="80" autocomplete="off" required placeholder="Hersteller, z. B. Cisco"><button type="submit">Verlauf zeigen</button></form></div>
+    <datalist id="historyList"></datalist>
+    <p id="yearError" role="alert" class="errorText"></p>
+    <div class="legend" id="lLegend"></div>
+    <div id="lColumns"></div>
+    <div class="columns historyLists"><div><h3 id="lVendorsTitle">Hersteller</h3><div id="lVendors"></div></div><div><h3 id="lKindsTitle">Schwachstellenarten</h3><div id="lKinds"></div></div></div>
+    <p class="caption">Gezählt nach Jahr der Veröffentlichung in der NVD, ohne zurückgezogene CVEs. Bis 2015 gilt meist CVSS 2, danach CVSS 3 und 4, die Schwere ist daher über diese Grenze hinweg nicht vergleichbar. Viele CVEs heißen nicht unsicher: Manche Hersteller melden jede Kleinigkeit, andere fast nichts.</p>
+  </article>
   <article class="panel pad"><h2>Veröffentlichungen je Tag und Kategorie</h2><p class="caption">Die Farbe zeigt die Menge im Vergleich zum stärksten Tag derselben Zeile. Zeilen sind untereinander nicht vergleichbar. Feld auswählen für die genaue Zahl.</p><div id="heatmap"></div></article>
   <div class="columns">
     <article class="panel pad"><h2>Hersteller nach kritischen CVEs</h2><p class="caption" id="vendorInfo"></p><div id="vendors"></div></article>
@@ -154,19 +172,59 @@
   <article class="panel pad"><h2>Zero-Day-Tracker</h2><p class="caption">Nur dokumentierte Fälle mit Beleg: Meldung des Herstellers, Bezeichnung in einem Hinweis oder Bericht oder Aufnahme in den KEV-Katalog spätestens am Tag nach der Veröffentlichung.</p><div id="zerodays"></div></article>
 </section>
 
+<section class="page" id="page-lieferketten" hidden>
+  <article class="panel pad" id="own"><h2 tabindex="-1">Unsere Lieferanten</h2><p class="caption" id="oInfo" role="status">Wird geladen …</p>
+    <div id="oStale"></div><div class="flex" id="oTools"></div><p class="errorText" id="oError" role="alert"></p><p id="oDone" role="status"></p>
+    <div class="segments" id="oFilter" role="group" aria-label="Anzeige"></div><div id="oRows"></div></article>
+  <article class="panel pad filterBar"><label>Branche<select id="cSector"></select></label><div><span class="label" id="cAreaLabel">Land</span><div class="segments" id="cArea" role="group" aria-labelledby="cAreaLabel"></div></div><div class="figures" id="cFigures"></div></article>
+  <article class="panel pad"><h2>Aktuell als Opfer genannt</h2>
+    <p class="caption">Namen aus Vorfällen der letzten 30 Tage. „Unbestätigte Behauptung“ heißt: Nur die Täter sagen das. Abgeglichen wird der Name, eine gleichnamige Firma ist möglich.</p>
+    <div id="cAlerts"></div></article>
+  <article class="panel pad" id="chain"><h2 id="cTitle" tabindex="-1">Wer beliefert wen?</h2>
+    <p class="caption" id="cInfo"></p>
+    <nav class="path plainPath" id="cPath" aria-label="Pfad durch die Lieferkette"></nav>
+    <div id="cTools"><div class="segments" id="cPart" role="group" aria-label="Suchen nach"></div>
+      <label class="vendorSearch">Lieferant oder Auftraggeber suchen<input type="search" id="cSearch" maxlength="80" autocomplete="off" placeholder="z. B. Bechtle, Stadt Köln, Charité"></label></div>
+    <p id="cCount" role="status" class="caption"></p>
+    <div class="chainBox" id="cMap"></div><div id="cRows"></div>
+    <p class="caption">Quelle: Vergabebekanntmachungen des EU-Portals <a href="https://ted.europa.eu/de/" target="_blank" rel="noopener">TED</a> seit 2018 für Software, IT-Dienste, Rechner und Patientenüberwachung: alle Branchen in DE, AT und CH, im übrigen Europa das Gesundheitswesen. Eine Vergabe belegt einen Vertrag zu diesem Zeitpunkt, nicht die heutige Nutzung. Aufträge unterhalb der EU-Schwelle und privat ohne Ausschreibung fehlen.</p>
+  </article>
+  <article class="panel pad"><h2>Meldungen zur Auswahl</h2><p class="caption">Berichte der letzten 30 Tage aus der gewählten Branche und Angriffe, bei denen ein Lieferant oder Auftraggeber genannt wird. Ein genannter Name heißt nicht, dass er betroffen ist.</p><div id="cNews"></div></article>
+</section>
+
+<section class="page" id="page-suche" hidden>
+  <p id="qInfo" role="status" class="leadText"></p>
+  <div class="segments" id="qKinds" role="group" aria-label="Art der Treffer"></div>
+  <div id="qRows"></div>
+  <p class="caption">Mehrere Wörter müssen alle vorkommen. "In Anführungszeichen" bleibt zusammen, ein Minus vor dem Wort schließt es aus.</p>
+</section>
+
 <section class="page" id="page-watchlist" hidden>
   <article class="panel pad ai" data-ai="watchlist" aria-label="KI-Zusammenfassung" hidden></article>
+  <article class="panel pad" id="metricPanel">
+      <h2>Meine Watchlist heute</h2>
+      <p class="caption" id="metricInfo"></p>
+      <div class="metrics" id="metrics"></div>
+    </article>
   <article class="panel pad">
     <h2>Produkt hinzufügen</h2>
     <p class="caption">Die Liste bleibt in deiner lokalen Datenbank. Mit Version prüft Lagebild die Bereiche im CVE-Datensatz. Ohne Version bleibt ein Treffer „möglich“.</p>
     <form id="watchForm" class="watchForm">
-      <label>Hersteller<input id="wVendor" name="vendor" required maxlength="80" autocomplete="off" placeholder="z. B. Fortinet"></label>
-      <label>Produkt (optional)<input id="wProduct" name="product" maxlength="80" autocomplete="off" placeholder="z. B. FortiOS"></label>
+      <label>Hersteller<input id="wVendor" name="vendor" list="vendorList" required maxlength="80" autocomplete="off" placeholder="z. B. Fortinet"></label>
+      <label>Produkt (optional)<input id="wProduct" name="product" list="productList" maxlength="80" autocomplete="off" placeholder="z. B. FortiOS"></label>
       <label>Version (optional)<input id="wVersion" name="version" maxlength="40" autocomplete="off" placeholder="z. B. 7.4.3"></label>
       <button type="submit" class="primary">Hinzufügen</button>
     </form>
+    <datalist id="vendorList"></datalist><datalist id="productList"></datalist>
     <p id="watchError" role="alert" class="errorText"></p>
-    <div class="suggestions" id="suggestions"></div>
+  </article>
+  <article class="panel pad"><h2>Bekannte Hersteller</h2>
+    <p class="caption" id="catalogInfo">Hersteller und Produkte aus allen CVEs seit 1999.</p>
+    <label class="vendorSearch">Hersteller oder Produkt suchen<input type="search" id="vendorSearch" maxlength="80" autocomplete="off" placeholder="z. B. Cisco ASA, Exchange, Synology"></label>
+    <div class="segments" id="suggestGroups" role="group" aria-label="Bereich"></div>
+    <p class="caption">Ein Klick auf + trägt den Namen ohne Version ein. Für sichere Treffer oben Produkt und Version angeben.</p>
+    <p id="vendorCount" role="status" class="caption"></p>
+    <div id="suggestions"></div>
   </article>
   <article class="panel pad"><h2>Einträge</h2><div id="watchRows"></div></article>
   <article class="panel pad"><h2>So liest du die Treffer</h2>
@@ -214,7 +272,7 @@
     <div id="tCert" class="warning" role="alert" hidden></div>
     <p id="tStatus" role="status"></p>
     <p id="tError" role="alert" class="errorText"></p>
-    <p class="caption">Der Abgleich läuft stündlich und bei „Alles aktualisieren“. Schlüssel, Servernamen, IP-Adressen und Funde bleiben unverschlüsselt auf dem Rechner, auf dem Lagebild läuft. Ohne eingerichtete Anmeldung unter „Zugang“ kann jeder die Funde sehen, der diesen Rechner benutzt. Mit Anmeldung sehen sie alle eingeladenen Personen. „Verbindung löschen“ entfernt alles davon. Im PDF für die IT-Leitung stehen die fünf dringendsten Systeme mit Namen, in der Kurzfassung nur Zahlen.</p>
+    <p class="caption">Der Abgleich läuft stündlich und bei „Alles aktualisieren“. Schlüssel, Servernamen, IP-Adressen und Funde bleiben verschlüsselt auf dem Rechner, auf dem Lagebild läuft. Sehen können sie alle, die sich anmelden dürfen. „Verbindung löschen“ entfernt alles davon. Im PDF für die IT-Leitung stehen die fünf dringendsten Systeme mit Namen, in der Kurzfassung nur Zahlen.</p>
     </details>
   </article>
 </section>
@@ -237,14 +295,33 @@
     <p id="aiError" role="alert" class="errorText"></p>
   </article>
   <article class="panel pad prose"><h2>Was gesendet wird</h2>
-    <p>An den Endpunkt gehen öffentliche Angaben aus Lagebild: Zählwerte, Überschriften von Berichten und Hinweisen, Titel ausgenutzter oder wahrscheinlich ausgenutzter Schwachstellen, Zero-Days, Hersteller-Ranglisten, bekannte Datenpannen mit Dienst und Zahl der Konten sowie Ransomware-Gruppen, Branchen und Länder. Namen von Organisationen, die nur auf Leak-Seiten stehen, sind nicht dabei. Ergebnisse aus Tenable gehen nie mit.</p>
+    <p>An den Endpunkt gehen öffentliche Angaben aus Lagebild: Zählwerte, Überschriften von Berichten und Hinweisen, Titel ausgenutzter oder wahrscheinlich ausgenutzter Schwachstellen, Zero-Days, Hersteller-Ranglisten, bekannte Datenpannen mit Dienst und Zahl der Konten sowie Ransomware-Gruppen, Branchen und Länder. Namen von Organisationen, die nur auf Leak-Seiten stehen, sind nicht dabei. Ergebnisse aus Tenable und eure Lieferantenliste gehen nie mit.</p>
     <p>Eigene Produkte, Versionen und Treffer gehen nur mit, wenn du das oben erlaubst. Bei einem fremden Anbieter erfährt dieser dann, welche verwundbare Software ihr einsetzt.</p>
-    <p>Der Schlüssel liegt unverschlüsselt in einer eigenen Datei neben der Datenbank, die nur das Programm lesen darf. Die Oberfläche bekommt ihn nie zu sehen.</p>
+    <p>Der Schlüssel liegt in der verschlüsselten Datenbank. Die Oberfläche bekommt ihn nie zu sehen.</p>
     <p>KI-Texte sind immer gekennzeichnet und können Fehler enthalten. Bedrohungsstufe, Briefing, Kennzahlen und PDF entstehen weiterhin nach festen Regeln ohne KI.</p>
     <p>Läuft Lagebild in Docker und das Modell auf demselben Rechner, lautet der Rechnername <code>host.docker.internal</code>, bei Ollama zum Beispiel <code>http://host.docker.internal:11434/v1</code>.</p></article>
 </section>
 
 <section class="page" id="page-zugang" hidden>
+  <article class="panel pad" id="pBox" hidden>
+    <h2>Admin-Konto</h2>
+    <p class="caption">Mit diesem Konto kommst du immer hinein, auch wenn die Anmeldung mit Microsoft einmal ausfällt.</p>
+    <form id="pForm" class="aiForm">
+      <label>Name<input id="pName" autocomplete="username" readonly></label>
+      <label>Bisheriges Passwort<input id="pOld" type="password" required maxlength="200" autocomplete="current-password"></label>
+      <label>Neues Passwort, mindestens 12 Zeichen<input id="pNew" type="password" required minlength="12" maxlength="200" autocomplete="new-password"></label>
+      <label>Neues Passwort wiederholen<input id="pAgain" type="password" required maxlength="200" autocomplete="new-password"></label>
+      <div class="flex"><button type="submit" class="primary">Passwort ändern</button></div>
+    </form>
+    <p id="pError" role="alert" class="errorText"></p><p id="pDone" role="status"></p>
+    <p class="caption">Passwort vergessen? Auf dem Rechner, auf dem Lagebild läuft: <code>docker compose exec lagebild python app.py passwort</code></p>
+  </article>
+  <article class="panel pad">
+    <h2>Verschlüsselte Daten</h2>
+    <p>Datenbank, Suchindex und alle Zugangsdaten liegen verschlüsselt auf der Platte. Der Schlüssel dazu liegt getrennt davon.</p>
+    <p class="warning">Sichere den Schlüssel einmal an einem anderen Ort, zum Beispiel im Passwortmanager. Ohne ihn sind die Daten verloren, auch in einer Sicherung.</p>
+    <p class="caption">So bekommst du ihn: <code>docker compose cp lagebild:/schluessel/datenbank.key lagebild.key</code></p>
+  </article>
   <div id="peopleBox" hidden>
     <article class="panel pad">
       <h2>Person einladen</h2>
@@ -269,7 +346,7 @@
       <li>Im Microsoft Entra Admin Center unter „App-Registrierungen“ eine neue Anwendung anlegen, nur für Konten in diesem Organisationsverzeichnis.</li>
       <li>Als Umleitungs-URI die Plattform „Web“ wählen und genau diese Adresse eintragen: <code id="lRedirect"></code></li>
       <li>Unter „Zertifikate &amp; Geheimnisse“ ein neues Clientgeheimnis anlegen und den <b>Wert</b> kopieren, nicht die Geheimnis-ID.</li>
-      <li>Die Angaben hier eintragen und dich einmal selbst anmelden. Erst wenn das klappt, ist die Anmeldung eingeschaltet und du bist Verwalter.</li>
+      <li>Die Angaben hier eintragen und dich einmal selbst anmelden. Erst wenn das klappt, ist die Anmeldung mit Microsoft eingeschaltet.</li>
     </ol>
     <p class="warning" id="lMove" hidden></p>
     <form id="lForm" class="aiForm">
@@ -280,7 +357,7 @@
       <div class="flex"><button type="submit" class="primary">Anmelden und einschalten</button><button type="button" id="lOff" hidden>Anmeldung ausschalten</button></div>
     </form>
     <p id="lError" role="alert" class="errorText"></p>
-    <p class="caption">Lagebild fragt bei Microsoft nur Name, Mailadresse und Kontokennung ab. Das Geheimnis liegt unverschlüsselt in einer eigenen Datei neben der Datenbank und wird nie wieder angezeigt.</p>
+    <p class="caption">Lagebild fragt bei Microsoft nur Name, Mailadresse und Kontokennung ab. Das Geheimnis liegt verschlüsselt in der Datenbank und wird nie wieder angezeigt.</p>
     </details>
   </article>
 </section>
@@ -291,11 +368,13 @@
   <p>Das Datum einer CVE zeigt die Aufnahme in den <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener">CISA-KEV-Katalog</a>, sonst die Veröffentlichung. Die Zeiträume umfassen den heutigen UTC-Tag. Fehlende KEV-Einträge schließen eine Ausnutzung nicht aus.</p>
   <p>Drei Bewertungen bleiben getrennt: CVSS steht für die technische Schwere, EPSS für die geschätzte Wahrscheinlichkeit einer Ausnutzung in den nächsten 30 Tagen, KEV für bestätigte Ausnutzung. Ein Strich steht für fehlende Daten.</p>
   <p>„Kein Update dokumentiert“ heißt, dass keine der Quellen einen Verweis nennt. Ein Update kann trotzdem verfügbar sein.</p>
-  <p>Die Berichtsauswahl nutzt englische Schlagwörter in Überschriften. Themen, Branchen, Länder und Herkunft sind automatisch abgeleitet und können falsch sein.</p>
+  <p>Die Berichtsauswahl nutzt deutsche und englische Schlagwörter in Überschriften. Themen, Branchen, Länder und Herkunft sind automatisch abgeleitet und können falsch sein.</p>
+  <p>Eine eigene Suche erfasst deutschsprachige Medien. Deutschland, Österreich und die Schweiz erscheinen deshalb häufiger, das ist kein Vergleich der Gefährdung. Google liefert je Suche höchstens 100 Treffer.</p>
   <h3>Zum Nachschlagen</h3>
   <p>Nicht angebunden, aber zur Einordnung nützlich: <a href="https://konbriefing.com/en-topics/cyber-attacks-public-administration.html" target="_blank" rel="noopener">KonBriefing</a> (Angriffe auf Verwaltungen), <a href="https://www.shadowserver.org/statistics/" target="_blank" rel="noopener">Shadowserver</a> (Länderstatistiken), <a href="https://eurepoc.eu/database/" target="_blank" rel="noopener">EuRepoC</a> (dokumentierte Cybervorfälle, Datenstand März 2025) und <a href="https://radar.cloudflare.com/security/application-layer" target="_blank" rel="noopener">Cloudflare Radar</a> (Angriffsverkehr im Cloudflare-Netz).</p>
   <p>ENISA ist nicht angebunden. Die früheren Feeds sind abgeschaltet, und es gibt keinen offiziellen Ersatz für Trends und Lageberichte.</p></article>
 </section>
+<p class="credit">Eine Entwicklung von <a href="https://werkworks.de" target="_blank" rel="noopener">WerkWorks</a></p>
 </main>
 
 <section id="kiosk" hidden aria-label="Ansicht für den Büromonitor">

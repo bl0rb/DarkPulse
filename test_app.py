@@ -15,6 +15,9 @@ class FeedTest(unittest.TestCase):
         db = patch.object(app, 'DB', Path(directory.name) / 'test.db')
         db.start()
         self.addCleanup(db.stop)
+        key = patch.object(app.datenbank, 'KEY', Path(directory.name) / 'schluessel' / 'test.key')
+        key.start()
+        self.addCleanup(key.stop)
         dates = patch.object(app, 'window', return_value=('2025-01-01','2025-01-30'))
         dates.start()
         self.addCleanup(dates.stop)
@@ -46,7 +49,7 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(app.query({'filter':'ransom'})['total'], 1)
 
     def test_window(self):
-        with app.sqlite3.connect(app.DB) as db:
+        with app.datenbank.connect(app.DB) as db:
             for day in ['2024-12-31','2025-01-01','2025-01-30','2025-01-31']:
                 db.execute('INSERT INTO n VALUES(?,?,?,?,?)',(day,day,day,9,'test'))
         self.assertEqual(app.query({'days':'90'})['total'],2)
@@ -86,7 +89,7 @@ class FeedTest(unittest.TestCase):
                     handler.assert_called_once()
 
     def test_map_filter(self):
-        with app.sqlite3.connect(app.DB) as db:
+        with app.datenbank.connect(app.DB) as db:
             db.executemany('INSERT INTO reports VALUES(?,?,?,?,?)',[
                 ('Japan and China cyberattack','2025-01-30','https://example.org','News','Angriff'),
                 ('Another cyberattack','2025-01-02','https://example.org','News','Angriff')])

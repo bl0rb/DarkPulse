@@ -1,0 +1,249 @@
+name: Release
+
+# Ein Tag `vX.Y.Z` veröffentlicht das Container-Image für amd64 und arm64 und ein GitHub-Release.
+#
+# Vorher laufen alle Prüfungen aus pr-ci.yml auf genau diesem Stand. Der Text kommt aus CHANGELOG.md, fehlt der
+# Abschnitt zur Version, bricht der Lauf ab, bevor etwas veröffentlicht ist.
+#
+# Vorabversionen (mit Bindestrich, z. B. v2.1.0-rc.1) bekommen nur ihr eigenes Tag, `latest` bleibt stehen.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  IMAGE: ghcr.io/bl0rb/darkpulse
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-26.04
+    outputs:
+      value: ${{ steps.v.outputs.value }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Derive version and release notes
+        id: v
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' <<< "$VERSION"; then
+            echo "::error::'${VERSION}' is not a semver version (expected 1.2.3 or 1.2.3-rc.1)"
+            exit 1
+          fi
+          # Der Abschnitt reicht von „## 1.2.3“ bis zur nächsten Überschrift derselben Ebene.
+          awk -v version="$VERSION" '/^## / {found = ($2 == version); next} found' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section '## ${VERSION}'"
+            exit 1
+          fi
+          echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
+          case "$VERSION" in
+            *-*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  ci:
+    name: Test everything
+    needs: version
+    uses: ./.github/workflows/pr-ci.yml
+
+  images:
+    name: Image (${{ matrix.arch }})
+    needs: [version, ci]
+    # Jede Architektur baut auf ihrem eigenen Rechner und lädt nur nach Prüfsumme hoch. „manifest“ fügt sie zusammen.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.title=DarkPulse · Lagebild
+            org.opencontainers.image.version=${{ needs.version.outputs.value }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+
+      - name: Export digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    name: Multi-arch manifest
+    needs: [version, images]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create and push the multi-arch manifest
+        shell: bash
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          SOURCES=()
+          for digest in *; do SOURCES+=("${IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create -t "${IMAGE}:${VERSION}" "${SOURCES[@]}"
+          docker buildx imagetools inspect "${IMAGE}:${VERSION}"
+
+  release:
+    name: GitHub release
+    needs: [version, manifest]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.value }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          TAG="v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists, nothing to do."
+            exit 0
+          fi
+          {
+            echo
+            echo "## Container-Image"
+            echo
+            echo "Für amd64 und arm64:"
+            echo
+            echo '```'
+            echo "${IMAGE}:${VERSION}"
+            echo '```'
+            echo
+            echo "Anleitung: [Start mit Docker](https://github.com/${GH_REPO}/blob/${TAG}/README.md#start-mit-docker)"
+          } >> notes.md
+          ARGS=(--title "$TAG" --notes-file notes.md --latest=false)
+          [ "$PRERELEASE" = "true" ] && ARGS+=(--prerelease)
+          gh release create "$TAG" --verify-tag "${ARGS[@]}"
+
+  latest:
+    name: Move latest
+    needs: [version, release]
+    if: needs.version.outputs.prerelease == 'false'
+    runs-on: ubuntu-26.04
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point latest at the highest stable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          STABLE=$(gh api --paginate "repos/${GH_REPO}/releases" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')
+          HIGHEST=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$STABLE" | sort -V | tail -n 1)
+          docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${HIGHEST#v}"
+          gh release edit "$HIGHEST" --latest

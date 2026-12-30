@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import ki
 import sources
 
-FILE = 'tenable.json'
+NAME = 'tenable'
 DEFAULTS = dict(enabled=False, url='', access='', secret='', days=30, pin='')
 DAYS = (7, 30, 90, 365)
 PAGE, MAX_PAGES, MAX_ANSWER = 1000, 300, 60000000
@@ -41,12 +41,12 @@ class UnknownCertificate(TenableError):
 
 # --- Einstellungen --------------------------------------------------------
 
-def load(directory):
-    return ki.load(directory, FILE, DEFAULTS)
+def load(path):
+    return ki.load(path, NAME, DEFAULTS)
 
 
-def save(directory, settings):
-    ki.save(directory, settings, FILE)
+def save(path, settings):
+    ki.save(path, settings, NAME)
 
 
 def ready(settings):

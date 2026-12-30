@@ -3,6 +3,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import analysis
+import sprache
 
 # Zeichenbreiten von Helvetica in Tausendstel, Zeichen 32 bis 126.
 WIDTHS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278] + [556] * 10 + [
@@ -37,9 +38,13 @@ def width(raw, size, bold=False):
 
 
 class Document:
-    def __init__(self, title, footer):
-        self.title, self.footer, self.pages = title, footer, []
+    def __init__(self, title, footer, english=False):
+        self.english, self.pages = english, []
+        self.title, self.footer = self.say(title), self.say(footer)
         self.page()
+
+    def say(self, value):
+        return sprache.english(str(value)) if self.english else value
 
     def page(self):
         self.ops, self.links = [], []
@@ -78,7 +83,7 @@ class Document:
 
     def text(self, value, size=10, bold=False, color=INK, indent=0, after=4, url=''):
         lead = size * 1.38
-        for line in self.wrap(value, size, bold, W - 2 * MARGIN - indent):
+        for line in self.wrap(self.say(value), size, bold, W - 2 * MARGIN - indent):
             self.need(lead)
             self.y -= lead
             self.put(MARGIN + indent, self.y, line, size, bold, color)
@@ -94,7 +99,7 @@ class Document:
         self.y -= 6
 
     def output(self):
-        objects = [b'<< /Type /Catalog /Pages 2 0 R /Lang (de-DE) >>', b'',
+        objects = ['<< /Type /Catalog /Pages 2 0 R /Lang ({}) >>'.format('en-GB' if self.english else 'de-DE').encode(), b'',
                    b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
                    b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>']
         objects.append(b'<< /Title <' + (b'\xfe\xff' + self.title.encode('utf-16-be')).hex().encode() + b'> /Producer (Lagebild) /CreationDate (D:' +
@@ -103,7 +108,7 @@ class Document:
         for number, (ops, links) in enumerate(self.pages, 1):
             self.ops = ops
             self.put(MARGIN, 30, encode(self.footer), 8, False, MUTED)
-            mark = encode('Seite {} von {}'.format(number, len(self.pages)))
+            mark = encode(self.say('Seite {} von {}'.format(number, len(self.pages))))
             self.put(W - MARGIN - width(mark, 8), 30, mark, 8, False, MUTED)
             notes = []
             for x1, y1, x2, y2, url in links:
@@ -157,11 +162,11 @@ def _updates(doc, rows, full):
         doc.text('Quelle: ' + r['url'], 8.5, color=LINK, indent=14, url=r['url'], after=7)
 
 
-def briefing(data, overview, kind):
+def briefing(data, overview, kind, english=False):
     """„leitung“ ist die Kurzfassung für die Geschäftsführung, „technik“ die Übersicht für die IT-Leitung."""
     full, level = kind == 'technik', data['threat']
     title = 'Lagebild – ' + ('Technische Übersicht für die IT-Leitung' if full else 'Kurzfassung für die Geschäftsführung')
-    doc = Document(title, 'Lagebild · automatisch aus öffentlichen Quellen '+('und eigenen Scans ' if overview['scan']['ok'] else '')+'erstellt · erzeugt ' + moment(data['created']))
+    doc = Document(title, 'Lagebild · automatisch aus öffentlichen Quellen '+('und eigenen Scans ' if overview['scan']['ok'] else '')+'erstellt · erzeugt ' + moment(data['created']), english)
     doc.text('Lagebild', 10, True, MUTED, after=0)
     doc.text(title.split(' – ')[1], 19, True, after=2)
     fetched = sorted(f['ok'] for f in overview['fetches'] if f['ok'])
@@ -173,6 +178,16 @@ def briefing(data, overview, kind):
     doc.text('Bedrohungsstufe: ' + level['level'] + (' ({} von 100 Punkten)'.format(level['score']) if level['score'] is not None else ''), 14, True, indent=16, after=1)
     doc.text(level['reason'], 9.5, indent=16, after=8)
     doc.rect(MARGIN, doc.y + 4, 5, top - doc.y - 8, LEVEL_COLORS[level['step']])
+    own = data.get('own')  # fehlt in Briefings aus älteren Fassungen
+    if own:
+        doc.need(50)
+        top = doc.y
+        doc.y -= 2
+        doc.text('Eigene Betroffenheit: ' + own['level'], 14, True, indent=16, after=1)
+        for part in own['parts']:
+            doc.text(part, 9.5, indent=16, after=1)
+        doc.y -= 7
+        doc.rect(MARGIN, doc.y + 4, 5, top - doc.y - 8, LEVEL_COLORS[(0, 1, 2, 4)[own['step']]])
 
     metrics = data['metrics']
     doc.heading('Eigene Watchlist')
@@ -248,11 +263,11 @@ def briefing(data, overview, kind):
             doc.text('{}: {}'.format('NVD' if s['source'] == 'modified' else s['source'], moment(s['ok'])) +
                      (' – letzter Versuch fehlgeschlagen: ' + s['error'] if s['error'] else ''), 9, after=1)
 
-    doc.heading('Hinweise')
+    doc.heading('Hinweise zu den Daten')
     limit = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
     missing = [('NVD' if s['source'] == 'modified' else s['source']) for s in overview['fetches'] if s['error'] or not s['ok'] or s['ok'] < limit]
     if missing:
-        doc.text('Älter als 24 Stunden oder zuletzt fehlgeschlagen: ' + ', '.join(missing) + '.', 9, True)
+        doc.text('Älter als 24 Stunden oder zuletzt fehlgeschlagen: ' + ', '.join(map(doc.say, missing)) + '.', 9, True)
     doc.text('CVSS beschreibt die technische Schwere, EPSS die geschätzte Wahrscheinlichkeit einer Ausnutzung in den nächsten 30 Tagen und der '
              'KEV-Katalog bestätigte Ausnutzung. Ransomware-Meldungen stammen überwiegend von den Tätern und sind unbestätigt. „Möglich“ heißt, dass '
              'das Produkt passt, die Version aber fehlt oder nicht vergleichbar ist. Fehlende Einträge belegen keine Sicherheit.', 9, color=MUTED)
