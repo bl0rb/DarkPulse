@@ -58,7 +58,7 @@ PLACES = {
 }
 # Bekannte Firmen mit Sitz und Branche. Sie zählen nur in Meldungen über Angriffe und nur, wenn kein Land und kein Ort genannt ist.
 FIRMS = [
-    ('DEU', 'Finanzwesen', r'Munich Re|Münchener Rück|Ergo|ERGO|DKV|Allianz(?! (?:gegen|für|aus|zwischen|von)\b)|Talanx|HDI|Hannover Rück|Signal Iduna|Debeka|HUK-Coburg|R\+V|Gothaer|Barmenia|LVM|Provinzial|VHV|Verivox|Check24|Clark|Deutsche Bank|'
+    ('DEU', 'Finanzwesen', r'Munich Re|Münchener Rück|Ergo|ERGO|DKV|Allianz(?! (?:gegen|für|aus|zwischen|von)\b)|Talanx|HDI|Hannover Rück|Signal Iduna|Debeka|HUK-Coburg|R\+V|Gothaer|Barmenia|LVM|Provinzial|VHV|Verivox|Check24|Clark|Deutsche Bank|Hanseatic Bank|'
                            r'Commerzbank|KfW|DZ Bank|DKB|ING-DiBa|Sparda-Bank\w*|Postbank|Consorsbank|comdirect|N26|Trade Republic|Union Investment|Hansainvest|Deka(?:bank)?|Apobank|ApoBank|Paycenter|PayCenter|Schufa|SCHUFA'),
     ('DEU', 'Gesundheitswesen', r'AOK|Barmer|BARMER|DAK|Charité|Helios|Asklepios|Sana Kliniken|Fresenius|Bayer|Merck KGaA|Boehringer|BioNTech|Doctolib|gematik|Noventi|NOVENTI|DZR|AÄA|Güldener|Phoenix Pharma\w*'),
     ('DEU', 'IT und Telekommunikation', r'Adesso|adesso|SAP|Software AG|Bechtle|Cancom|CANCOM|Ionos|IONOS|1&1|Strato|STRATO|Hetzner|Deutsche Telekom|Telekom|Freenet|TeamViewer|Teamviewer|Datev|DATEV|CleverReach|Cleverreach|'

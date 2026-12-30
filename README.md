@@ -64,7 +64,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | `git pull`, dann `docker compose pull && docker compose up -d` |
-| Bestimmte Version | `LAGEBILD_VERSION=2.0.0 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=2.0.1 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -137,7 +137,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 
 ## Funktionen
 
-- **Übersicht:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
+- **Übersicht:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
 - **Briefing:** relevante Änderungen, Beobachtungspunkte und priorisierte Updates nach festen Regeln, „Was ist neu?“ für die letzten 24 Stunden, Nachrichtenticker und die offengelegte Berechnung der Bedrohungsstufe
 - **Meldungen:** CVEs, Sicherheitshinweise und Berichte mit Filtern für CVSS, EPSS, KEV, Patch-Status, Branche, Land und Watchlist, dazu Weltkarte mit drei Ebenen und Zeitregler. Der Zeitraum lässt sich auf **Heute**, **Gestern** oder einen einzelnen Tag stellen, auch per Klick in den Tagesverlauf
 - **Ransomware:** gebündelte Vorfälle nach Gruppe, Branche und Land mit Belegstatus, mit derselben Zeitraumauswahl
@@ -289,6 +289,20 @@ Für den eigenen Server im Netz (Security Center, früher Tenable.sc, ab Version
 - Findet Tenable auf einem eigenen System eine Schwachstelle aus dem CISA-Katalog, steht die eigene Betroffenheit auf „Sofort handeln“. Bei einem Abgleich, der älter als drei Tage ist, bleibt der letzte Befund mit Datum stehen.
 - Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. An die KI gehen sie nie. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
 
+### Wichtige Meldungen
+
+Die Startseite zeigt die zehn neuesten Vorfälle aus Presseberichten mit hoher Wichtigkeit. Mehrere Berichte über denselben Vorfall sind zusammengefasst. Ein Klick zeigt die Berichte und wie die Punkte zustande kommen. Die Regeln stehen in `wichtig.py`, geprüfte Beispiele in `test_lagebild.ImportanceTest`.
+
+| Merkmal | Punkte |
+| --- | --- |
+| Betroffener Bereich | Krankenhäuser und Gesundheit 40; Strom, Gas und Wasser 40; Verkehr 35; Staat und Verwaltung 30; Banken und Versicherungen 30; Wirtschaft 20; IT und Telefon 20; Schulen und Forschung 20; Medien 15; Sonstiges 10 |
+| Folge | Betrieb gestört 35; Erpressung 25; Daten gestohlen 20; sonstiger Angriff 15 |
+| Betroffene Menschen | 5 ab 10.000; 10 ab 100.000; 15 ab 1 Million |
+| Nähe | Deutschland 15; Österreich und Schweiz 10; übriges Europa 5 |
+| Belege | zwei Quellen 5; ab drei Quellen 10; Bestätigung 5 zusätzlich |
+
+Ab 60 Punkten ist die Wichtigkeit hoch, ab 80 sehr hoch. Mehr als 100 Punkte gibt es nicht. Bewertet werden nur die Überschriften, nach festen Regeln und ohne KI. Was dort nicht steht, zählt nicht mit. Ratgeber, Rückblicke und Statistiken bleiben außen vor.
+
 ### Bedrohungsstufe
 
 Die Stufe beschreibt die **weltweite Lage**. Sie ist ein gewichteter Mittelwert aus fünf Faktoren mit je 0 bis 100 Punkten. Die Regeln stehen in `analysis.threat`, geprüfte Beispiele in `test_lagebild.ThreatTest`.
@@ -384,7 +398,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript und den Start des Containers. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64 und veröffentlicht das Release.
 
-`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole und ihre Farben) und `theme.js`. Bewegung steckt in `animateIn` (app.js) und im Abschnitt „Bewegung“ von `style.css`. Sie lässt sich im Dialog „Design“ abschalten und entfällt, wenn das System weniger Bewegung wünscht. Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
+`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole und ihre Farben) und `theme.js`. Bewegung steckt in `animateIn` (app.js) und im Abschnitt „Bewegung“ von `style.css`. Sie lässt sich im Dialog „Design“ abschalten und entfällt, wenn das System weniger Bewegung wünscht. Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
 
 ---
 

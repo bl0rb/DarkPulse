@@ -37,6 +37,7 @@ import pdf
 import sources
 import suche
 import tenable
+import wichtig
 from datenbank import sqlite3
 
 ROOT = Path(__file__).resolve().parent
@@ -2289,9 +2290,15 @@ def load_incidents():
     with database() as db:
         db.row_factory = sqlite3.Row
         claims = rows_of(db, 'SELECT c.*,(SELECT state FROM seen s WHERE s.source=c.source AND s.id=c.id) state FROM claims c')
-        # Fachbeiträge nennen oft Produkte und Hersteller. Sie belegen keinen Vorfall bei einer Organisation dieses Namens.
-        news = rows_of(db, "SELECT r.*,coalesce(sector,'Unbekannt') sector,(SELECT max(state) FROM seen s WHERE s.id=r.title AND s.source IN ("
-                       +in_list(RSS)+")) state FROM reports r LEFT JOIN report_meta USING(title) WHERE topic<>'"+ANALYSIS+"'")
+        news, excluded = press_reports(db)
+    return analysis.bundle(claims, news, excluded)
+
+
+def press_reports(db):
+    """Presseberichte mit Ländern und betroffener Stelle, dazu die Wörter, die nie eine Stelle benennen."""
+    # Fachbeiträge nennen oft Produkte und Hersteller. Sie belegen keinen Vorfall bei einer Organisation dieses Namens.
+    news = rows_of(db, "SELECT r.*,published,coalesce(sector,'Unbekannt') sector,(SELECT max(state) FROM seen s WHERE s.id=r.title AND s.source IN ("
+                   +in_list(RSS)+")) state FROM reports r LEFT JOIN report_meta USING(title) WHERE topic<>'"+ANALYSIS+"'")
     for r in news:
         r['codes'], r['origins'] = mentions(r['title']), origins(r['title'])
     excluded = {w for names in ALIASES.values() for n in names for w in analysis.norm(n).split()}
@@ -2300,7 +2307,7 @@ def load_incidents():
     for r in news:
         if deutsch.german(r['title']):
             r['subject'] = deutsch.subject(r['title'], lands)
-    return analysis.bundle(claims, news, excluded)
+    return news, excluded
 
 
 def incidents():
@@ -2725,6 +2732,7 @@ def build_overview():
         warnings = warnings[:max(10, 25-len(news))]
         ticker = sorted(news[:25-len(warnings)]+warnings, key=lambda r: (r['day'], r['at'] or ''), reverse=True)
         briefing = db.execute('SELECT data FROM briefings ORDER BY created DESC LIMIT 1').fetchone()
+        reported, excluded = press_reports(db)
         start, end = window()
         return dict(start=start, end=end, threat=analysis.threat(threat_facts(db)), own=analysis.exposure(own_facts(db)), metrics=watch_metrics(db),
                     watch=[dict(w, known=any(n in analysis.KNOWN for n in analysis.vendor_names(w['vendor']))) for w in rows_of(db, """SELECT watch.*,(SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='bestaetigt') confirmed,
@@ -2733,7 +2741,7 @@ def build_overview():
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind<>'cve' AND status<>'nicht') mentions
                         FROM watch ORDER BY vendor,product,version""")],
                     changes=changes(db, False), watch_changes=changes(db, True), briefing=json.loads(briefing[0]) if briefing else None,
-                    ticker=ticker, heatmap=heatmap(db), vendors=analysis.vendor_ranking(ranking),
+                    ticker=ticker, top=wichtig.top(reported, excluded=excluded), heatmap=heatmap(db), vendors=analysis.vendor_ranking(ranking),
                     vendors_missing=critical-len({r[0] for r in ranking}), critical=critical, zero_days=cases, zero_headlines=headlines[:20],
                     breaches=rows_of(db, 'SELECT b.*,(SELECT state FROM seen WHERE seen.id=b.id AND source=?) state FROM breaches b ORDER BY added DESC', ('Have I Been Pwned',)),
                     scan=scan_overview(db),

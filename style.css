@@ -259,6 +259,11 @@ dialog #tip{position:fixed}
 .legend{display:flex;flex-wrap:wrap;gap:.286rem 1.143rem;color:var(--muted);min-height:1.5rem}.legend i{display:inline-block;width:.786rem;height:.786rem;border-radius:2px;margin-right:.5rem}
 .columnChart svg{width:100%;display:block;font-size:14px;fill:var(--muted);font-variant-numeric:tabular-nums;overflow:visible}
 .column{cursor:pointer;outline:none}.column .hitArea{fill:transparent}.column:hover .hitArea,.column:focus-visible .hitArea{fill:var(--hover)}.column.dim path{opacity:.4}.column:focus-visible .hitArea{stroke:var(--aqua);stroke-width:2}
+.top{border-top:1px solid var(--line);padding:1.143rem 1.429rem 1.429rem}.top h3{margin:0}.top .caption{margin:.143rem 0 0}.top>.flex{margin-bottom:1rem}
+.topRows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr));gap:.429rem .857rem}
+.list .row.topRow{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:.857rem;padding:.714rem 1rem;margin:0}.topRow b{display:block;font-weight:500;color:var(--link)}.topRow small{display:block;margin-top:.143rem}
+.topSide{display:grid;justify-items:end;gap:.286rem}
+@container list (max-width:30rem){.list .row.topRow{grid-template-columns:max-content minmax(0,1fr)}.topSide{grid-column:2;display:flex;align-items:center;gap:.857rem}}
 #aDetail{border-top:1px solid var(--line)}.attackBars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:0 2.286rem;padding:.571rem 1.429rem 1.143rem}
 .attackListHead{padding:.571rem 1.429rem .857rem}.attackListHead h3{margin:0}
 /* Anmeldeseite */
