@@ -8,7 +8,7 @@ document.documentElement.lang=LANG
 
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 // Platzhalter im Wörterbuch: {n} Zahl, {d} Datum oder Zeit, {v} Version, {=} Name, der bleibt wie er ist, {} Text, der selbst wieder übersetzt wird.
-const HOLES={'{n}':'(\\d+(?:[.,]\\d+)*(?:[ \\u00a0]?%)?|–)','{d}':'((?:\\d\\d\\.\\d\\d\\.(?:\\d{4})?|\\d\\d? [A-Z][a-z]{2,3}(?: \\d{4})?)(?:, \\d\\d:\\d\\d(?: Uhr)?)?(?: UTC)?|\\d\\d:\\d\\d(?: Uhr)?(?: UTC)?|–|noch nie|never)',
+const HOLES={'{n}':'(\\d+(?:[.,]\\d+)*(?:[ \\u00a0]?%)?|–)','{d}':'((?:\\d\\d\\.\\d\\d\\.(?:\\d{4})?|\\d\\d? (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \\d{4})?)(?:, \\d\\d:\\d\\d(?: Uhr)?)?(?: UTC)?|\\d\\d:\\d\\d(?: Uhr)?(?: UTC)?|–|noch nie|never)',
  '{v}':'((?:[^\\s;]*\\d[^\\s;]*|[A-Z][^\\s;]*(?= [^;]*\\d))(?: [^a-zäöüß\\s;][^\\s;]*){0,8})','{=}':'(.+?)','{}':'(.+?)'}
 const HOLE=/(\{[ndv=]?\})/
 // Zahlen und Tage, die der Server in deutscher Schreibweise schickt

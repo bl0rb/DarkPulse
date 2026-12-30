@@ -26,16 +26,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote, urlencode
 
 import analysis
+import archiv
 import datenbank
+import berichte
 import entra
 import deutsch
 import eigene
 import ketten
 import ki
 import konto
+import massnahmen
+import melden
 import pdf
+import profil
+import regeln
+import risiko
 import sources
 import suche
+import tafeln
 import tenable
 import wichtig
 from datenbank import sqlite3
@@ -143,6 +151,24 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, mail TEXT, oid TEXT, created TEXT, expires TEXT);
         CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, hash TEXT NOT NULL, changed TEXT);
         CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, author TEXT, mark TEXT, data TEXT);
+        CREATE TABLE IF NOT EXISTS days(day TEXT PRIMARY KEY, data TEXT);
+        CREATE TABLE IF NOT EXISTS archive(key TEXT PRIMARY KEY, day TEXT, data TEXT);
+        CREATE INDEX IF NOT EXISTS archive_day ON archive(day);
+        CREATE TABLE IF NOT EXISTS archive_refs(ref TEXT PRIMARY KEY, key TEXT);
+        CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT, changed TEXT, author TEXT);
+        CREATE TABLE IF NOT EXISTS reported(rule INTEGER, key TEXT, day TEXT, PRIMARY KEY(rule,key)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, rule INTEGER, rule_name TEXT, level TEXT, title TEXT, text TEXT, cve TEXT, url TEXT, created TEXT, done TEXT, done_by TEXT);
+        CREATE TABLE IF NOT EXISTS deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT, alert INTEGER, channel TEXT, stage INTEGER, due TEXT, state TEXT, tries INTEGER DEFAULT 0, tried TEXT, error TEXT DEFAULT '');
+        CREATE INDEX IF NOT EXISTS deliveries_state ON deliveries(state,due);
+        CREATE TABLE IF NOT EXISTS actors(key TEXT PRIMARY KEY, watched INTEGER DEFAULT 0, target TEXT DEFAULT '', changed TEXT, author TEXT);
+        CREATE TABLE IF NOT EXISTS risk_log(key TEXT, first TEXT, last TEXT, gone TEXT, reason TEXT, title TEXT, kind TEXT, score INTEGER, peak INTEGER, cve TEXT, PRIMARY KEY(key,first));
+        CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT, created TEXT, author TEXT, changed TEXT);
+        CREATE TABLE IF NOT EXISTS task_log(id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER, at TEXT, who TEXT, kind TEXT, text TEXT);
+        CREATE INDEX IF NOT EXISTS task_log_task ON task_log(task);
+        CREATE TABLE IF NOT EXISTS dashboards(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, name TEXT, data TEXT, created TEXT, changed TEXT);
+        CREATE INDEX IF NOT EXISTS dashboards_owner ON dashboards(owner);
+        CREATE TABLE IF NOT EXISTS dashboard_prefs(owner TEXT PRIMARY KEY, data TEXT);
         CREATE TABLE IF NOT EXISTS summaries(part TEXT PRIMARY KEY, text TEXT, model TEXT, created TEXT, checked TEXT, hash TEXT);
         """)
         if 'oid' not in {r[1] for r in db.execute('PRAGMA table_info(sessions)')}:
@@ -150,6 +176,9 @@ def init():
         if 'since' not in {r[1] for r in db.execute('PRAGMA table_info(seen)')}:
             db.execute('ALTER TABLE seen ADD COLUMN since TEXT')
             db.execute("UPDATE seen SET since=last_seen WHERE state<>''")
+        for column, form in (('weight', 'INTEGER'), ('category', "TEXT DEFAULT ''")):
+            if column not in {r[1] for r in db.execute('PRAGMA table_info(watch)')}:
+                db.execute(f'ALTER TABLE watch ADD COLUMN {column} {form}')
     datenbank.adopt(DB, (ki.NAME, tenable.NAME, entra.NAME))
 
 
@@ -209,6 +238,16 @@ def changed():
     with cache_lock:
         generation += 1
         cache.clear()
+
+
+RATED = ('risks', 'affects', 'facts7', 'facts30', 'overview', 'archive')
+
+
+def forget(*names):
+    """Nur diese Auswertungen neu rechnen. Die Vergaben hängen nicht am Risikoprofil und bleiben im Speicher."""
+    with cache_lock:
+        for key in [k for k in cache if k[0] in names]:
+            del cache[key]
 
 
 def cached(name, build, *args):
@@ -860,9 +899,12 @@ def evaluate():
         refresh_matches()
         collect_cases()
         save_briefing()
+        save_day()
+        check_rules()
         evaluated = window()
         status['evaluated'] = now()  # Daran erkennt eine offene Seite, dass sie neu laden muss.
     index_soon()
+    deliver_soon()
 
 
 def evaluate_new_day():
@@ -1068,6 +1110,17 @@ def watch_add(data):
                 raise ValueError('Dieser Eintrag ist bereits vorhanden')
         refresh_matches()
         save_briefing()
+
+
+def watch_rate(data):
+    """Kritikalität und Art eines Eintrags. Ohne Angabe gilt „hoch“, siehe profil.UNSET."""
+    number, value, category = data.get('id'), data.get('weight'), data.get('category', '')
+    if type(number) is not int or set(data)-{'id', 'weight', 'category'} or not isinstance(category, str) or category not in profil.TECHNOLOGIES:
+        raise ValueError('Ungültiger Eintrag')
+    with watch_lock, database() as db:
+        if not db.execute('UPDATE watch SET weight=?,category=? WHERE id=?', (None if value is None else profil.weight(value), category, number)).rowcount:
+            raise ValueError('Dieser Eintrag ist nicht mehr vorhanden')
+    save_day()
 
 
 def watch_delete(data):
@@ -1319,7 +1372,7 @@ def supply_chain(data, part, key, inside):
 
 
 # --- Eigene Lieferanten ---------------------------------------------------
-# Regeln und Grenzen stehen in eigene.py. Die Liste bleibt in dieser Datenbank: Sie geht weder an die KI noch in Briefing, PDF, Suchindex oder Vollbild.
+# Regeln und Grenzen stehen in eigene.py. Die Liste bleibt in dieser Datenbank: Persönliche Briefings, Berichte und Dashboards nennen betroffene Lieferanten, Suchindex und Security Briefing nicht. An eine KI gehen sie nur im eigenen Netz und nur mit Freigabe, siehe ai_personal.
 
 OWN_TOPICS = ('Ransomware','Datenabfluss','Angriff')
 
@@ -1927,6 +1980,7 @@ def scheduler():
     checked = now()
     while not stopping.wait(10):
         try:
+            deliver_soon()  # Verschobenes nach der Ruhezeit und Eskalationen warten nicht auf den nächsten Abruf.
             if status['job']:
                 continue
             if status['interval'] and (next_sync() or '') <= now():
@@ -1982,6 +2036,15 @@ def sync(auto=False):
     finally:
         finish()
     start_ai()
+
+
+def then_rate(change):
+    """Nach einer Änderung an Lieferanten oder Watchlist gilt die eigene Bewertung sofort neu, nicht erst nach dem nächsten Abruf."""
+    def run(*args):
+        result = change(*args)
+        save_day()
+        return result
+    return run
 
 
 def finish():
@@ -2124,6 +2187,7 @@ def scan_save(data):
             with database() as db:
                 scan_clear(db)
                 db.execute('DELETE FROM fetches WHERE source=?', (SCAN,))
+                set_meta(db, 'scan_moved', '1')
             status.setdefault('errors', {}).pop(SCAN, None)
             changed()
             index_soon()  # Die Systeme sollen auch aus der Suche sofort verschwinden.
@@ -2374,8 +2438,15 @@ def query(params):
     if kind not in ('all','kev','critical','ransom','news','advisory'):
         raise ValueError('Unbekannter Filter')
     cases = incidents()  # Vor der eigenen Transaktion laden, damit nie zwei Verbindungen verschachtelt sind.
+    least, by_rank, risks = least_relevance(params), params.get('sort')=='relevance', current_risks()
+    ratings = risks['ratings']
     with database() as db:
         db.row_factory = sqlite3.Row
+        if least or by_rank:
+            # Die Relevanz entsteht im Programm. Nur für diese Abfrage liegt sie als Hilfstabelle in der Verbindung.
+            db.execute('CREATE TEMP TABLE rank(id TEXT PRIMARY KEY, value INTEGER)')
+            db.executemany('INSERT INTO rank VALUES(?,?)', ((k, v['score']) for part in (ratings, risks['by_note']) for k, v in part.items()))
+            db.commit()
         db.execute('BEGIN')
         feeds = dict(db.execute('SELECT name,stamp FROM feeds').fetchall())
         base = """ FROM combined c LEFT JOIN epss USING(id) LEFT JOIN names USING(id) WHERE coalesce(added,pub) BETWEEN ? AND ?
@@ -2393,6 +2464,8 @@ def query(params):
         if watch:
             base += ' AND id IN ('+matched('cve', watch)+')'
         base += {'':'','found':' AND id IN (SELECT cve FROM scan)'}[params.get('scan','')]
+        if least:
+            base += ' AND id IN (SELECT id FROM rank WHERE value>={})'.format(least)
         if state:
             base += ' AND id IN (SELECT id FROM seen WHERE state'+state+' AND source IN ('+in_list(CVE_SOURCES)+'))'
         if params.get('vendor'):
@@ -2424,6 +2497,9 @@ def query(params):
                             +STATE.format('title',in_list(RSS))+' state'+news+' ORDER BY day DESC,published DESC,title',values):
             if wanted and wanted not in ' '.join((r['title'],r['source'],r['topic'])).casefold():
                 continue
+            rated=risks['by_url'].get(r['url'])
+            if least and (not rated or rated['score']<least):
+                continue
             codes=located[layer](r['title'])
             # Für die Karte beim Aufschlüsseln: alle Länder, auch wenn gerade eines gewählt ist.
             if start<=r['day']<=until and on_topic(r) and (not sector or r['sector']==sector):
@@ -2438,7 +2514,9 @@ def query(params):
             topics[r['topic']]+=not sector or r['sector']==sector
             sectors[r['sector']]+=on_topic(r)
             if on_topic(r) and (not sector or r['sector']==sector):
-                articles.append(dict(r,codes=mentions(r['title']),origins=origins(r['title']),place=codes))
+                articles.append(dict(r,codes=mentions(r['title']),origins=origins(r['title']),place=codes,relevance=graded(rated)))
+        if by_rank:
+            articles.sort(key=lambda r: -(r['relevance'] or dict(score=-1))['score'])
         if layer=='incident':
             # Nur Orte, die eine Quelle ausdrücklich angibt. Aus Überschriften abgeleitete Länder zählen hier nicht.
             locations=Counter(i['country'] for i in cases if i['status']!='behauptet' and i['country_origin']=='Angabe der Quelle' and start<=i['day']<=until)
@@ -2456,6 +2534,8 @@ def query(params):
             advisory += ' AND id IN ('+matched('advisory', watch)+')'
         if state:
             advisory += ' AND id IN (SELECT id FROM seen WHERE state'+state+' AND source=advisories.source)'
+        if least:
+            advisory += " AND id IN (SELECT id FROM rank WHERE value>={0} UNION SELECT ref FROM links JOIN rank ON rank.id=cve WHERE kind='advisory' AND value>={0})".format(least)
         advisory_count = db.execute('SELECT count(*)'+advisory,advisory_args).fetchone()[0]
         filters = {'all':'1','kev':'added IS NOT NULL','critical':'score>=9','ransom':'ransom=1','news':None}
         assessed = db.execute('SELECT max(epss_day) FROM epss').fetchone()[0]
@@ -2467,21 +2547,25 @@ def query(params):
             total = advisory_count
             daily = dict(db.execute('SELECT substr(updated,1,10),count(*)'+advisory+' GROUP BY 1',[*shown,*advisory_args[2:]]).fetchall())
             rows = rows_of(db,'SELECT *,'+BEST.format('advisory','id')+' watch,(SELECT max(state) FROM seen WHERE seen.id=advisories.id AND '
-                           'seen.source=advisories.source) state'+advisory+' ORDER BY updated DESC,id LIMIT 30 OFFSET ?',advisory_args+[offset])
+                           'seen.source=advisories.source) state'+advisory+' ORDER BY '+("(SELECT max(value) FROM rank WHERE id=advisories.id OR id IN (SELECT cve FROM links WHERE kind='advisory' AND ref=advisories.id)) DESC," if by_rank else '')+'updated DESC,id LIMIT 30 OFFSET ?',advisory_args+[offset])
             for r in rows:
                 r['cves']=[x[0] for x in db.execute("SELECT cve FROM links WHERE kind='advisory' AND ref=? ORDER BY cve",(r['id'],))]
+                r['relevance']=graded(max((x for x in [*(ratings.get(c) for c in r['cves']), risks['by_note'].get(r['id'])] if x), key=lambda x: x['score'], default=None))
+                r['named']=[n for _, n in risks['notes'].get(r['id'], ())]
         else:
             total = counts[list(filters).index(kind)]
             daily = dict(db.execute('SELECT coalesce(added,pub),count(*)'+base+
                                     ' AND '+filters[kind]+' GROUP BY 1',[*shown,*args[2:]]).fetchall())
-            order = {'':'','score':'score DESC,','epss':'epss DESC,'}[params.get('sort','')]
+            order = {'':'','score':'score DESC,','epss':'epss DESC,','relevance':'(SELECT value FROM rank WHERE rank.id=c.id) DESC,'}[params.get('sort','')]
             rows = rows_of(db,'SELECT c.*,name,epss,percentile,epss_day,'+BEST.format('cve','c.id')+' watch,'+STATE.format('c.id',in_list(CVE_SOURCES))+
                 " state,(SELECT min(CASE kind WHEN 'update' THEN 1 WHEN 'workaround' THEN 2 ELSE 3 END) FROM actions WHERE cve=c.id) patch,(SELECT hosts FROM scan WHERE cve=c.id) hosts"+
                 base+' AND '+filters[kind]+' ORDER BY '+order+
                 'coalesce(added,pub) DESC, added IS NOT NULL DESC, score DESC,id LIMIT 30 OFFSET ?',args+[offset])
+            for r in rows:
+                r['relevance']=graded(ratings.get(r['id']))
         result = dict(total=total,rows=rows,locations=locations,around=around,located=sum(bool(r['place']) for r in articles),publishers=publishers,
                       counts=counts,advisory_count=advisory_count,feeds=feeds,start=shown[0],end=end,to=until,day=start if params.get('day') else None,daily=daily,topics=dict(topics.most_common()),
-                      sectors=dict(sectors.most_common()),all_sectors=analysis.SECTORS,epss_day=assessed,sources=SOURCES,next=next_sync(),ai=ai_progress(),**snapshot)
+                      sectors=dict(sectors.most_common()),all_sectors=analysis.SECTORS,epss_day=assessed,sources=SOURCES,next=next_sync(),ai=ai_progress(),alerts=alert_state(),**snapshot)
     if country and country!='none':
         near=[i for i in cases if i['country']==country and start<=i['day']<=until]
         titles={r['title']:r['day'] for r in cached('news',load_news) if start<=r['day']<=until}
@@ -2511,12 +2595,18 @@ def ransomware(params):
     group, sector, country, state, news = (params.get(k,'') for k in ('group','sector','country','status','state'))
     if news not in ('','new','changed','any') or state not in ('','behauptet','berichtet','bestaetigt','belegt'):
         raise ValueError('Unbekannter Filter')
-    anywhere = [i for i in every if (not group or group in i['groups']) and (not sector or sector==i['sector']) and (not state or state==i['status'] or state=='belegt' and i['status']!='behauptet') and
+    ranks, least = current_risks()['by_case'], least_relevance(params)
+    rated = lambda i: ranks.get(case_key(i))
+    anywhere = [i for i in every if (not least or (rated(i) or dict(score=-1))['score']>=least) and (not group or group in i['groups']) and (not sector or sector==i['sector']) and (not state or state==i['status'] or state=='belegt' and i['status']!='behauptet') and
                 (not news or news==i['state'] or news=='any' and i['state']) and
                 (not q or q in analysis.norm(' '.join([i['victim'],*i['groups'],*(r['title'] for r in i['reports'])])))]
     matching = [i for i in anywhere if not country or country==i['country'] or country=='none' and not i['country']]
     chosen = [i for i in matching if start<=i['day']<=until]
-    return dict(total=len(chosen),rows=chosen[offset:offset+30],start=shown[0],end=end,to=until,day=start if params.get('day') else None,
+    if params.get('sort','') not in ('','relevance'):
+        raise ValueError('Unbekannter Filter')
+    if params.get('sort'):
+        chosen.sort(key=lambda i: -(rated(i) or dict(score=-1))['score'])
+    return dict(total=len(chosen),rows=[dict(i,relevance=graded(rated(i))) for i in chosen[offset:offset+30]],start=shown[0],end=end,to=until,day=start if params.get('day') else None,
                 locations=Counter(i['country'] for i in chosen if i['country']),located=sum(bool(i['country']) for i in chosen),
                 daily=Counter(i['day'] for i in matching),daily_reported=Counter(i['day'] for i in matching if i['status']!='behauptet'),
                 around=Counter(i['country'] for i in anywhere if i['country'] and start<=i['day']<=until),statuses=Counter(i['status'] for i in chosen),
@@ -2654,8 +2744,8 @@ def changes(db, only_watch, limit=200):
                 by_kind=Counter(i['kind'] for i in items), listed=len(shown), items=shown[:limit])
 
 
-def zero_days(db):
-    """Nur dokumentierte Fälle. Jeder Eintrag nennt mindestens einen Beleg."""
+def zero_evidence(db):
+    """(Belege je CVE, Schlagzeilen ohne eindeutige CVE). Tracker und Regeln nutzen dieselben Belege."""
     evidence = defaultdict(list)
     for r in db.execute("SELECT cve,text,url,source FROM flags WHERE kind='zeroday'"):
         evidence[r['cve']].append(dict(text=r['text'], url=r['url'], source=r['source']))
@@ -2677,6 +2767,12 @@ def zero_days(db):
                 evidence[ids[0]].append(dict(text='Als Zero-Day bezeichnet: '+r['title'], url=r['url'], source=r['source']))
             else:
                 headlines.append(dict(title=r['title'], day=r['day'], url=r['url'], source=r['source']))
+    return evidence, headlines
+
+
+def zero_days(db):
+    """Nur dokumentierte Fälle. Jeder Eintrag nennt mindestens einen Beleg."""
+    evidence, headlines = zero_evidence(db)
     rows = []
     ids = sorted(evidence)
     for r in cve_rows(db, 'c.id IN ({})'.format(','.join('?'*len(ids))), ids) if ids else []:
@@ -2748,11 +2844,22 @@ def build_overview():
                     fetches=source_status(db))
 
 
+def with_names(data):
+    """Wichtige Namen an die Listen der Übersicht schreiben. Wichtigkeit und Reihenfolge bleiben, wie sie sind."""
+    risks = current_risks()
+    names = lambda rated: (rated or {}).get('names') or []
+    of = dict(cve=lambda i: names(risks['ratings'].get(i['id'])), report=lambda i: names(risks['by_url'].get(i['url'])), advisory=lambda i: [n for _, n in risks['notes'].get(i['id'], ())], breach=lambda i: names(risks['by_breach'].get(i['id'])))
+    mark = lambda part: dict(part, items=[dict(i, names=of[i['kind']](i) if i['kind'] in of else []) for i in part['items']])
+    return dict(data, top=[dict(r, names=list(dict.fromkeys(n for a in r['reports'] for n in names(risks['by_url'].get(a['url']))))) for r in data['top']], changes=mark(data['changes']), watch_changes=mark(data['watch_changes']),
+                breaches=[dict(b, names=names(risks['by_breach'].get(b['id']))) for b in data['breaches']])
+
+
 def overview(params):
-    return dict(cached('overview', build_overview), job=status['job'], ai=ai_state(), tenable=scan_state())
+    return dict(with_names(cached('overview', build_overview)), mine=own_level(), job=status['job'], ai=ai_state(), tenable=scan_state())
 
 
 def cve(params):
+    rated = current_risks()['ratings']
     key = params['id'].upper()
     if not sources.CVE.fullmatch(key):
         raise ValueError('Ungültige CVE-Kennung')
@@ -2772,6 +2879,7 @@ def cve(params):
         r['matches'] = rows_of(db, """SELECT status,reason,vendor,product,version FROM matches JOIN watch ON watch.id=matches.watch
             WHERE kind='cve' AND ref=?""", (key,))
         r['changes'] = rows_of(db, "SELECT source,state FROM seen WHERE id=? AND state<>''", (key,))
+        r['relevance'] = graded(rated.get(key))
         return r
 
 
@@ -2968,24 +3076,35 @@ def ai_facts(watch):
     return facts
 
 
+PERSONAL = 'persoenlich'
+PERSONAL_TASK = 'Schreibe aus diesem Morgenbriefing höchstens sechs kurze Sätze: Was betrifft uns, was ist heute zuerst zu tun und was ist unsicher?'
+
+
+def ai_personal(settings):
+    """Das eigene Morgenbriefing, nur für ein Modell im eigenen Netz. Geprüft wird unmittelbar vor dem Senden noch einmal."""
+    if not settings['personal'] or not ki.is_local(ki.urlsplit(settings['url']).hostname):
+        return {}
+    return {PERSONAL: [dict(abschnitt=s['title'], punkte=[' – '.join(filter(None, (i['text'], i['detail']))) for i in s['items']]) for s in personal_briefing({})['sections']]}
+
+
 def summarize(settings, force):
     """Eine Anfrage je Seite, aber nur, wenn sich deren Daten seit der letzten Zusammenfassung geändert haben."""
-    facts = ai_facts(settings['watch'])
+    facts, tasks = {**ai_facts(settings['watch']), **ai_personal(settings)}, {**AI_TASKS, PERSONAL: PERSONAL_TASK}
     with database() as db:
-        db.executemany('DELETE FROM summaries WHERE part=?', ((p,) for p in AI_TASKS if p not in facts))
+        db.executemany('DELETE FROM summaries WHERE part=?', ((p,) for p in tasks if p not in facts))
         old = dict(db.execute('SELECT part,hash FROM summaries').fetchall())
     ai_work['parts'] = {}
     for part, values in facts.items():
         if ki.load(DB) != settings:
             return  # Zwischendurch geändert oder abgeschaltet. Mit den alten Einstellungen geht nichts mehr hinaus.
         data = json.dumps(values, ensure_ascii=False)
-        mark = digest(data, AI_TASKS[part], ki.SYSTEM, settings['url'], settings['model'])
+        mark = digest(data, tasks[part], ki.SYSTEM, settings['url'], settings['model'])
         if old.get(part) == mark and not force:
             with database() as db:
                 db.execute('UPDATE summaries SET checked=? WHERE part=?', (now(), part))
             continue
         try:
-            text = ki.clean(ki.ask(settings, AI_TASKS[part]+'\n\nDaten (Stand {} UTC):\n'.format(now()[:10])+data), data)
+            text = ki.clean(ki.ask(settings, tasks[part]+'\n\nDaten (Stand {} UTC):\n'.format(now()[:10])+data), data)
         except ki.AnswerError as exc:
             ai_work['parts'] = dict(ai_work['parts'], **{part: str(exc)})  # Die übrigen Seiten bekommen trotzdem ihren Text.
             ai_work['revision'] += 1
@@ -3040,7 +3159,7 @@ def ai_state():
         db.row_factory = sqlite3.Row
         texts = {r['part']: dict(r) for r in db.execute('SELECT part,text,model,created,checked FROM summaries')} if active else {}
     return dict(ai_progress(), active=active, enabled=settings['enabled'], url=settings['url'], model=settings['model'], key=bool(settings['key']),
-                watch=settings['watch'], error=ai_work['error'] if active else '',
+                watch=settings['watch'], personal=settings['personal'], local=bool(settings['url']) and ki.is_local(ki.urlsplit(settings['url']).hostname), error=ai_work['error'] if active else '',
                 errors=ai_work['parts'] if active else {}, texts=texts)
 
 
@@ -3055,6 +3174,921 @@ def ai_run(data):
     if not ki.ready(ki.load(DB)):
         raise ValueError('Die KI ist nicht eingerichtet oder ausgeschaltet')
     start_ai(True)
+
+
+# --- Risikoprofil und eigene Bedrohungsstufe ------------------------------
+# Regeln und Gewichte stehen in profil.py und risiko.py. Das Profil gilt für die ganze Organisation und verlässt das eigene Netz nie.
+
+KEPT_PROFILES = 50
+
+
+def load_profile(db):
+    row = db.execute('SELECT data,mark,created,author FROM profiles ORDER BY id DESC LIMIT 1').fetchone()
+    data = dict(profil.blank(), **json.loads(row[0])) if row else profil.standard()
+    return dict(data=data, mark=row[1] if row else 'standard', created=row[2] if row else None, author=row[3] if row else '')
+
+
+def profile_page(params):
+    with database() as db:
+        known = load_profile(db)
+        count = db.execute('SELECT count(*) FROM profiles').fetchone()[0]
+        kept, since = keep_days(db), get_meta(db, 'archive_since')
+    return dict(known, versions=count, keep=kept, keeps=[[k, v] for k, v in archiv.KEEP.items()], since=since, templates=profil.templates(), rules=risiko.explain(), steps=list(profil.STEPS.items()), branches=[[n, p] for n, (p, _) in profil.BRANCHES.items()]+[[profil.CRITICAL, '']],
+                supply=sorted(profil.SUPPLY), kinds=list(profil.KINDS), regions=[[k, name] for k, (name, _) in profil.REGIONS.items()], sizes=profil.SIZES, frameworks=profil.RULES, lists={k: v[0] for k, v in profil.LISTS.items()}, technologies=profil.TECHNOLOGIES)
+
+
+def profile_save(data, user):
+    """Jede Fassung bleibt mit Zeitpunkt erhalten, damit ein Sprung im Verlauf erklärbar ist."""
+    if set(data) != {'data', 'mark'}:
+        raise ValueError('Ungültige Anfrage')
+    fresh = profil.check(data['data'], WORLD)
+    mark = digest(fresh)
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        known = load_profile(db)
+        if known['mark'] != data['mark']:
+            raise konto.Denied('Das Risikoprofil wurde inzwischen geändert. Bitte die Seite neu laden', 409)
+        if mark != known['mark']:
+            db.execute('INSERT INTO profiles(created,author,mark,data) VALUES(?,?,?,?)', (now(), user['name'] or user['mail'], mark, json.dumps(fresh, ensure_ascii=False)))
+            db.execute('DELETE FROM profiles WHERE id NOT IN (SELECT id FROM profiles ORDER BY id DESC LIMIT ?)', (KEPT_PROFILES,))
+    save_day()
+    return dict(mark=mark)
+
+
+def case_key(i):
+    return 'vorfall '+(i['sources'][0]['id'] if i['sources'] else digest(i['victim'], i['first']))
+
+
+def load_risks():
+    """Alle bewerteten Sachverhalte: gebündelte eigene Risiken, Vorfälle im Umfeld und die Werte je CVE."""
+    cases, systems, mine = incidents(), cached('systems', load_systems), own_list({})['rows']
+    today = window()[1]
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        known, reported_fresh = load_profile(db), fresh_sources(db)
+        profile = known['data']
+        org = profile['organisation']
+        watch = {r['id']: dict(r) for r in db.execute('SELECT * FROM watch')}
+        name_of = lambda w: ' '.join(filter(None, (w['vendor'], w['product'], w['version'])))
+        found = defaultdict(list)
+        for r in db.execute("SELECT watch,ref,status FROM matches WHERE kind='cve'"):
+            w = watch[r['watch']]
+            found[r['ref']].append((r['status'], w['weight'], name_of(w), w['id']))
+        zero = set(zero_evidence(db)[0])
+        kept_refs = dict(db.execute('SELECT ref,key FROM archive_refs').fetchall())
+        leaks_named = rows_of(db, 'SELECT id,title,domain,summary,url,added,status FROM breaches') if profile['begriffe'] else []
+        flags = {r['cve']: r['text'] for r in db.execute("SELECT cve,text FROM flags WHERE kind IN ('zeroday','exploited')")}
+        scanned = tenable.ready(tenable.load(DB)) and db.execute('SELECT 1 FROM fetches WHERE source=? AND ok IS NOT NULL', (SCAN,)).fetchone()
+        rows = rows_of(db, """SELECT c.id,score,epss,added,ransom,coalesce(added,pub) day,coalesce(title,name,substr(description,1,200)) title,product,description,
+            pub,(SELECT hosts FROM scan WHERE cve=c.id) hosts FROM combined c LEFT JOIN epss USING(id) LEFT JOIN names USING(id)""")
+        # Alte Lücken aus dem Katalog zählen, sobald sie auf eigenen Systemen gefunden sind.
+        rows += rows_of(db, """SELECT cve id,NULL score,NULL epss,added,ransom,added day,title,product,'' description,NULL pub,hosts FROM scan JOIN catalog ON catalog.id=cve
+                               WHERE hosts>0 AND cve NOT IN (SELECT id FROM combined)""")
+        news, excluded = press_reports(db)
+        advisories = rows_of(db, 'SELECT id,title,summary,url,source,updated,(SELECT group_concat(cve) FROM links WHERE kind=\'advisory\' AND ref=advisories.id) cves FROM advisories') if profile['begriffe'] else []
+        marks = actor_notes(db)
+        updated = {n: r for n, r in ((r['source'], r['ok']) for r in db.execute('SELECT source,ok FROM fetches'))}
+    checked = bool(watch or scanned)
+    critical = {s['id'] for s in systems['systems'] if any(analysis.has(analysis.norm(t), analysis.norm(' '.join(map(str, (s['name'], s['ip']))))) for t in org['systeme'])}
+    # Prüfungen, die auf einem als kritisch benannten System angeschlagen haben
+    vital = {cve for s in systems['systems'] if s['id'] in critical for c in s['checks'] for cve in systems['plugins'][c[0]]['cves']}
+    ratings, own, find, facts = {}, {}, profil.finder(profile), []
+    for r in rows:
+        names = find(' '.join(filter(None, (r['title'], r['product'], r['description'])))) if profile['begriffe'] else ()
+        word = profil.named(org['schluesselwoerter'], ' '.join(filter(None, (r['title'], r['product'], r['description'])))) if org['schluesselwoerter'] else ''
+        rated = risiko.cve(dict(r, hits=[h[:3] for h in found.get(r['id'], ())], flag=flags.get(r['id']), critical=r['id'] in vital, word=word, names=names), today, checked)
+        ratings[r['id']] = rated
+        states = {h[0] for h in found.get(r['id'], ())}
+        facts.append(('cve '+r['id'], dict(art='schwachstelle', relevanz=rated['score'], cvss=r['score'], epss=None if r['epss'] is None else 100*r['epss'], ausgenutzt='ja' if r['added'] else 'nein', zeroday='ja' if r['id'] in zero else 'nein',
+            # Bekannt heißt: mindestens einen Tag vor der Aufnahme in den KEV-Katalog veröffentlicht.
+            neu_ausgenutzt='ja' if r['added'] and r['added'] >= archiv.shift(today, -2) and (r['pub'] or '0') < r['added'] else 'nein', watchlist=['treffer', 'bestaetigt'] if 'bestaetigt' in states else ['treffer'] if 'moeglich' in states else ['kein'],
+            systeme='ja' if r['hosts'] else 'nein', name='ja' if names else 'nein', stichwort=' '.join(filter(None, (r['title'], r['product'])))), r['id'], r['title'] or r['id'], ''))
+        hits = [h for h in found.get(r['id'], ()) if h[0] in ('bestaetigt', 'moeglich')]
+        if not (hits or r['hosts'] or names) or not (r['added'] or r['id'] in flags or (r['score'] or 0) >= 7 or (r['epss'] or 0) >= .1 or r['hosts']):
+            continue
+        # Alle Lücken eines Produkts sind ein Risiko: Behoben werden sie mit demselben Update. Ohne Eintrag in der Watchlist zählt die einzelne CVE.
+        w = min(hits, key=lambda h: (h[0] != 'bestaetigt', -(h[1] if h[1] is not None else profil.UNSET), h[3])) if hits else None
+        # Der Schlüssel nennt das Produkt ohne Version. So bleibt es nach einem Update dasselbe Risiko, und der Verlauf zeigt, wann es behoben war.
+        key = 'produkt '+analysis.norm(' '.join((watch[w[3]]['vendor'], watch[w[3]]['product']))) if w else 'name '+names[0][1] if names and not r['hosts'] else 'cve '+r['id']
+        risk = own.setdefault(key, dict(key=key, kind='produkt' if w or key.startswith('name ') else 'cve', title=w[2] if w else names[0][1] if names and not r['hosts'] else r['title'] or r['id'], cves=[], score=-1, hosts=0, confirmed=0))
+        risk['cves'].append((rated['score'], r['id']))
+        risk['hosts'] = max(risk['hosts'], r['hosts'] or 0)
+        risk['confirmed'] += any(h[0] == 'bestaetigt' for h in hits)
+        if (rated['score'], r['day'] or '') > (risk['score'], risk.get('day') or ''):
+            risk.update(score=rated['score'], rating=rated, cve=r['id'], cve_title=r['title'], day=r['day'])
+    for risk in own.values():
+        risk['cves'] = [c for _, c in sorted(risk['cves'], reverse=True)]
+    aliases, followed = aliases_of(marks), {k for k, n in marks.items() if n['watched']}
+    around, used, by_url, by_case, stored, taken = [], set(), {}, {}, [], set()
+
+    def judge(key, title, reports, sector, codes, origin, topic, status, day, extra=(), victim='', groups=()):
+        """Ein Vorfall. Gehört er zu einem eigenen Lieferanten, wird daraus ein eigenes Risiko."""
+        refs = {'bericht '+r['url'] for r in reports}
+        # Der Schlüssel bleibt, auch wenn eine Quelle dazukommt oder wegfällt. Sonst gälte derselbe Vorfall als neu und würde noch einmal gemeldet.
+        case, old = key, {kept_refs[r] for r in refs | set(extra) if r in kept_refs}-taken
+        key = min(old) if old else key if key not in taken else key+' '+digest(sorted(refs | set(extra)))
+        taken.add(key)
+        hit = {s['name']: s for s in mine for c in s['open'] if refs & supplier_refs[c['id']] or set(extra) & supplier_refs[c['id']]}
+        vital_names = {ketten.plain(n) for n in org['dienstleister']}
+        links = [(next(c['kind'] for c in s['open']), 100 if ketten.plain(n) in vital_names else risiko.WEIGHTS.get(s['weight']), n) for n, s in hit.items()]
+        rated = risiko.case(profile, dict(title=title, text=' · '.join([victim, *(r['title'] for r in reports)]), sector=sector, codes=codes, origins=origin, topic=topic, status=status, day=day), today, links, find(' · '.join([victim, *(r['title'] for r in reports)])))
+        row = dict(key=key, kind='vorfall', title=title, score=rated['score'], rating=rated, day=day, status=status, sector=sector, codes=list(codes), suppliers=sorted(hit),
+                   names=rated.get('names', []), reports=[{k: r[k] for k in ('title', 'url', 'source', 'day')} for r in reports[:6]])
+        (own.__setitem__(key, row) if rated['parts'][0]['points'] and not rated.get('off') else around.append(row))
+        by_case[case] = rated
+        if not rated.get('off'):
+            wide = ' · '.join([victim, *(r['title'] for r in reports)])
+            facts.append((key, dict(art='vorfall', relevanz=rated['score'], name='ja' if rated.get('names') else 'nein', lieferant=['ja', 'kritisch'] if any((w or 0) >= 100 for _, w, _ in links) else ['ja'] if links else ['nein'], branche=[*profil.branches_of(wide, sector)[0], *([profil.CRITICAL] if sector in profil.SUPPLY else [])],
+                                    land=list(codes), angriffsart=profil.kinds_of(wide, topic), beleg=status, stichwort=wide, gruppe='ja' if any(aliases.get(archiv.plain(g), archiv.plain(g)) in followed for g in groups) else 'nein'), None, title, reports[0]['url'] if reports else ''))
+        by_url.update((r['url'], rated) for r in reports)
+        text = ' · '.join([victim, *(r['title'] for r in reports)])
+        branches, exact = profil.branches_of(text, sector)
+        # Fürs Archiv: nur öffentliche Angaben, nichts über eigene Lieferanten oder die eigene Bewertung.
+        stored.append((key, [*extra, *('bericht '+r['url'] for r in reports)], dict(day=day, title=title, headline=not victim or not extra, sector=sector, branches=branches, exact=exact, countries=list(codes), groups=list(groups), kinds=profil.kinds_of(text, topic), status=status,
+                                                                                  url=reports[0]['url'] if reports else 'https://www.ransomware.live/')))
+
+    with database() as db:
+        supplier_refs = defaultdict(set)
+        for ref, number in db.execute('SELECT ref,fall FROM supplier_proofs'):
+            supplier_refs[number].add(ref)
+    for i in cases:
+        used |= {r['url'] for r in i['reports']}
+        origin = sorted({c for r in i['reports'] for c in r['origins']})
+        judge(case_key(i), i['victim'], i['reports'], i['sector'], [i['country']] if i['country'] else [], origin, 'Ransomware', i['status'], i['day'],
+              ['taeter '+s['id'] for s in i['sources']], i['victim'], i['groups'])
+    # Berichte, die schon zu einem Ransomware-Vorfall gehören, zählen dort und nicht noch einmal.
+    rest = [r for r in news if r['url'] not in used and (r['topic'] in ('Angriff', 'Datenabfluss', 'Kampagne', 'Ransomware') and not wichtig.guide(r['title']) or find(r['title']))]
+    for g in wichtig.groups(rest, excluded):
+        reports = g['reports']
+        sector = next((s for s, _ in Counter(r['sector'] for r in reports if r['sector'] != 'Unbekannt').most_common(1)), 'Unbekannt')
+        judge('meldung '+digest(min(r['url'] for r in reports)), reports[-1]['title'], reports, sector, sorted({c for r in reports for c in r['codes'] if c not in r['origins']}), sorted({c for r in reports for c in r['origins']}),
+              Counter(r['topic'] for r in reports).most_common(1)[0][0], 'bestaetigt' if any(analysis.confirms(r['title']) for r in reports) else 'berichtet', max(r['day'] for r in reports))
+    def single(key, title, text, topic, status, day, url, source, names, links=(), kind='vorfall', suppliers=()):
+        """Eigenes Risiko außerhalb der gebündelten Vorfälle. Es kommt nicht ins Archiv, denn dort steht nur Öffentliches."""
+        rated = risiko.case(profile, dict(title=title, text=text, sector='Unbekannt', codes=[], origins=[], topic=topic, status=status, day=day), today, links, names)
+        reports = [dict(title=title, url=url, source=source, day=day)] if url else []
+        if rated.get('off'):
+            return rated
+        if key not in own:
+            own[key] = dict(key=key, kind=kind, title=title, score=rated['score'], rating=rated, day=day, status=status, sector='Unbekannt', codes=[], suppliers=sorted(suppliers), names=rated['names'], reports=reports)
+            facts.append((key, dict(art='vorfall', relevanz=rated['score'], name='ja' if names else 'nein', lieferant=['ja', 'kritisch'] if any((w or 0) >= 100 for _, w, _ in links) else ['ja'] if links else ['nein'], angriffsart=profil.kinds_of(text, topic), beleg=status, stichwort=text, gruppe='nein'), None, title, url))
+        return rated
+
+    # Offene Fälle eigener Lieferanten bleiben ein Risiko, auch wenn die Meldung älter als 30 Tage ist oder jemand den Fall von Hand eingetragen hat.
+    judged = {ref for _, refs, _ in stored for ref in refs}
+    for s in mine:
+        for c in s['open']:
+            if not judged & supplier_refs[c['id']]:
+                kept = sorted({kept_refs[r] for r in supplier_refs[c['id']] if r in kept_refs}-taken)
+                key, proof = kept[0] if kept else 'fall {}'.format(c['id']), next((p for p in c['proofs'] if p['url'].startswith('https://')), None)
+                taken.add(key)
+                weight = 100 if ketten.plain(s['name']) in {ketten.plain(n) for n in org['dienstleister']} else risiko.WEIGHTS.get(s['weight'])
+                single(key, s['name'], ' · '.join([s['name'], *(p['title'] for p in c['proofs'])]), 'Angriff', c['status'] if c['status'] in risiko.PROOF else 'berichtet', c['last'], proof['url'] if proof else '', proof['medium'] if proof else '', find(s['name']), [(c['kind'], weight, s['name'])], suppliers=[s['name']])
+    # Wichtige Namen auch in Datenpannen und Sicherheitshinweisen finden.
+    named = lambda: {n for r in own.values() for n in r.get('names', ())}
+    by_breach, by_note, covered = {}, {}, named()
+    for r in leaks_named:
+        hit = find(' '.join(filter(None, (r['title'], r['domain'], (r['domain'] or '').split('.')[0], r['summary']))))
+        if hit and r['status'] != 'erfunden':
+            state = 'bestaetigt' if r['status'] == 'bestätigt' else 'behauptet'
+            row = ('panne '+r['id'], 'Datenpanne: '+r['title'], r['title']+' '+(r['summary'] or ''), 'Datenabfluss', state, r['added'][:10], r['url'], 'Have I Been Pwned', hit)
+            # Berichtet die Presse schon über denselben Namen, bleibt es ein Risiko und wird kein zweites.
+            by_breach[r['id']] = risiko.case(profile, dict(title=row[1], text=row[2], sector='Unbekannt', codes=[], origins=[], topic=row[3], status=state, day=row[5]), today, (), hit) if {n for _, n in hit} <= covered else single(*row)
+    notes = {}
+    for r in advisories:
+        hit = find(r['title']+' '+(r['summary'] or ''))
+        if hit:
+            notes[r['id']] = hit
+            if not any(ratings.get(c, {}).get('names') for c in (r['cves'] or '').split(',')):
+                by_note[r['id']] = single('hinweis '+r['id'], r['title'], r['title']+' '+(r['summary'] or ''), 'Ausnutzung', 'bestaetigt', r['updated'][:10], r['url'], r['source'], hit)
+    versions = [w for w in watch.values() if w['product'] and w['version'] and not re.fullmatch(r'(?:19|20)\d\d', w['version'])]
+    leaks, press = {'ransomware.live', 'RansomLook'} & reported_fresh, set(RSS) & reported_fresh
+    coverage = [('CISA KEV', 20, 'CISA' in reported_fresh, 'Der KEV-Katalog ist nicht aktuell'), ('NVD', 15, 'modified' in reported_fresh, 'Die CVE-Daten sind nicht aktuell'), ('FIRST EPSS', 5, 'FIRST EPSS' in reported_fresh, 'Die EPSS-Werte sind nicht aktuell'),
+                ('Ransomware', 15, bool(leaks), 'Es fehlen aktuelle Ransomware-Meldungen'), ('Berichte', 10, bool(press), 'Es fehlen aktuelle Presseberichte'),
+                ('Eigene Produkte', 25, checked and (SCAN in reported_fresh if scanned and not watch else True), 'Es sind keine Produkte hinterlegt und Tenable liefert keine aktuellen Daten'),
+                ('Versionen', 10, bool(scanned) or bool(watch) and len(versions) == len(watch), 'Bei einigen Produkten fehlt eine prüfbare Version')]
+    result = risiko.level(list(own.values()), around, coverage)
+    if not mine:
+        result['missing'].append('Es sind keine eigenen Lieferanten hinterlegt')
+    if not org['branche'] and known['mark'] == 'standard':
+        result['missing'].append('Es gilt das Standardprofil, ein eigenes Risikoprofil ist nicht hinterlegt')
+    return dict(level=dict(result, profile=known['mark'], until=max((v for v in updated.values() if v), default=None)), own=sorted(own.values(), key=lambda r: (-r['score'], r['key'])), around=sorted(around, key=lambda r: (-r['score'], r['key'])), ratings=ratings, by_url=by_url, by_case=by_case, stored=stored, notes=notes, facts=facts, by_note=by_note, by_breach=by_breach)
+
+
+def save_day():
+    """Tageswerte festhalten. Je Tag gilt der letzte Stand, mit Fassung der Formel und Kennung des Profils."""
+    forget(*RATED)
+    with database() as db:
+        if not db.execute('SELECT 1 FROM fetches WHERE ok IS NOT NULL AND source<>?', (SCAN,)).fetchone():
+            return
+    risks = cached('risks', load_risks)
+    finished_risks.clear()
+    finished_risks[str(DB), window()] = risks
+    # Wer in der Zwischenzeit etwas abgerufen hat, hat es noch mit dem alten Stand gebaut.
+    forget(*(name for name in RATED if name != 'risks'))
+    level = risks['level']
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        world = analysis.threat(threat_facts(db))
+        data = dict(world=world['score'], world_level=world['level'], own=level['score'], own_level=level['level'], coverage=level['coverage'], formula=level['formula'], profile=level['profile'], risks=len(risks['own']),
+                    top=[dict(key=r['key'], title=r['title'], score=r['score']) for r in risks['own'][:50]])
+        db.execute('INSERT OR REPLACE INTO days VALUES(?,?)', (window()[1], json.dumps(data, ensure_ascii=False)))
+        save_archive(db, risks['stored'])
+        log_risks(db, risks)
+
+
+def save_archive(db, stored):
+    """Vorfälle über die 30 Tage hinaus festhalten. Ändert die Bündelung den Schlüssel, bleibt es über die Belege derselbe Eintrag."""
+    if not get_meta(db, 'archive_since'):
+        set_meta(db, 'archive_since', window()[0])
+    keys, taken = dict(db.execute('SELECT ref,key FROM archive_refs').fetchall()), set()
+    for key, refs, data in stored:
+        # Zerfällt ein Bündel, behält der erste Teil den Eintrag. Der zweite bekommt einen eigenen, statt den ersten zu überschreiben.
+        old = {keys[r] for r in refs if r in keys}-taken
+        kept = min(old) if old else key if key not in taken else key+' '+digest(sorted(refs))
+        taken.add(kept)
+        for double in old-{kept}:
+            db.execute('DELETE FROM archive WHERE key=?', (double,))
+            db.execute('UPDATE archive_refs SET key=? WHERE key=?', (kept, double))
+            keys.update((r, kept) for r, k in list(keys.items()) if k == double)
+        db.execute('INSERT OR REPLACE INTO archive VALUES(?,?,?)', (kept, data['day'], json.dumps(data, ensure_ascii=False)))
+        fresh = [r for r in refs if keys.get(r) != kept]
+        db.executemany('INSERT OR REPLACE INTO archive_refs VALUES(?,?)', ((r, kept) for r in fresh))
+        keys.update(dict.fromkeys(fresh, kept))
+    first = archiv.shift(window()[1], 1-keep_days(db))
+    db.execute('DELETE FROM archive WHERE day<?', (first,))
+    db.execute('DELETE FROM archive_refs WHERE key NOT IN (SELECT key FROM archive)')
+    db.execute('DELETE FROM days WHERE day<?', (first,))
+    if get_meta(db, 'archive_since') < first:
+        set_meta(db, 'archive_since', first)
+
+
+def log_risks(db, risks):
+    """Beginn, Ende und Grund je eigenem Risiko. Ohne vollständige Daten gilt nichts als beendet: Ein ausgefallener Abruf behebt keine Lücke."""
+    today, current = window()[1], {r['key']: r for r in risks['own']}
+    open_rows = {r[0]: r for r in db.execute('SELECT key,first,kind,title,cve FROM risk_log WHERE gone IS NULL').fetchall()}
+    for key, r in current.items():
+        if key in open_rows:
+            db.execute('UPDATE risk_log SET last=?,title=?,score=?,peak=max(peak,?),cve=? WHERE key=? AND gone IS NULL', (today, r['title'], r['score'], r['score'], r.get('cve'), key))
+        else:
+            db.execute('INSERT OR REPLACE INTO risk_log VALUES(?,?,?,NULL,NULL,?,?,?,?,?)', (key, today, today, r['title'], r['kind'], r['score'], r['score'], r.get('cve')))
+    if risks['level']['score'] is None:
+        return
+    found = {'produkt '+analysis.norm(vendor+' '+product) for vendor, product in db.execute('SELECT vendor,product FROM watch').fetchall()}
+    scan = db.execute('SELECT ok,error FROM fetches WHERE source=?', (SCAN,)).fetchone()
+    moved = get_meta(db, 'scan_moved')
+    stored = {r[0] for r in db.execute('SELECT id FROM combined')}
+    for key, (_, first, kind, title, cve) in open_rows.items():
+        if key in current:
+            continue
+        if kind == 'vorfall':
+            settled = db.execute("SELECT 1 FROM supplier_proofs JOIN archive_refs USING(ref) JOIN supplier_cases ON supplier_cases.id=fall WHERE key=? AND state='geklaert'", (key,)).fetchone() or \
+                key[:5] == 'fall ' and db.execute("SELECT 1 FROM supplier_cases WHERE id=? AND state='geklaert'", (key[5:],)).fetchone()
+            reason = 'geklaert' if settled else 'abgelaufen'
+        elif kind == 'produkt':
+            # Behoben ist nur, was der Datensatz belegt: Die Lücke ist noch bekannt, und die eingetragene Version gilt nicht mehr als betroffen.
+            states = {r[0] for r in db.execute("SELECT status FROM matches WHERE kind='cve' AND ref=?", (cve,))}
+            reason = 'abgelaufen' if cve not in stored else 'entfernt' if key.startswith('produkt ') and key not in found else 'behoben' if states == {'nicht'} else 'neu bewertet'
+        elif not scan or scan[1]:
+            continue  # Ohne gültigen Abgleich weiß niemand, ob Tenable die Lücke noch findet.
+        else:
+            known = key[4:] in stored or db.execute('SELECT 1 FROM catalog WHERE id=?', (key[4:],)).fetchone()
+            # Ein anderer Tenable-Server kennt die alten Funde nicht. Das belegt keine Behebung.
+            reason = 'behoben' if known and not moved and not db.execute('SELECT 1 FROM scan WHERE cve=?', (key[4:],)).fetchone() else 'neu bewertet' if known else 'abgelaufen'
+        db.execute('UPDATE risk_log SET gone=?,reason=? WHERE key=? AND gone IS NULL', (today, reason, key))
+    if scan and scan[0] and not scan[1]:
+        db.execute("DELETE FROM meta WHERE key='scan_moved'")
+    db.execute('DELETE FROM risk_log WHERE gone<?', (archiv.shift(today, 1-keep_days(db)),))
+
+
+def day_row(db, day):
+    row = db.execute('SELECT data FROM days WHERE day=?', (day,)).fetchone()
+    return dict(json.loads(row[0]), day=day) if row else None
+
+
+def course(params):
+    """Verlauf der Stufen und Risiken, auf Wunsch der Vergleich zweier Stichtage."""
+    span = int(params.get('tage', '90'))
+    if span not in archiv.SPANS:
+        raise ValueError('Unbekannter Filter')
+    end = window()[1]
+    start = archiv.shift(end, 1-span)
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        days = [dict(json.loads(v), day=d) for d, v in db.execute('SELECT day,data FROM days WHERE day>=? ORDER BY day', (start,)).fetchall()]
+        first = db.execute('SELECT min(day) FROM days').fetchone()[0]
+        log = rows_of(db, 'SELECT * FROM risk_log WHERE gone IS NULL OR gone>=? ORDER BY gone IS NOT NULL,score DESC,first', (start,))
+        changes = rows_of(db, 'SELECT substr(created,1,10) day,author FROM profiles WHERE created>=? ORDER BY id DESC LIMIT 20', (start,))
+        sides = [day_row(db, dt.date.fromisoformat(params[k]).isoformat()) if params.get(k) else None for k in ('a', 'b')]
+    age = lambda r: (dt.date.fromisoformat(r['gone'] or end)-dt.date.fromisoformat(r['first'])).days
+    result = dict(span=span, start=max(start, first or end), end=end, first=first, course=[dict(day=d['day'], own=d['own'], world=d['world'], profile=d['profile'], formula=d['formula'], risks=d['risks']) for d in days],
+                  open=[dict(r, days=age(r)) for r in log if not r['gone']], gone=[dict(r, days=age(r)) for r in log if r['gone']][:100], fresh=sum(r['first'] >= archiv.shift(end, -6) and not r['gone'] for r in log), profiles=changes)
+    if params.get('a') or params.get('b'):
+        if not all(sides):
+            raise LookupError('Zu einem der beiden Tage liegt kein Tageswert vor')
+        old, new = sorted(sides, key=lambda s: s['day'])
+        was, now_ = ({r['key']: r for r in s['top']} for s in (old, new))
+        result['compare'] = dict(old={k: old[k] for k in ('day', 'own', 'world', 'risks', 'coverage')}, new={k: new[k] for k in ('day', 'own', 'world', 'risks', 'coverage')}, same=(old['formula'], old['profile']) == (new['formula'], new['profile']),
+                                 added=[now_[k] for k in now_ if k not in was], removed=[was[k] for k in was if k not in now_], moved=[dict(now_[k], before=was[k]['score']) for k in now_ if k in was and was[k]['score'] != now_[k]['score']])
+    return result
+
+
+# --- Angreifergruppen -----------------------------------------------------
+
+def actor_notes(db):
+    return {r[0]: dict(watched=bool(r[1]), target=r[2]) for r in db.execute('SELECT key,watched,target FROM actors')}
+
+
+def aliases_of(notes):
+    return {k: n['target'] for k, n in notes.items() if n['target']}
+
+
+def actor_ratings(key, aliases):
+    """Relevanz der aktuellen Vorfälle dieser Gruppe nach dem eigenen Risikoprofil."""
+    ranks = current_risks()['by_case']
+    return [ranks[case_key(i)]['score'] for i in incidents() if case_key(i) in ranks and key in {aliases.get(archiv.plain(g), archiv.plain(g)) for g in i['groups']}]
+
+
+def actor_page(params):
+    since, rows = cached('archive', load_archive)
+    with database() as db:
+        notes = actor_notes(db)
+    aliases = aliases_of(notes)
+    if params.get('id'):
+        key = aliases.get(archiv.plain(params['id'][:100]), archiv.plain(params['id'][:100]))
+        found = archiv.actor(rows, aliases, key, since or window()[0], window()[1])
+        scores = actor_ratings(key, aliases)
+        return dict(found, watched=notes.get(key, {}).get('watched', False), aliases=sorted(k for k, t in aliases.items() if t == key), relevance=max(scores, default=None), relevant=sum(s >= 60 for s in scores), current=len(scores))
+    found = archiv.actors(rows, aliases, window()[1])
+    words = analysis.norm(params.get('q', '')[:60]).replace(' ', '')
+    found = [dict(a, watched=notes.get(a['key'], {}).get('watched', False)) for a in found if words in a['key']]
+    return dict(since=since, total=len(found), rows=sorted(found, key=lambda a: not a['watched'])[:100])
+
+
+def actor_save(data, user):
+    """Beobachten oder zwei Schreibweisen zusammenlegen. Eine Zusammenlegung ist immer als eigene Zuordnung gekennzeichnet."""
+    key = archiv.plain(field(data, 'key')[:100])
+    known = {a['key'] for a in archiv.actors(cached('archive', load_archive)[1], {}, window()[1])}
+    if not key or key not in known or set(data)-{'key', 'watched', 'target'}:
+        raise ValueError('Diese Gruppe ist nicht vorhanden')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        notes = actor_notes(db)
+        old = notes.get(key, dict(watched=False, target=''))
+        watched, target = data.get('watched', old['watched']), archiv.plain(field(data, 'target')[:100]) if 'target' in data else old['target']
+        if type(watched) is not bool or target and (target not in known or target == key or notes.get(target, {}).get('target') or any(n['target'] == key for n in notes.values())):
+            raise ValueError('Diese Zuordnung ist nicht möglich')
+        db.execute('INSERT OR REPLACE INTO actors VALUES(?,?,?,?,?)', (key, watched, target, now(), user['name'] or user['mail']))
+    forget(*RATED)
+
+
+# --- Abhängigkeit von Lieferanten -----------------------------------------
+
+def dependencies(params):
+    """Eigene Lieferanten nach Abhängigkeit, dazu Konzerne mit mehreren Lieferanten und auslaufende Verträge."""
+    rows, today, parents = own_list({})['rows'], window()[1], defaultdict(list)
+    result = []
+    for r in rows:
+        score, reasons, gaps = eigene.dependency(r)
+        soon = r['until'][:4].isdigit() and today <= r['until'] <= archiv.shift(today, 90)
+        result.append(dict(id=r['id'], name=r['name'], score=score, reasons=reasons, gaps=gaps, state=r['state'], service=r['service'], instead=r['instead'], parent=r['parent'], until=r['until'] if soon else '', open=len(r['open'])))
+        if r['parent']:
+            parents[ketten.plain(r['parent'])].append(r)
+    groups = [dict(name=found[0]['parent'], count=len(found), names=[f['name'] for f in found][:10], affected=sum(bool(f['open']) for f in found)) for found in parents.values() if len(found) > 1]
+    result.sort(key=lambda r: (r['state'] not in ('gemeldet', 'behauptet'), -r['score'], r['name']))
+    return dict(total=len(result), rows=result[:200], groups=sorted(groups, key=lambda g: -g['count']), alone=sum(r['score'] >= 60 and not r['instead'] for r in result), expiring=sum(bool(r['until']) for r in result))
+
+
+def keep_days(db):
+    return int(get_meta(db, 'archive_keep') or archiv.DEFAULT_KEEP)
+
+
+def keep_save(data, user):
+    """Aufbewahrung ändern. Eine kürzere Frist löscht Älteres sofort, deshalb verlangt sie eine Bestätigung."""
+    days = data.get('days')
+    if type(days) is not int or days not in archiv.KEEP:
+        raise ValueError('Diese Aufbewahrungsdauer ist nicht möglich')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if days < keep_days(db) and data.get('sure') is not True:
+            raise ValueError('Eine kürzere Aufbewahrung löscht ältere Daten endgültig. Bitte bestätigen')
+        set_meta(db, 'archive_keep', str(days))
+    save_day()
+
+
+def load_archive():
+    with database() as db:
+        since = get_meta(db, 'archive_since')
+        return since, [dict(json.loads(r[1]), key=r[0]) for r in db.execute('SELECT key,data FROM archive')]
+
+
+def radar(params):
+    """Branchenradar. branche ist eine Liste, durch | getrennt. Leer heißt alle Branchen."""
+    chosen, span = [b for b in params.get('branche', '').split('|') if b], int(params.get('tage', '30'))
+    if span not in archiv.SPANS or set(chosen)-set(profil.BRANCH_NAMES):
+        raise ValueError('Unbekannter Filter')
+    since, rows = cached('archive', load_archive)
+    if not since:
+        return dict(since=None)
+    result, sectors = archiv.radar(rows, chosen, span, since, window()[1]), {profil.BRANCHES[b][0] for b in chosen if b in profil.BRANCHES} | (profil.SUPPLY if profil.CRITICAL in chosen else set())
+    risks = current_risks()
+    result['suppliers'] = [dict(title=r['title'], day=r['day'], status=r['status'], suppliers=r['suppliers']) for r in risks['own'] if r.get('suppliers') and (not chosen or r['sector'] in sectors)][:10]
+    return result
+
+
+finished_risks = {}
+
+
+def current_risks():
+    """Bewertung für die Anzeige. Während eines Abrufs gilt der letzte fertige Stand: Sonst rechnete jede Statusabfrage nach jeder Quelle alles neu,
+    und am Ende des Abrufs entsteht die Bewertung ohnehin frisch."""
+    key = (str(DB), window())
+    if status.get('job') and key in finished_risks:
+        return finished_risks[key]
+    risks = cached('risks', load_risks)
+    finished_risks.clear()
+    finished_risks[key] = risks
+    return risks
+
+
+# So dringend ist ein eigenes Risiko: Stufe der Relevanz -> Wort
+URGENT = {4: 'Heute handeln', 3: 'Diese Woche', 2: 'Einplanen', 1: 'Beobachten'}
+
+
+def load_affects():
+    """„Was betrifft uns wirklich?“: eigene Risiken mit Begründung, Betroffenem, Maßnahme und Quellen."""
+    rows, systems, result = current_risks()['own'][:30], cached('systems', load_systems), []
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        ids = [r['cve'] for r in rows if r.get('cve')]
+        details = {r['id']: r for r in cve_rows(db, 'c.id IN ({})'.format(','.join('?'*len(ids))), ids)} if ids else {}
+        reports = {key: rows_of(db, "SELECT title,url,source,day FROM reports WHERE title IN (SELECT ref FROM links WHERE kind='report' AND cve=?) ORDER BY day DESC LIMIT 3", (key,)) for key in ids}
+        old = {r['id']: r for r in rows_of(db, 'SELECT id,action FROM catalog')} if set(ids)-set(details) else {}
+    for r in rows:
+        rated = r['rating']
+        row = dict({k: r[k] for k in ('key', 'kind', 'title', 'score', 'day')}, level=rated['level'], step=rated['step'], urgency=URGENT[rated['step']], reasons=rated['reasons'], gaps=rated['gaps'], parts=rated['parts'],
+                   products=[], systems=[], hosts=r.get('hosts', 0), names=rated.get('names', []), suppliers=r.get('suppliers', []), cve=r.get('cve'), cves=r.get('cves', [])[:20], count=len(r.get('cves', [])), status=r.get('status', ''))
+        if r['kind'] == 'vorfall':
+            row.update(advice='Beim Lieferanten nachfragen, ob eigene Daten oder Zugänge betroffen sind' if r['suppliers'] else 'Prüfen, ob bei „{}“ eigene Konten, Daten oder Verträge betroffen sind'.format(rated['names'][0]) if rated.get('names') else 'Meldung prüfen und klären, ob eigene Daten oder Zugänge betroffen sind',
+                       note='Bis zur Klärung gemeinsame Zugänge, Schnittstellen und Fernwartung überprüfen.' if r['suppliers'] else '', sources=[dict(text=a['title'], url=a['url'], source=a['source']) for a in r['reports']] or [] if r['key'].startswith('fall ') else [dict(text=a['title'], url=a['url'], source=a['source']) for a in r['reports']] or [dict(text='Leak-Beobachtung', url='https://www.ransomware.live/', source='ransomware.live')])
+        else:
+            c = details.get(r['cve'])
+            advice, note, url = analysis.recommend(c) if c else ('CISA-Vorgabe umsetzen', old.get(r['cve'], {}).get('action') or '', 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext='+r['cve'])
+            row.update(advice=advice, note=sources.text(note, 220), products=[r['title']] if r['kind'] == 'produkt' else list(dict.fromkeys(analysis.full_name(p['vendor'], p['product']) for p in c['products']))[:3] if c else [],
+                       subject=r['cve_title'] or r['cve'], sources=[dict(text='Empfehlung', url=url, source=urlparse(url).hostname), dict(text=r['cve'], url='https://nvd.nist.gov/vuln/detail/'+r['cve'], source='NVD'),
+                                                                 *(dict(text=a['title'], url=a['url'], source=a['source']) for a in reports[r['cve']])])
+            if r['hosts']:
+                wanted = {k for k, p in systems['plugins'].items() if set(r['cves']) & set(p['cves'])}
+                row['systems'] = [dict(id=s['id'], name=s['name'] or s['ip']) for s in systems['systems'] if any(c[0] in wanted for c in s['checks'])][:8]
+        result.append(row)
+    return result
+
+
+def affects(params):
+    risks = current_risks()
+    with database() as db:
+        tasks = {b['ref']: dict(id=t['id'], status=t['status'], frist=t['frist']) for t in reversed(task_rows(db)) for b in t['bezug'] if b['art'] == 'risiko'}
+    return dict(rows=[dict(r, task=tasks.get(r['key'])) for r in cached('affects', load_affects)], total=len(risks['own']), level={k: risks['level'][k] for k in ('level', 'score', 'step', 'missing', 'coverage')})
+
+
+def graded(rated):
+    """Kurzfassung der Relevanz an einer Meldung, None ohne Bewertung."""
+    return rated and dict({k: rated[k] for k in ('score', 'level', 'step', 'reasons', 'gaps', 'parts')}, names=rated.get('names', []))
+
+
+def least_relevance(params):
+    value = params.get('relevance', '')
+    if value not in ('', '35', '60', '80'):
+        raise ValueError('Unbekannter Filter')
+    return int(value or 0)
+
+
+def own_level():
+    """Eigene Stufe samt Veränderung zum Vortag und zur Vorwoche. Fehlt der Vergleichstag, bleibt die Veränderung leer."""
+    risks, today = current_risks(), dt.date.fromisoformat(window()[1])
+    level = risks['level']
+    with database() as db:
+        rows = {d: json.loads(v) for d, v in db.execute('SELECT day,data FROM days WHERE day>=?', ((today-dt.timedelta(days=29)).isoformat(),))}
+    changes = {}
+    for name, days in (('day', 1), ('week', 7)):
+        before = rows.get((today-dt.timedelta(days=days)).isoformat())
+        if before and before['own'] is not None and level['score'] is not None:
+            # Ein anderes Profil oder eine andere Formel macht den Vergleich unscharf. Das steht dabei, statt den Sprung als Lage auszugeben.
+            changes[name] = dict(value=level['score']-before['own'], same=(before['formula'], before['profile']) == (level['formula'], level['profile']))
+    brief = lambda r: dict(key=r['key'], kind=r['kind'], title=r['title'], score=r['score'], day=r['day'], cve=r.get('cve'), reports=r.get('reports', [])[:2])
+    return dict(level, changes=changes, course=[dict(day=d, own=v['own'], world=v['world'], profile=v['profile'], formula=v['formula']) for d, v in sorted(rows.items())], top=[brief(r) for r in risks['own'][:5]], near=[brief(r) for r in risks['around'][:5]])
+
+
+# --- Benachrichtigungen ---------------------------------------------------
+# Regeln stehen in regeln.py, der Versand in melden.py. In der Anwendung erscheint jeder Hinweis, nach außen geht nur, was ein Verwalter eingerichtet hat.
+
+sending = threading.Lock()
+KEEP_ALERTS, TRIES = 90, 3  # Tage, Versuche
+
+
+def rule_rows(db):
+    return [dict(json.loads(r[1]), id=r[0], changed=r[2], author=r[3]) for r in db.execute('SELECT id,data,changed,author FROM rules ORDER BY id')]
+
+
+def rule_hits(rule, risks, world):
+    """[(Schlüssel, CVE, Titel, Adresse, Text)] für alles, was die Regel gerade trifft."""
+    level, hits = risks['level'], []
+    if regeln.matches(rule, dict(eigene_stufe=level['score'], weltweite_stufe=world)):
+        hits = [('stufe', None, 'Eigene Stufe {}, weltweite Stufe {}'.format('unbekannt' if level['score'] is None else level['score'], 'unbekannt' if world is None else world), '', '')]
+    return hits+[(key, cve, title, url, 'Relevanz {} von 100'.format(facts['relevanz'])) for key, facts, cve, title, url in risks['facts'] if regeln.matches(rule, facts)]
+
+
+def world_score():
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        return analysis.threat(threat_facts(db))['score']
+
+
+def check_rules():
+    """Nach jeder Auswertung: neue Treffer melden, jeden nur einmal."""
+    with database() as db:
+        rules = [r for r in rule_rows(db) if r['aktiv']]
+    if not rules:
+        return
+    risks, world, moment, settings = cached('risks', load_risks), world_score(), dt.datetime.now(dt.timezone.utc), ki.load(DB, melden.NAME, melden.DEFAULTS)
+    stamp = lambda value: value.strftime('%Y-%m-%dT%H:%M:%SZ')
+    with database() as db:
+        for rule in rules:
+            hits = rule_hits(rule, risks, world)
+            known = {r[0] for r in db.execute('SELECT key FROM reported WHERE rule=?', (rule['id'],))}
+            if 'stufe' in known and not any(h[0] == 'stufe' for h in hits):
+                # Fällt die Stufe wieder unter die Schwelle, darf ein neuer Anstieg erneut melden.
+                db.execute("DELETE FROM reported WHERE rule=? AND key='stufe'", (rule['id'],))
+            fresh = [h for h in hits if h[0] not in known]
+            db.executemany('INSERT OR REPLACE INTO reported VALUES(?,?,?)', ((rule['id'], h[0], window()[1]) for h in hits))
+            shown = fresh if len(fresh) <= regeln.FLOOD else fresh[:regeln.FLOOD-1]
+            rows = [(title, text, cve, url) for _, cve, title, url, text in shown]
+            if len(shown) < len(fresh):
+                rows.append(('{} weitere Treffer dieser Regel'.format(len(fresh)-len(shown)), 'Zum Schutz vor einer Flut zusammengefasst', None, ''))
+            for title, text, cve, url in rows:
+                number = db.execute('INSERT INTO alerts(rule,rule_name,level,title,text,cve,url,created) VALUES(?,?,?,?,?,?,?,?)', (rule['id'], rule['name'], rule['stufe'], title, text, cve, url, now())).lastrowid
+                db.executemany("INSERT INTO deliveries(alert,channel,stage,due,state) VALUES(?,?,1,?,'offen')", ((number, c, stamp(regeln.due(moment, rule, settings))) for c in rule['kanaele'] if settings[c+'_an']))
+        # Was 60 Tage nicht mehr zutraf, ist aus dem Datenbestand verschwunden.
+        db.execute('DELETE FROM reported WHERE day<?', (archiv.shift(window()[1], -60),))
+        db.execute('DELETE FROM alerts WHERE created<?', (now(-KEEP_ALERTS*24*60),))
+        db.execute('DELETE FROM deliveries WHERE alert NOT IN (SELECT id FROM alerts)')
+
+
+def escalate(db, settings):
+    """Unbestätigte Hinweise nach der eingestellten Frist noch einmal melden, an die Kanäle der zweiten Stufe."""
+    for rule in rule_rows(db):
+        later = rule['eskalation']
+        channels = [c for c in later['kanaele'] if settings[c+'_an']]
+        if rule['aktiv'] and later['stunden'] and channels:
+            # Die Frist läuft ab der ersten Nachricht. Wartet die noch auf das Ende der Ruhezeit, wartet auch die Eskalation.
+            limit, due = now(-later['stunden']*60), regeln.due(dt.datetime.now(dt.timezone.utc), dict(rule, takt='sofort'), settings).strftime('%Y-%m-%dT%H:%M:%SZ')
+            for (number,) in db.execute("SELECT id FROM alerts WHERE rule=? AND done IS NULL AND created<? AND id NOT IN (SELECT alert FROM deliveries WHERE stage=2 OR state='offen' OR due>=?)", (rule['id'], limit, limit)).fetchall():
+                db.executemany("INSERT INTO deliveries(alert,channel,stage,due,state) VALUES(?,?,2,?,'offen')", ((number, c, due) for c in channels))
+
+
+def deliver():
+    settings = ki.load(DB, melden.NAME, melden.DEFAULTS)
+    if not melden.active(settings):
+        return
+    with database() as db:
+        escalate(db, settings)
+    for channel in melden.active(settings):
+        with database() as db:
+            db.row_factory = sqlite3.Row
+            sent = db.execute("SELECT count(DISTINCT tried) FROM deliveries WHERE channel=? AND state='gesendet' AND tried>?", (channel, now(-60))).fetchone()[0]
+            items = rows_of(db, """SELECT alerts.id,level,title,text,created,max(stage) stage,group_concat(deliveries.id) numbers FROM deliveries JOIN alerts ON alerts.id=alert
+                                   WHERE channel=? AND deliveries.state='offen' AND due<=? GROUP BY alerts.id ORDER BY alerts.id""", (channel, now()))
+        # Alles Fällige geht als eine Nachricht hinaus. Ist die Grenze je Stunde erreicht, wartet es.
+        if not items or sent >= settings['stunde']:
+            continue
+        numbers, error = [int(n) for i in items for n in i['numbers'].split(',')], ''
+        try:
+            melden.send(channel, settings, items, now())
+        except melden.SendError as exc:
+            error = str(exc)
+        except Exception as exc:
+            error = 'Interner Fehler, Einzelheiten stehen im Protokoll'
+            print('Versand', channel, type(exc).__name__, flush=True)  # Der Text könnte Zugangsdaten enthalten.
+        with database() as db:
+            if error:
+                db.executemany("UPDATE deliveries SET tries=tries+1,tried=?,error=?,due=?,state=CASE WHEN tries+1>=? THEN 'fehler' ELSE 'offen' END WHERE id=?", ((now(), error, now(10), TRIES, n) for n in numbers))
+            else:
+                db.executemany("UPDATE deliveries SET state='gesendet',tries=tries+1,tried=?,error='' WHERE id=?", ((now(), n) for n in numbers))
+
+
+def deliver_soon():
+    """Der Versand läuft nebenher. Ein langsamer Mailserver hält weder Abruf noch Oberfläche auf."""
+    with database() as db:
+        waiting = db.execute("SELECT 1 FROM deliveries WHERE state='offen' AND due<=? LIMIT 1", (now(),)).fetchone() or db.execute('SELECT 1 FROM alerts WHERE done IS NULL LIMIT 1').fetchone()
+    if waiting and sending.acquire(False):
+        def work():
+            try:
+                deliver()
+            except Exception as exc:
+                print('Versand', type(exc).__name__, flush=True)
+            finally:
+                sending.release()
+        threading.Thread(target=work, name='Versand', daemon=True).start()
+
+
+def alert_state():
+    with database() as db:
+        row = db.execute('SELECT count(*),coalesce(max(id),0) FROM alerts WHERE done IS NULL').fetchone()
+    return dict(open=row[0], last=row[1])
+
+
+def alert_page(params):
+    settings = ki.load(DB, melden.NAME, melden.DEFAULTS)
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        rows = rows_of(db, 'SELECT * FROM alerts ORDER BY done IS NOT NULL,id DESC LIMIT 200')
+        sent = defaultdict(list)
+        for d in db.execute('SELECT alert,channel,stage,state,tried,due,error FROM deliveries WHERE alert>=?', (min((r['id'] for r in rows), default=0),)):
+            sent[d['alert']].append(dict(d))
+        return dict(alert_state(), rows=[dict(r, sent=sent[r['id']]) for r in rows], rules=rule_rows(db), templates=regeln.templates(), channels=melden.active(settings), fields=[[k, n, kind, list(v.items()) if kind == 'wahl' else v] for k, (n, kind, v) in regeln.FIELDS.items()],
+                    regions=list(regeln.REGION.items()), zones=list(regeln.ZONES.items()), settings=melden.shown(settings))
+
+
+def alert_done(data, user):
+    with database() as db:
+        who = user['name'] or user['mail']
+        if data.get('all') is True:
+            db.execute('UPDATE alerts SET done=?,done_by=? WHERE done IS NULL', (now(), who))
+        elif type(data.get('id')) is not int or not db.execute('UPDATE alerts SET done=?,done_by=? WHERE id=? AND done IS NULL', (now(), who, data['id'])).rowcount:
+            raise ValueError('Dieser Hinweis ist schon bestätigt oder nicht mehr vorhanden')
+
+
+def rule_save(data, user):
+    """Speichert die Regel. Was sie jetzt schon trifft, gilt als bekannt, sonst käme beim Anlegen sofort eine Flut."""
+    number, mark = data.pop('id', None), data.pop('changed', None)
+    rule = regeln.check(data, WORLD)
+    hits = rule_hits(rule, cached('risks', load_risks), world_score())
+    with watch_lock, database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = (json.dumps(rule, ensure_ascii=False), now()+' '+secrets.token_hex(4), user['name'] or user['mail'])
+        if number is None:
+            if db.execute('SELECT count(*) FROM rules').fetchone()[0] >= regeln.MOST:
+                raise ValueError('Möglich sind höchstens {} Regeln'.format(regeln.MOST))
+            number = db.execute('INSERT INTO rules(data,changed,author) VALUES(?,?,?)', row).lastrowid
+        else:
+            old = db.execute('SELECT changed FROM rules WHERE id=?', (number,)).fetchone() if type(number) is int else None
+            if not old:
+                raise ValueError('Diese Regel ist nicht mehr vorhanden')
+            if old[0] != mark:
+                raise konto.Denied('Diese Regel wurde inzwischen geändert. Bitte die Seite neu laden', 409)
+            db.execute('UPDATE rules SET data=?,changed=?,author=? WHERE id=?', (*row, number))
+        db.executemany('INSERT OR REPLACE INTO reported VALUES(?,?,?)', ((number, h[0], window()[1]) for h in hits))
+    return dict(id=number, known=len(hits))
+
+
+def rule_delete(data, user):
+    with watch_lock, database() as db:
+        if type(data.get('id')) is not int or not db.execute('DELETE FROM rules WHERE id=?', (data['id'],)).rowcount:
+            raise ValueError('Diese Regel ist nicht mehr vorhanden')
+        db.execute('DELETE FROM reported WHERE rule=?', (data['id'],))
+        db.execute("DELETE FROM deliveries WHERE state='offen' AND alert IN (SELECT id FROM alerts WHERE rule=?)", (data['id'],))
+
+
+def rule_try(data, user):
+    """Probelauf: zeigt, was die Regel gerade trifft. Gespeichert und verschickt wird nichts."""
+    data.pop('id', None), data.pop('changed', None)
+    hits = rule_hits(regeln.check(data, WORLD), cached('risks', load_risks), world_score())
+    return dict(total=len(hits), rows=[dict(title=title, text=text, cve=cve) for _, cve, title, _, text in hits[:20]])
+
+
+def sender_save(data, user):
+    with ai_guard:
+        ki.save(DB, melden.update(ki.load(DB, melden.NAME, melden.DEFAULTS), data), melden.NAME)
+
+
+def sender_try(data, user):
+    settings, channel = ki.load(DB, melden.NAME, melden.DEFAULTS), data.get('kanal')
+    if channel not in melden.active(settings):
+        raise ValueError('Dieser Kanal ist nicht eingeschaltet')
+    try:
+        melden.send(channel, dict(settings, voll=True), [dict(id=0, level='info', title='Testnachricht', text='Der Versand funktioniert.', created=now())], now())
+    except melden.SendError as exc:
+        raise ValueError(str(exc)) from None
+
+
+# --- Maßnahmen ------------------------------------------------------------
+# Pflegen darf sie jeder Angemeldete, löschen nur ein Verwalter. Jede Änderung steht im Verlauf.
+
+def task_rows(db):
+    today = window()[1]
+    rows = [dict(json.loads(r[1]), id=r[0], created=r[2], author=r[3], changed=r[4]) for r in db.execute('SELECT id,data,created,author,changed FROM tasks')]
+    for r in rows:
+        r['frist'] = massnahmen.due(r, today)
+    return sorted(rows, key=massnahmen.rank)
+
+
+def task_page(params):
+    with database() as db:
+        rows = task_rows(db)
+        if params.get('id'):
+            found = next((r for r in rows if str(r['id']) == params['id']), None)
+            if not found:
+                raise LookupError('Diese Maßnahme ist nicht mehr vorhanden')
+            log = [dict(at=r[0], who=r[1], kind=r[2], text=json.loads(r[3])) for r in db.execute('SELECT at,who,kind,text FROM task_log WHERE task=? ORDER BY id DESC', (found['id'],))]
+            return dict(found, log=log)
+    state, priority, frist = (params.get(k, '') for k in ('status', 'prioritaet', 'frist'))
+    if state not in ('', 'aktiv', *massnahmen.STATES) or priority not in ('', *massnahmen.PRIORITIES) or frist not in ('', 'ueberfaellig', 'bald', 'vorlage'):
+        raise ValueError('Unbekannter Filter')
+    chosen = [r for r in rows if massnahmen.fits(r, analysis.norm(params.get('q', '')[:100]).split(), state, priority, params.get('person', '')[:120], frist)]
+    offset = max(0, int(params.get('page', 0)))*30
+    return dict(total=len(chosen), rows=chosen[offset:offset+30], counts=Counter(r['status'] for r in rows), late=sum(r['frist'] == 'ueberfaellig' for r in rows), soon=sum(r['frist'] == 'bald' for r in rows), again=sum(r['frist'] == 'vorlage' for r in rows),
+                active=sum(r['status'] in massnahmen.ACTIVE for r in rows), people=sorted({r['verantwortlich'] for r in rows if r['verantwortlich']}, key=str.casefold), states=massnahmen.STATES, priorities=massnahmen.PRIORITIES)
+
+
+def task_note(db, number, user, kind, text):
+    db.execute('INSERT INTO task_log(task,at,who,kind,text) VALUES(?,?,?,?,?)', (number, now(), user['name'] or user['mail'], kind, json.dumps(text, ensure_ascii=False)))
+
+
+def task_known(db, number):
+    row = db.execute('SELECT data,changed FROM tasks WHERE id=?', (number,)).fetchone() if type(number) is int else None
+    if not row:
+        raise ValueError('Diese Maßnahme ist nicht mehr vorhanden')
+    return json.loads(row[0]), row[1]
+
+
+def task_save(data, user):
+    number, mark = data.pop('id', None), data.pop('changed', None)
+    task, stamp = massnahmen.check(data), now()+' '+secrets.token_hex(4)
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        value = json.dumps(task, ensure_ascii=False)
+        if number is None:
+            if db.execute('SELECT count(*) FROM tasks').fetchone()[0] >= massnahmen.MOST:
+                raise ValueError('Möglich sind höchstens {} Maßnahmen'.format(massnahmen.MOST))
+            number = db.execute('INSERT INTO tasks(data,created,author,changed) VALUES(?,?,?,?)', (value, now(), user['name'] or user['mail'], stamp)).lastrowid
+            task_note(db, number, user, 'angelegt', '')
+        else:
+            old, known = task_known(db, number)
+            if known != mark:
+                raise konto.Denied('Diese Maßnahme wurde inzwischen geändert. Bitte neu öffnen', 409)
+            moved = massnahmen.differences(old, task)
+            if moved:
+                db.execute('UPDATE tasks SET data=?,changed=? WHERE id=?', (value, stamp, number))
+                task_note(db, number, user, 'geaendert', moved)
+    return dict(id=number)
+
+
+def task_comment(data, user):
+    text = massnahmen.long(data.get('text'), 4000, 'Kommentar')
+    if not text or set(data) != {'id', 'text'}:
+        raise ValueError('Der Kommentar ist leer')
+    with database() as db:
+        task_known(db, data['id'])
+        task_note(db, data['id'], user, 'kommentar', text)
+
+
+def task_delete(data, user):
+    with database() as db:
+        task_known(db, data.get('id'))
+        db.execute('DELETE FROM tasks WHERE id=?', (data['id'],))
+        db.execute('DELETE FROM task_log WHERE task=?', (data['id'],))
+
+
+# --- Persönliche Briefings und Berichte -----------------------------------
+
+def report_facts(kind='', span='30'):
+    """Alle Angaben für berichte.py. Sie enthalten Vertrauliches und gehen nie an einen Dienst außerhalb des eigenen Netzes."""
+    data = overview({})
+    with database() as db:
+        profile, tasks, fresh = load_profile(db)['data'], task_rows(db), fresh_sources(db)
+    org = profile['organisation']
+    # Ohne eigene Branche im Profil zählen die am höchsten gewichteten.
+    branches = [org['branche']] if org['branche'] in profil.BRANCH_NAMES else [n for n, w in profile['branchen'].items() if w >= 100][:5]
+    return dict(report=kind, organisation=org, mine=data['mine'], threat=data['threat'], risks=affects({})['rows'], tasks=tasks, updates=(data['briefing'] or {}).get('updates', []), news=[i for i in data['watch_changes']['items'] if i['state'] == 'new'], suppliers=own_list({})['rows'],
+                dependencies=dependencies({}), branches=branches, radar=radar(dict(branche='|'.join(branches), tage=span)), course=course(dict(tage=span)), stale=['NVD' if s == 'modified' else s for s in SOURCES if s not in fresh])
+
+
+def personal_briefing(params):
+    kind = params.get('art', 'morgen')
+    if kind not in berichte.BRIEFINGS:
+        raise ValueError('Dieses Briefing ist unbekannt')
+    title, sections = berichte.BRIEFINGS[kind]
+    facts = cached('facts7' if kind == 'woche' else 'facts30', report_facts, '', '7' if kind == 'woche' else '30')
+    with database() as db:
+        facts = dict(facts, tasks=task_rows(db))  # Maßnahmen ändern sich zwischen zwei Abrufen.
+    return dict(kind=kind, title=title, created=now(), kinds=[[k, v[0]] for k, v in berichte.BRIEFINGS.items()], sections=berichte.compose(sections, facts, kind == 'technik'),
+                reports=[[k, v[0], list(v[1])] for k, v in berichte.REPORTS.items()], parts=list(berichte.SECTIONS.items()))
+
+
+def report_of(params):
+    kind = params.get('art', 'leitung')
+    span = params.get('tage', '30')
+    if span not in map(str, archiv.SPANS):
+        raise ValueError('Unbekannter Filter')
+    chosen = berichte.choose(kind, params.get('teile', '').split(',') if params.get('teile') else [])
+    facts = report_facts(kind, span)
+    return berichte.REPORTS[kind][0], facts['organisation']['name'], berichte.compose(chosen, facts)
+
+
+def report_file(params):
+    title, name, sections = report_of(params)
+    return pdf.report(title, name, sections, now(), params.get('lang') == 'en')
+
+
+def report_json(params):
+    title, name, sections = report_of(params)
+    return json.dumps(dict(source='lagebild', title=title, organisation=name, created=now(), sections=sections), ensure_ascii=False, indent=1).encode()
+
+
+TABLES = {'massnahmen', 'risiken', 'verlauf', 'lieferanten'}
+
+
+def table_file(params):
+    """Tabellen für Excel. Zellen, die Excel ausführen würde, sind entschärft."""
+    kind = params.get('art')
+    if kind not in TABLES:
+        raise ValueError('Diese Tabelle ist unbekannt')
+    day = berichte.day
+    if kind == 'massnahmen':
+        with database() as db:
+            rows = task_rows(db)
+        head = ['Nummer', 'Titel', 'Status', 'Priorität', 'Verantwortlich', 'Fälligkeit', 'Wiedervorlage', 'Begründung', 'Verknüpfungen', 'Angelegt']
+        body = [[r['id'], r['titel'], massnahmen.STATES[r['status']], massnahmen.PRIORITIES[r['prioritaet']], r['verantwortlich'], day(r['faellig']), day(r['wiedervorlage']), r['begruendung'], '; '.join(b['titel'] for b in r['bezug']), day(r['created'])] for r in rows]
+    elif kind == 'risiken':
+        head = ['Risiko', 'Relevanz', 'Dringlichkeit', 'Begründung', 'Maßnahme', 'Eigene Systeme', 'Lieferanten', 'Schwachstellen', 'Quelle', 'Stand']
+        body = [[r['title'], r['score'], r['urgency'], '; '.join(r['reasons']), r['advice'], r['hosts'], ', '.join(r['suppliers']), ', '.join(r['cves']), r['sources'][0]['url'] if r['sources'] else '', day(r['day'])] for r in affects({})['rows']]
+    elif kind == 'verlauf':
+        head = ['Tag', 'Eigene Stufe', 'Weltweite Stufe', 'Eigene Risiken', 'Fassung der Formel', 'Profil']
+        body = [[day(d['day']), d['own'], d['world'], d['risks'], d['formula'], d['profile']] for d in course(dict(tage='365'))['course']]
+    else:
+        head = ['Lieferant', 'Abhängigkeit', 'Gründe', 'Offene Angaben', 'Offene Fälle', 'Ersatz', 'Konzern']
+        body = [[r['name'], r['score'], '; '.join(r['reasons']), '; '.join(r['gaps']), r['open'], r['instead'], r['parent']] for r in dependencies({})['rows']]
+    return eigene.sheet(head, body)
+
+
+# --- Dashboards -----------------------------------------------------------
+# Jede Person sieht und ändert nur die eigenen. Regeln und Vorlagen stehen in tafeln.py.
+
+def board_prefs(db, owner):
+    row = db.execute('SELECT data FROM dashboard_prefs WHERE owner=?', (owner,)).fetchone()
+    return dict(dict(start=None, wechsel=[], takt=60), **json.loads(row[0] if row else '{}'))
+
+
+def board_list(user):
+    with database() as db:
+        rows = [dict(id=r[0], name=r[1], data=json.loads(r[2]), changed=r[3]) for r in db.execute('SELECT id,name,data,changed FROM dashboards WHERE owner=? ORDER BY id', (user['owner'],))]
+        prefs = board_prefs(db, user['owner'])
+    known = {r['id'] for r in rows}
+    return dict(rows=rows, start=prefs['start'] if prefs['start'] in known else None, wechsel=[n for n in prefs['wechsel'] if n in known], takt=prefs['takt'], templates=tafeln.templates(), wahl=tafeln.CHOICES, namen={k: v[0] for k, v in berichte.BRIEFINGS.items()})
+
+
+def board_own(db, user, number):
+    """Fremde und gelöschte Dashboards sind nicht zu unterscheiden."""
+    row = db.execute('SELECT changed FROM dashboards WHERE id=? AND owner=?', (number, user['owner'])).fetchone() if type(number) is int else None
+    if not row:
+        raise ValueError('Dieses Dashboard ist nicht mehr vorhanden')
+    return row[0]
+
+
+def board_save(data, user):
+    """Anlegen, ändern, umbenennen und einlesen. changed verhindert, dass ein zweites Fenster neuere Änderungen überschreibt."""
+    if set(data)-{'id', 'name', 'data', 'changed'}:
+        raise ValueError('Ungültige Anfrage')
+    name, board, number = tafeln.check_name(data.get('name')), tafeln.check(data.get('data')), data.get('id')
+    mark = now()+' '+secrets.token_hex(4)
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        value = json.dumps(board, ensure_ascii=False)
+        if number is not None:
+            if board_own(db, user, number) != data.get('changed'):
+                raise konto.Denied('Dieses Dashboard wurde inzwischen in einem anderen Fenster geändert', 409)
+            db.execute('UPDATE dashboards SET name=?,data=?,changed=? WHERE id=?', (name, value, mark, number))
+        else:
+            if db.execute('SELECT count(*) FROM dashboards WHERE owner=?', (user['owner'],)).fetchone()[0] >= tafeln.MOST:
+                raise ValueError('Möglich sind höchstens {} Dashboards'.format(tafeln.MOST))
+            number = db.execute('INSERT INTO dashboards(owner,name,data,created,changed) VALUES(?,?,?,?,?)', (user['owner'], name, value, now(), mark)).lastrowid
+    return dict(id=number, name=name, data=board, changed=mark)
+
+
+def board_delete(data, user):
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        board_own(db, user, data.get('id'))
+        db.execute('DELETE FROM dashboards WHERE id=?', (data['id'],))
+
+
+def board_choose(data, user):
+    """Standarddashboard und automatischer Wechsel im Vollbild."""
+    start, order, pace = data.get('start'), data.get('wechsel'), data.get('takt')
+    if set(data)-{'start', 'wechsel', 'takt'} or not isinstance(order, list) or len(order) > tafeln.MOST or type(pace) is not int or pace not in tafeln.INTERVALS:
+        raise ValueError('Ungültige Anfrage')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        for number in [*order, *([] if start is None else [start])]:
+            board_own(db, user, number)
+        db.execute('INSERT OR REPLACE INTO dashboard_prefs VALUES(?,?)', (user['owner'], json.dumps(dict(start=start, wechsel=list(dict.fromkeys(order)), takt=pace))))
+
+
+def board_orphans(db):
+    """Wer keinen Zugang mehr hat, hinterlässt auch keine Dashboards."""
+    for table in ('dashboards', 'dashboard_prefs'):
+        db.execute(f'DELETE FROM {table} WHERE owner<>? AND owner NOT IN (SELECT oid FROM people WHERE oid IS NOT NULL)', (LOCAL,))
 
 
 # --- Zugang ---------------------------------------------------------------
@@ -3338,6 +4372,7 @@ def setup_finish(db, setup, person):
         db.execute('DELETE FROM people WHERE oid=? OR mail=?', (person['oid'], setup['mail']))
         db.execute('INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?)', (setup['mail'], ADMIN, 'aktiv', person['oid'], person['name'], person['guest'], now(), setup['mail'], now()))
         db.execute('DELETE FROM sessions WHERE oid<>?', (LOCAL,))
+        board_orphans(db)
     set_meta(db, 'people_tenant', tenant)
     return setup['mail']
 
@@ -3363,9 +4398,9 @@ def session_user(token, microsoft):
     with database() as db:
         row = db.execute("SELECT '',name,? FROM sessions,account WHERE sessions.hash=? AND expires>? AND oid=?", (ADMIN, hashed(token), now(), LOCAL)).fetchone()
         if row or not microsoft:
-            return dict(zip(('mail','name','role'), row), local=True) if row else None
-        row = db.execute("SELECT people.mail,name,role FROM sessions JOIN people USING(mail,oid) WHERE hash=? AND expires>? AND state='aktiv'", (hashed(token), now())).fetchone()
-    return dict(zip(('mail','name','role'), row), local=False) if row else None
+            return dict(zip(('mail','name','role'), row), local=True, owner=LOCAL) if row else None
+        row = db.execute("SELECT people.mail,name,role,oid FROM sessions JOIN people USING(mail,oid) WHERE hash=? AND expires>? AND state='aktiv'", (hashed(token), now())).fetchone()
+    return dict(zip(('mail','name','role','owner'), row), local=False) if row else None
 
 
 def people_list(params):
@@ -3395,6 +4430,7 @@ def people_change(data, user):
         if action == 'delete':
             db.execute('DELETE FROM sessions WHERE mail=?', (address,))
             db.execute('DELETE FROM people WHERE mail=?', (address,))
+            board_orphans(db)
         elif action == 'role' and data.get('role') in (ADMIN, MEMBER):
             db.execute('UPDATE people SET role=? WHERE mail=?', (data['role'], address))
         elif action == 'confirm' and known[0] == 'wartet':
@@ -3408,19 +4444,25 @@ def people_change(data, user):
 STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/symbole.js':('symbole.js','text/javascript'),'/style.css':('style.css','text/css'),
           '/theme.js':('theme.js','text/javascript'),'/login.js':('login.js','text/javascript'),'/sprache.js':('sprache.js','text/javascript'),'/englisch.js':('englisch.js','text/javascript'),
           **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in ('flux','eclipse','strix','signal','prism','klassisch')},
+          '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/widgets.json':('widgets.json','application/json'),
           '/world.json':('world.json','application/json')}
-API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
-POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':watch_add,'/watch/delete':watch_delete,'/ai':ai_save,'/ai/run':ai_run,
+API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen':task_page,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,
          '/tenable':scan_save,'/tenable/run':start_scan}
 # Diese Aufrufe bekommen zusätzlich die angemeldete Person.
 ACCESS = {'/people':people_change,'/login/off':login_off}
 # Anmelden mit dem Admin-Konto. Die ersten beiden gehen ohne Sitzung.
 SIGN_IN = {'/login/einrichten':account_create,'/login/lokal':account_login}
 # Eigene Lieferanten pflegt jeder Angemeldete, wie die Watchlist. Die ganze Liste einlesen, ausgeben oder löschen darf nur ein Verwalter.
-OWN = {'/eigene/speichern':own_save,'/eigene/loeschen':own_delete,'/eigene/zuordnen':own_assign,'/eigene/fall':own_case,'/eigene/leeren':own_clear,'/eigene/pruefen':own_check,'/eigene/import':own_import}
+OWN = {'/eigene/speichern':then_rate(own_save),'/eigene/loeschen':then_rate(own_delete),'/eigene/zuordnen':then_rate(own_assign),'/eigene/fall':then_rate(own_case),'/eigene/leeren':then_rate(own_clear),'/eigene/pruefen':own_check,'/eigene/import':then_rate(own_import)}
+# Berichte und Tabellen zum Herunterladen
+FILES = {'/bericht.pdf':(report_file,'application/pdf'),'/bericht.json':(report_json,'application/json'),'/tabelle.csv':(table_file,'text/csv')}
+# Dashboards gehören zur Person, jeder Angemeldete hat eigene.
+BOARDS = {'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose}
 # Nur hier sind größere Anfragen erlaubt, und erst nach der Prüfung der Anmeldung.
 LARGE = {'/eigene/pruefen','/eigene/import'}
-ADMIN_ONLY = {'/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
+SIZES = {**dict.fromkeys(LARGE, 4_000_000), '/profil/speichern': 200_000, '/regeln/speichern': 60_000, '/regeln/probe': 60_000, '/melden': 20_000, '/massnahmen/speichern': 80_000, '/massnahmen/kommentar': 20_000, '/tafeln/speichern': 400_000}
+ADMIN_ONLY = {'/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
 # Ohne Anmeldung erreichbar: Aussehen der Anmeldeseite und der Anmeldevorgang selbst.
 PUBLIC = {'/style.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,*(path for path in STATIC if path.startswith('/icons/'))}
 
@@ -3434,7 +4476,7 @@ def for_person(data, microsoft, user):
     """
     settings = entra.load(DB)
     admin = user['role'] == ADMIN
-    data['me'] = dict(user, microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
+    data['me'] = dict({k: v for k, v in user.items() if k != 'owner'}, microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
     if not admin:
         data.update(scan=dict(data['scan'], error=HIDDEN if data['scan']['error'] else None), ai=dict(data['ai'], url='', model='', error=HIDDEN if data['ai']['error'] else '', errors={k: HIDDEN for k in data['ai']['errors']}), tenable=dict(data['tenable'], url='', fingerprint=''))
     return data
@@ -3569,14 +4611,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403,'Dieser Hostname ist nicht freigegeben')
         try:
             if self.command == 'POST':
-                if self.headers.get('Origin') not in ('http://'+host,'https://'+host) or u.path not in (*POSTS,*ACCESS,*OWN,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
+                if self.headers.get('Origin') not in ('http://'+host,'https://'+host) or u.path not in (*POSTS,*ACCESS,*OWN,*BOARDS,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
                     return self.error(403,'Anfrage abgelehnt')
-                if u.path in LARGE:
+                if u.path in SIZES:
                     early = session_user(self.read_cookie('session'), entra.load(DB)['enabled'])
-                    if not early or early['role'] != ADMIN:
+                    if not early or early['role'] != ADMIN and u.path in ADMIN_ONLY:
                         self.discard_body()
                         return self.error(403 if early else 401, 'Das dürfen nur Verwalter' if early else 'Bitte anmelden')
-                body = self.read_body(4_000_000, 30) if u.path in LARGE else self.read_body(8192) if u.path == '/eigene/speichern' else self.read_body()
+                body = self.read_body(SIZES[u.path], 30) if u.path in SIZES else self.read_body(8192) if u.path == '/eigene/speichern' else self.read_body()
                 if body is None:
                     return self.error(413,'Anfrage zu groß')
             # Erst jetzt, unmittelbar vor der Ausführung, zählt die Berechtigung.
@@ -3613,8 +4655,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not microsoft:
                         raise ValueError('Die Anmeldung mit Microsoft ist nicht eingeschaltet')
                     return self.reply(json.dumps(ACCESS[u.path](body, user) or {'ok':True}).encode())
-                if u.path in OWN:
-                    return self.reply(json.dumps(OWN[u.path](body, user) or {'ok':True}).encode())
+                if u.path in OWN or u.path in BOARDS:
+                    return self.reply(json.dumps((OWN.get(u.path) or BOARDS[u.path])(body, user) or {'ok':True}).encode())
                 return self.reply(json.dumps(POSTS[u.path](body) or {'ok':True}).encode())
             params = {k:v[0] for k,v in parse_qs(u.query).items()}
             if u.path in ('/login','/login/antwort'):
@@ -3622,17 +4664,27 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in STATIC:
                 name,kind = STATIC[u.path]
                 return self.reply((ROOT/name).read_bytes(),kind)
-            if u.path in API or u.path == '/briefing.pdf':
+            if u.path in API or u.path in FILES or u.path == '/briefing.pdf':
                 evaluate_new_day()
             if u.path == '/people':
                 return self.reply(json.dumps(people_list(params)).encode())
+            if u.path == '/tafeln':
+                return self.reply(json.dumps(board_list(user)).encode())
             if u.path == '/overview':
                 return self.reply(json.dumps(for_person(overview(params), microsoft, user)).encode())
             if u.path in API:
                 data = API[u.path](params)
+                if u.path == '/hinweise' and user['role'] != ADMIN:
+                    data = dict(data, settings=None, rows=[dict(r, sent=[dict(s, error=HIDDEN if s['error'] else '') for s in r['sent']]) for r in data['rows']])
                 if u.path == '/data' and user['role'] != ADMIN and SCAN in data['errors']:
                     data['errors'][SCAN] = HIDDEN
                 return self.reply(json.dumps(data).encode())
+            if u.path in FILES:
+                if u.path == '/tabelle.csv' and params.get('art') == 'lieferanten' and user['role'] != ADMIN:
+                    return self.error(403,'Das dürfen nur Verwalter')
+                build, kind = FILES[u.path]
+                name = 'lagebild-{}-{}{}'.format(params.get('art', 'bericht'), window()[1], u.path[u.path.rindex('.'):])
+                return self.reply(build(params),kind,Content_Disposition='attachment; filename="'+quote(name)+'"')
             if u.path == '/eigene.csv':
                 return self.reply(own_export(),'text/csv',Content_Disposition='attachment; filename="lieferanten-'+window()[1]+'.csv"')
             if u.path == '/briefing.pdf':

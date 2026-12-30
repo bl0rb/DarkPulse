@@ -20,7 +20,8 @@ Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und au
 | **„Betrifft uns das?“** | Eure Produkte und Versionen werden mit jeder Meldung abgeglichen, auf Wunsch auch die Systeme aus dem Tenable Security Center. |
 | **„Wurde ein Lieferant angegriffen?“** | Eure eigene Lieferantenliste wird beobachtet. Dazu zeigen rund 59.000 öffentliche IT-Vergaben, wer an wem hängt. |
 | **„Was machen wir heute zuerst?“** | Die dringendsten Updates, sortiert nach bestätigter Ausnutzung statt nur nach Punktzahl. |
-| **„Kann ich das der Leitung schicken?“** | Ein Klick, ein PDF. Eine Kurzfassung für die Geschäftsführung, eine Fassung mit Einzelheiten für die IT. |
+| **„Was betrifft uns wirklich?“** | Ein Risikoprofil gewichtet Branchen, Länder, Angriffsarten, eigene Technik und wichtige Firmennamen. Daraus entstehen eine eigene Bedrohungsstufe und eine Relevanz je Meldung, mit offengelegter Berechnung. |
+| **„Kann ich das der Leitung schicken?“** | Ein Klick, ein PDF. Berichtsvorlagen für Geschäftsführung, CISO, IT, DORA, NIS2 und ISO 27001. |
 
 **Was es besonders macht**
 
@@ -111,18 +112,25 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 1. **Starten:** `docker compose up -d`, dann <http://127.0.0.1:64411> öffnen, das Admin-Konto anlegen und den ersten Abruf abwarten.
 2. **Eigene Produkte eintragen:** Unter **Watchlist** Hersteller, Produkt und Version angeben. Ohne Version bleibt jeder Treffer „nicht prüfbar“, bei Windows zählt die Buildnummer aus `winver`.
 3. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen. Die Auswahl gilt auch für die Startseite.
-4. **Auf Wunsch verbinden:** Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
+4. **Risikoprofil wählen:** Unter **Unsere Daten → Risikoprofil** eine Vorlage ansehen und übernehmen, etwa „Banken und Finanzwesen“. Unter „Wichtige Namen und Firmen“ alles eintragen, was euch besonders betrifft, zum Beispiel HanseMerkur.
+5. **Startseite einrichten:** Auf der **Übersicht** eine Vorlage wählen oder mit **Bearbeiten** selbst zusammenstellen, siehe [Dashboards und Widgets](docs/DASHBOARD.md).
+6. **Auf Wunsch verbinden:** Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
 
 ### Was man wo findet
 
 | Frage | Seite |
 | --- | --- |
-| Wie ernst ist die Lage, was ist jetzt zu tun? | **Übersicht** |
+| Wie ernst ist die Lage, was ist jetzt zu tun? | **Übersicht**, frei zusammenstellbar |
+| Was hat eine meiner Regeln gemeldet? | **Hinweise** |
+| Wer kümmert sich worum, bis wann? | **Maßnahmen** |
 | Was hat sich seit gestern geändert, was steht im Bericht? | **Briefing**, auch als PDF für die Leitung oder die IT |
 | Sind wir betroffen? | **Watchlist**, mit Tenable auch **Eigene Systeme** |
 | Ist einer unserer Lieferanten betroffen, und wer noch? | **Lieferketten** |
 | Welche Schwachstellen und Meldungen gibt es zu einem Thema? | **Meldungen** oder das Suchfeld |
-| Welche Gruppen greifen welche Branchen an? | **Ransomware** |
+| Welche Gruppen greifen welche Branchen an? | **Lage → Ransomware** und **Angreifergruppen** |
+| Was passiert in unserer Branche? | **Lage → Branchenradar** |
+| Wie hat sich unsere eigene Lage entwickelt? | **Lage → Verlauf** |
+| Was zählt für uns besonders? | **Unsere Daten → Risikoprofil** |
 | Wie entwickelt sich das über Jahre? | **Auswertung** |
 
 ### Gut zu wissen
@@ -137,7 +145,14 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 
 ## Funktionen
 
-- **Übersicht:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
+- **Dashboards:** eigene Startseiten aus über 50 Widgets, mit neun Vorlagen, getrennten Anordnungen für Desktop, Tablet und Handy, Export und Import, Vollbild mit automatischem Wechsel, siehe [Dashboards und Widgets](docs/DASHBOARD.md)
+- **Risikoprofil:** Gewichte für Branchen, Länder, Angriffsarten, eigene Technik sowie wichtige Namen und Firmen. Daraus entstehen eigene Bedrohungsstufe und Relevanz, siehe [Risikoprofil und Bewertung](docs/BEWERTUNG.md)
+- **Was betrifft uns wirklich?** Die wichtigsten eigenen Risiken mit Begründung, Betroffenem, Maßnahme und Quellen, zusammengefasst je Sachverhalt
+- **Hinweise:** Regeln mit UND und ODER, Ruhezeit, Tageszusammenfassung und Eskalation, auf Wunsch per Browser, E-Mail, Teams oder Webhook
+- **Maßnahmen:** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf
+- **Branchenradar, Angreifergruppen und Verlauf:** Entwicklungen über bis zu ein Jahr, soweit Daten vorliegen
+- **Persönliche Briefings und Berichte:** sechs Briefings und acht Berichtsvorlagen, als PDF oder JSON, dazu Tabellen für Excel
+- **Vorlage „Lage auf einen Blick“:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
 - **Briefing:** relevante Änderungen, Beobachtungspunkte und priorisierte Updates nach festen Regeln, „Was ist neu?“ für die letzten 24 Stunden, Nachrichtenticker und die offengelegte Berechnung der Bedrohungsstufe
 - **Meldungen:** CVEs, Sicherheitshinweise und Berichte mit Filtern für CVSS, EPSS, KEV, Patch-Status, Branche, Land und Watchlist, dazu Weltkarte mit drei Ebenen und Zeitregler. Der Zeitraum lässt sich auf **Heute**, **Gestern** oder einen einzelnen Tag stellen, auch per Klick in den Tagesverlauf
 - **Ransomware:** gebündelte Vorfälle nach Gruppe, Branche und Land mit Belegstatus, mit derselben Zeitraumauswahl
@@ -191,8 +206,8 @@ Oben auf der Seite **Lieferketten** steht eure eigene Liste. Lagebild meldet, we
 - **Eintragen:** einzeln mit „Lieferant hinzufügen“, per Klick auf der Karte eines öffentlichen Lieferanten oder als ganze Tabelle mit „Aus Excel einfügen“. Eine Spalte mit Firmennamen genügt. Vor dem Übernehmen zeigt eine Vorschau, was neu, geändert, ähnlich oder fehlerhaft ist. Leere Zellen löschen nichts. `.xlsx`-Dateien liest Lagebild nicht, die Zellen lassen sich aber direkt aus Excel einfügen.
 - **Zuordnen:** Lagebild schlägt passende Firmen aus den öffentlichen Vergaben vor, entscheidet aber nie selbst. Ohne Vorschlag beobachtet es Name und Webseite.
 - **Offene Meldungen** bleiben stehen, bis jemand „Geklärt“ oder „Falsche Firma“ wählt, auch wenn die Nachricht älter als 30 Tage ist. Kommt nach dem Klären etwas Neues, erscheint ein neuer Eintrag. Reine Behauptungen der Täter sind als solche gekennzeichnet.
-- **Keine Bewertung:** Es gibt bewusst keine Risikopunkte. „Keine offene Meldung“ heißt nicht, dass bei der Firma nichts war.
-- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank. Sie geht weder an die KI noch in Briefing, PDF, Vollbild oder Suchindex, und Lagebild fragt dafür nichts im Internet ab. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt.
+- **Abhängigkeit statt Risikonote:** Lagebild bewertet nicht, wie sicher eine Firma ist. Es zeigt, wie stark ihr von ihr abhängt, aus Wichtigkeit, Fernzugang, Datenzugriff und fehlendem Ersatz. „Keine offene Meldung“ heißt nicht, dass bei der Firma nichts war.
+- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank, und Lagebild fragt dafür nichts im Internet ab. Sie geht nicht in den Suchindex, das Security Briefing und dessen PDF. In den persönlichen Briefings, Berichten und Dashboards stehen betroffene Lieferanten dagegen mit Namen. An eine KI gehen sie nur, wenn ein Verwalter das Morgenbriefing für ein Modell im eigenen Netz freigibt. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt.
 - **Rechte:** Eintragen und klären darf jeder Angemeldete. Eine Tabelle einfügen, speichern oder die ganze Liste löschen darf nur ein Verwalter.
 
 ### Lieferketten
@@ -317,6 +332,8 @@ Die Stufe beschreibt die **weltweite Lage**. Sie ist ein gewichteter Mittelwert 
 
 Niedrig unter 30, Erhöht ab 30, Hoch ab 55, Kritisch ab 75. Fehlen aktuelle Daten für mehr als 30 % der Gewichtung oder der KEV-Katalog, lautet die Stufe „Unbekannt“. Die Schwellen sind gesetzt und nicht statistisch hergeleitet. Fällt eine Nachrichten- oder Ransomware-Quelle länger als drei Tage aus, zählt sie im Wochenvergleich in beiden Zeiträumen nicht mit, und die Anzeige weist darauf hin.
 
+Daneben gibt es die **eigene Bedrohungsstufe** nach eurem Risikoprofil, siehe [Risikoprofil und Bewertung](docs/BEWERTUNG.md). Sie verändert die weltweite Stufe nicht.
+
 Getrennt davon steht die **eigene Betroffenheit** aus Watchlist und Tenable, Regeln in `analysis.exposure`: „Sofort handeln“ bei nachweislich ausgenutzten Lücken in eigenen Produkten oder Systemen, „Prüfen“ bei möglichen oder kritischen Treffern und bei allem, was sich nicht prüfen ließ, etwa fehlenden Versionen oder einem Tenable-Abgleich, der älter als drei Tage ist. „Kein Treffer“ gilt nur für das, was hinterlegt oder gescannt ist.
 
 Berichte, die nur aus der deutschen Nachrichtensuche stammen, zählen erst mit, wenn sie 30 Tage lang gelaufen ist. Google liefert rückwirkend vor allem frische Meldungen, das sähe sonst wie eine Angriffswelle aus. Als Land zählt auch ein Ort oder der Sitz einer bekannten Firma in der Überschrift. Weil eine eigene Suche deutschsprachige Medien erfasst, erscheinen Deutschland, Österreich und die Schweiz häufiger. Das ist kein Vergleich der Gefährdung.
@@ -376,6 +393,7 @@ Wer Lagebild im Unternehmen einsetzt, sollte die Bedingungen von Ransomware.live
 - Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne zusätzliche Rechte.
 - Links auf Leak-Seiten, Magnet-Links und Screenshots werden beim Einlesen verworfen.
 - Abrufe enthalten keine Angaben zu eigenen Produkten. Die Watchlist verlässt den Rechner nur, wenn du sie für einen KI-Endpunkt freigibst.
+- Benachrichtigungen nach außen sind aus, bis ein Verwalter einen Kanal einrichtet. Ohne die Freigabe „Einzelheiten mitsenden“ nennen sie nur Anzahl und Stufe. Was wohin geht, steht unter [Datenschutz](docs/TECHNIK.md#datenschutz).
 
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
@@ -397,6 +415,10 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 ```
 
 Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript und den Start des Containers. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64 und veröffentlicht das Release.
+
+Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
+
+`tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` und das Register `widgets.json`.
 
 `app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole und ihre Farben) und `theme.js`. Bewegung steckt in `animateIn` (app.js) und im Abschnitt „Bewegung“ von `style.css`. Sie lässt sich im Dialog „Design“ abschalten und entfällt, wenn das System weniger Bewegung wünscht. Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
 

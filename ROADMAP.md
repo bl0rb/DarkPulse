@@ -1,10 +1,30 @@
-# Lagebild – Roadmap für Version 2.0
+# Lagebild – Roadmap
+
+## Personalisierte Threat Intelligence (2.1 bis 2.6)
+
+**Ziel** ist eine Antwort auf die Frage: Welche aktuellen Cyberbedrohungen betreffen uns tatsächlich, und was sollten wir heute dagegen unternehmen?
+
+- [x] **2.1 Dashboards** – Raster, Widgets, Katalog, Vorlagen, Vollbild mit Wechsel
+- [x] **2.2 Risikoprofil** – Gewichtungen, Vorlagen, weltweite und eigene Bedrohungsstufe
+- [x] **2.3 Relevanz** – Relevanz je Meldung, wichtige Namen, „Was betrifft uns wirklich?“, Branchenradar, Hinweise
+- [x] **2.4 Entwicklung** – Angreifergruppen, Verlauf, Abhängigkeiten von Lieferanten
+- [x] **2.5 Handeln** – Maßnahmen, persönliche Briefings, Berichte und Exporte
+- [x] **2.6 Feinschliff** – Leistung, Navigation, Prüfung, Dokumentation
+
+Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
+
+### Mögliche nächste Schritte
+
+- **Angriffstechniken** je Gruppe aus MITRE ATT&CK. Dafür braucht es eine weitere Quelle und die Prüfung ihrer Bedingungen.
+- **E-Mail und Teams** mit echten Gegenstellen erproben.
+
+## Version 2.0
 
 **Ziel** ist ein deutschsprachiger Überblick für die tägliche IT-Sicherheitsarbeit. Was ist seit dem letzten Abruf passiert? Welche unserer Produkte könnten betroffen sein? Welche Maßnahmen haben heute Priorität?
 
 Alle Punkte sind mit Version 2.0 umgesetzt (Stand 28.12.2026). Bedienung, Regeln und Quellenprüfung stehen in der [README](README.md).
 
-## Sechs Schwerpunkte für Version 2.0
+### Sechs Schwerpunkte für Version 2.0
 
 - [x] **Bedrohungsstufe (Threat Level)** – Eine animierte Anzeige von Grün bis Rot mit Textstufe und Begründung. Die wichtigsten Einflussfaktoren, die Gewichtung und der Datenstand sollen einsehbar sein. Bei unzureichenden Daten „Unbekannt“ anzeigen.
 - [x] **Persönliche Watchlist** – Hersteller, Produkte und optional eingesetzte Versionen lokal speichern. Passende Meldungen hervorheben und zwischen möglichen Treffern und bestätigter Betroffenheit unterscheiden.
@@ -13,7 +33,7 @@ Alle Punkte sind mit Version 2.0 umgesetzt (Stand 28.12.2026). Bedienung, Regeln
 - [x] **Deutsches Security Briefing** – Bei jeder Aktualisierung eine kurze Zusammenfassung mit relevanten Änderungen, betroffenen Produkten, priorisierten Updates und Beobachtungspunkten erstellen. Jede Empfehlung mit einer Quelle belegen.
 - [x] **Was ist neu?** – Neue und geänderte Meldungen seit dem letzten erfolgreichen Abruf je Quelle markieren. Beim ersten Abruf einen Vergleichsstand anlegen. Fehlgeschlagene Abrufe dürfen diesen Stand nicht überschreiben.
 
-## Watchlist und Tagesübersicht
+### Watchlist und Tagesübersicht
 
 Mögliche Einträge für die Watchlist sind Microsoft 365, Windows Server, Fortinet, Sophos, VMware, Cisco, Synology und Proxmox. Die tatsächliche Auswahl richtet sich nach der eigenen Umgebung.
 
@@ -28,9 +48,9 @@ Die Startseite soll für die Watchlist vier Kennzahlen zeigen.
 
 Ein Klick auf eine Kennzahl öffnet die zugrunde liegenden Treffer. Fehlende Versionsangaben bleiben sichtbar.
 
-## Weitere Ideen
+### Weitere Ideen
 
-### Visualisierung und Bedienung
+#### Visualisierung und Bedienung
 
 - [x] **Interaktive Weltkarte erweitern** – Zoom, Länderinformationen und zeitlichen Verlauf ergänzen. Ländernennungen in Überschriften, bestätigte Vorfallsorte und Herkunftsangaben getrennt darstellen.
 - [x] **Heatmap** – Veröffentlichungen je Tag und Kategorie farblich darstellen, mit exakten Zahlen beim Auswählen.
@@ -38,7 +58,7 @@ Ein Klick auf eine Kennzahl öffnet die zugrunde liegenden Treffer. Fehlende Ver
 - [x] **Vollbildmodus** – Eine gut lesbare Ansicht für den Büromonitor mit prominentem Datenstand anbieten.
 - [x] **Zeitregler** – Die Entwicklung innerhalb der letzten 30 Tage auf Karte und Diagrammen synchron anzeigen.
 
-### Auswertung und Berichte
+#### Auswertung und Berichte
 
 - [x] **Hersteller-Ranking** – Hersteller nach Zahl kritischer CVEs auflisten. Die Anzahl allein erlaubt keine Aussage über die Sicherheit eines Herstellers.
 - [x] **Zero-Day-Tracker** – Dokumentierte Zero-Day-Fälle mit Beleg, Veröffentlichungsdatum und verfügbarem Patch anzeigen.
@@ -46,7 +66,7 @@ Ein Klick auf eine Kennzahl öffnet die zugrunde liegenden Treffer. Fehlende Ver
 - [x] **Patch-Status** – Betroffene Versionen, verfügbare Updates und Übergangsmaßnahmen mit Herstellerhinweisen verknüpfen.
 - [x] **PDF-Export** – Das tägliche Briefing als Kurzfassung für die Geschäftsführung und als technische Übersicht für die IT-Leitung exportieren.
 
-## Zusätzliche Datenquellen prüfen
+### Zusätzliche Datenquellen prüfen
 
 | Quelle | Geplanter Nutzen |
 | --- | --- |
@@ -62,7 +82,7 @@ Ein Klick auf eine Kennzahl öffnet die zugrunde liegenden Treffer. Fehlende Ver
 
 Vor der Anbindung je Quelle Zugriff, Nutzungsbedingungen, Aktualisierungsrhythmus und Datenqualität prüfen.
 
-## Leitplanken
+### Leitplanken
 
 - Lokal auf dem Mac laufen und die Watchlist lokal speichern.
 - Das dunkle, an Cloudflare Radar orientierte Design mit einheitlichen Bedienelementen beibehalten.
@@ -70,7 +90,7 @@ Vor der Anbindung je Quelle Zugriff, Nutzungsbedingungen, Aktualisierungsrhythmu
 - Das Zeitfenster auf höchstens 30 Tage begrenzen. Die Filter für 7, 14 und 30 Tage beibehalten.
 - Artikel, Vorfälle und CVEs getrennt zählen. Unsichere Zuordnungen und fehlende Daten kenntlich machen.
 
-## Empfohlene Reihenfolge
+### Empfohlene Reihenfolge
 
 1. Watchlist und Vergleich mit dem letzten Abruf umsetzen.
 2. EPSS ergänzen und die Regeln für die Bedrohungsstufe anhand von Beispielen prüfen.

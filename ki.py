@@ -13,7 +13,7 @@ import datenbank
 import sources
 
 NAME = 'ki'
-DEFAULTS = dict(enabled=False, url='', model='', key='', watch=False)
+DEFAULTS = dict(enabled=False, url='', model='', key='', watch=False, personal=False)
 MAX_ANSWER = 2000000
 MAX_TEXT = 1800
 SYSTEM = """Du schreibst für ein deutschsprachiges Dashboard zur IT-Sicherheit kurze Zusammenfassungen für IT-Fachleute.
@@ -56,7 +56,10 @@ def is_local(host):
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
+        if re.fullmatch(r'\d+|0x[0-9a-f]*', host.lower()):
+            return False  # „134744072“ ist die öffentliche Adresse 8.8.8.8 in anderer Schreibweise.
         return '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.lan', '.home.arpa'))
+    address = getattr(address, 'ipv4_mapped', None) or address
     return address.is_loopback or address.is_private and not address.is_link_local
 
 
@@ -104,6 +107,12 @@ def update(old, data):
     if old['key'] and not data.get('key', '').strip() and origin(old['url']) != origin(new['url']):
         # Sonst bekäme ein anderer Anbieter den alten Schlüssel zu sehen.
         raise ValueError('Die Adresse gehört zu einem anderen Server. Bitte den Schlüssel neu eingeben oder löschen')
+    if type(data.get('personal', False)) is not bool:
+        raise ValueError('Ungültige Eingabe')
+    new['personal'] = data.get('personal', False)
+    if new['personal'] and not (new['url'] and is_local(urlsplit(new['url']).hostname)):
+        # Eigene Risiken, Lieferanten und Systeme verlassen das eigene Netz nie.
+        raise ValueError('Persönliche Briefings sind nur mit einem Modell im eigenen Netz möglich')
     if new['enabled'] and not (new['url'] and new['model']):
         raise ValueError('Zum Einschalten werden Adresse und Modell gebraucht')
     return new

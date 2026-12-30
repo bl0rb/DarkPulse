@@ -32,9 +32,12 @@ import lieferanten
 import ki
 import konto
 import pdf
+import profil
+import regeln
 import sources
 import sprache
 import suche
+import tafeln
 import tenable
 import wichtig
 
@@ -2369,7 +2372,7 @@ class OwnTest(Base):
         self.assertEqual((self.rows()['Musterwerke GmbH']['links'][0]['key'], self.rows()['Musterwerke GmbH']['matched']), (None, False))
 
     def test_stays_here(self):
-        """Weder KI noch Briefing, PDF, Übersicht oder Suchindex erfahren etwas über die eigene Liste."""
+        """Weder KI noch Security Briefing, dessen PDF oder der Suchindex erfahren etwas über die eigene Liste."""
         self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke Nord GmbH']))
         self.add('Geheimlieferant Süd GmbH', domain='geheim-sued.example', contact='Geheimkontakt Qzwxy', service='Geheimdienst')
         self.report('Cyberangriff auf Geheimlieferant Süd')
@@ -2381,7 +2384,10 @@ class OwnTest(Base):
         app.evaluate()
         app.index_run()
         secret = re.compile(rb'geheim', re.I)
-        for data in (json.dumps(app.ai_facts(True)), json.dumps(app.overview({})), str(self.sql('SELECT data FROM briefings')), *(app.report_pdf(dict(kind=k)) for k in ('leitung', 'technik'))):
+        # Nur „mine“ nennt die Lieferanten: Die eigene Stufe zeigt, worauf sie beruht. Das bleibt in der Oberfläche.
+        shown = app.overview({})
+        self.assertIn('Geheimlieferant', json.dumps(shown.pop('mine')))
+        for data in (json.dumps(app.ai_facts(True)), json.dumps(shown), str(self.sql('SELECT data FROM briefings')), *(app.report_pdf(dict(kind=k)) for k in ('leitung', 'technik'))):
             self.assertIsNone(secret.search(data if isinstance(data, bytes) else data.encode()))
         self.assertEqual(app.suche.search(app.index_file(), 'geheimlieferant')['total'], 0)
         found = app.search({'q': 'geheimdienst'})
@@ -3233,7 +3239,7 @@ class LayoutTest(unittest.TestCase):
 
 class LanguageTest(unittest.TestCase):
     # Namen und technische Wörter, die im Englischen gleich bleiben oder nie auf der Seite stehen
-    SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News'}
+    SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News', 'Microsoft Teams'}
     GERMAN = re.compile(r'[äöüßÄÖÜ]|\b(und|oder|der|die|das|den|dem|ist|sind|nicht|von|vom|mit|aus|bei|zum|zur|für|auf|keine?n?|noch|nur|wird|werden|seit|bis|als|eine?[nmr]?|alle|laut)\b|^[A-ZÄÖÜ][a-zäöüß]{3,}', re.M)
 
     def missing(self, texts):
@@ -3247,7 +3253,10 @@ class LanguageTest(unittest.TestCase):
             page = (app.ROOT / name).read_text(encoding='utf-8').split('<body')[1]
             page = re.sub(r'<select class="langSelect".*?</select>', '', page, flags=re.S)
             self.assertEqual(self.missing(html.unescape(a or b) for a, b in re.findall(r'>([^<]+)<|(?:placeholder|aria-label|title|alt)="([^"]+)"', page)), [], name)
-        for name in ('app.js', 'login.js'):
+        self.assertEqual(self.missing(t for w in tafeln.WIDGETS.values() for t in (w['name'], w['text'], w['gruppe'])), [], 'widgets.json')
+        self.assertEqual(self.missing(t for name, text, _ in tafeln.TEMPLATES.values() for t in (name, text)), [], 'Vorlagen')
+        self.assertEqual(self.missing([*profil.BRANCH_NAMES, *profil.KINDS, *profil.STEPS, *(t[k] for t in profil.templates() for k in ('name', 'text')), *(v[0] for v in regeln.FIELDS.values()), *(t['name'] for t in regeln.templates()), *(n for f in regeln.FIELDS.values() if f[1] == 'wahl' for n in f[2].values())]), [], 'Auswahllisten')
+        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js'):
             lines = [l for l in (app.ROOT / name).read_text(encoding='utf-8').split('\n') if not l.lstrip().startswith('//') and "mailto:" not in l]
             code = re.sub(r'const SUGGEST=\{.*?\n\}', '', '\n'.join(lines), flags=re.S)
             # Nur Texte mit Leerzeichen oder Umlaut, einzelne Wörter sind im Programm oft Schlüssel.

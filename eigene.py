@@ -81,6 +81,31 @@ def check(data):
     return name, dict(fields, domain=domain(data.get('domain')), until=until(data.get('until')))
 
 
+def dependency(fields):
+    """Wie abhängig sind wir von diesem Lieferanten? (Punkte bis 100, Gründe, Lücken). Unbekanntes zählt mit der Hälfte, nie mit null."""
+    parts, gaps = [], []
+
+    def add(field, points, text, missing):
+        if field:
+            parts.append((points, text))
+        else:
+            gaps.append(missing)
+
+    weight = {'hoch': (40, 'Wichtigkeit hoch'), 'mittel': (24, 'Wichtigkeit mittel'), 'gering': (10, 'Wichtigkeit gering')}.get(fields['weight'], (30, ''))
+    access = {'dauernd': (20, 'Dauernder Fernzugang'), 'anfrage': (10, 'Fernzugang auf Anfrage'), 'keiner': (0, '')}.get(fields['access'], (10, ''))
+    secret = {'ja': (20, 'Zugriff auf vertrauliche Daten'), 'nein': (0, '')}.get(fields['data'], (10, ''))
+    add(fields['weight'], *weight, 'Wichtigkeit nicht angegeben')
+    add(fields['access'], *access, 'Fernzugang nicht angegeben')
+    add(fields['data'], *secret, 'Umgang mit vertraulichen Daten nicht angegeben')
+    if fields['instead']:
+        parts.append((0, ''))
+        spare = 0
+    else:
+        spare = 20
+        parts.append((20, 'Kein Ersatz hinterlegt'))
+    return weight[0]+access[0]+secret[0]+spare, [text for _, text in sorted(parts, key=lambda p: -p[0]) if text], gaps
+
+
 # --- Tabellen -------------------------------------------------------------
 
 RISKY = re.compile(r"'*[=+\-@\t\r＝＋－＠]")
@@ -107,6 +132,15 @@ def export(rows):
     table = csv.writer(out, delimiter=';', quoting=csv.QUOTE_ALL, lineterminator='\r\n')
     table.writerow(COLUMNS)
     table.writerows([safe(shown(k, r.get(k, ''))) for k in KEYS] for r in rows)
+    return ('\ufeff' + out.getvalue()).encode()
+
+
+def sheet(head, rows):
+    """Beliebige Tabelle als CSV-Datei für Excel."""
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=';', quoting=csv.QUOTE_ALL, lineterminator='\r\n')
+    writer.writerow(head)
+    writer.writerows([safe('' if v is None else str(v)) for v in r] for r in rows)
     return ('\ufeff' + out.getvalue()).encode()
 
 

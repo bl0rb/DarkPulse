@@ -6,7 +6,7 @@ from pathlib import Path
 
 MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
 HOLES = {'{n}': '(\\d+(?:[.,]\\d+)*(?:[ \u00a0]?%)?|–)', '{=}': '(.+?)', '{}': '(.+?)', '{v}': r'((?:[^\s;]*\d[^\s;]*|[A-Z][^\s;]*(?= [^;]*\d))(?: [^a-zäöüß\s;][^\s;]*){0,8})',
-         '{d}': r'((?:\d\d\.\d\d\.(?:\d{4})?|\d\d? [A-Z][a-z]{2,3}(?: \d{4})?)(?:, \d\d:\d\d(?: Uhr)?)?(?: UTC)?|\d\d:\d\d(?: Uhr)?(?: UTC)?|–|noch nie|never)'}
+         '{d}': r'((?:\d\d\.\d\d\.(?:\d{4})?|\d\d? (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?)(?:, \d\d:\d\d(?: Uhr)?)?(?: UTC)?|\d\d:\d\d(?: Uhr)?(?: UTC)?|–|noch nie|never)'}
 
 
 def local_number(value):
