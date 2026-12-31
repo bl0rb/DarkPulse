@@ -29,6 +29,8 @@ async function groupPage(){
  try{const d=await get('/akteure',G.id?{id:G.id}:{q:G.q});if(token!==G.seq||page!=='gruppen')return;G.data=d;G.id?groupDraw(d):groupList(d)}
  catch(e){if(token!==G.seq)return;if(G.id){G.id='';$('grInfo').words=e.message;groupPage()}else fail(e)}
 }
+// Ohne die Seite der Gruppen bleibt der Name reiner Text, statt ein Knopf ohne Wirkung zu sein.
+const groupPick=()=>isFeatureEnabled('threatActors')?groupOpen:undefined
 const groupOpen=id=>{G.id=id;if(page==='gruppen')groupPage().then(()=>$('pageTitle').focus({preventScroll:true}));else location.hash='#gruppen'}
 const groupSave=async(change,field)=>{try{await post('/akteure/merken',change);if(field)field.value='';pool=new Map();await groupPage()}catch(e){$('grInfo').words=e.message}}
 const watchButton=a=>h('button',{type:'button',data:{key:'beobachten '+a.key},'aria-pressed':String(a.watched),'aria-label':(a.watched?'Nicht mehr beobachten: ':'Beobachten: ')+a.name,onclick:()=>groupSave({key:a.key,watched:!a.watched}),text:a.watched?'★ Beobachtet':'☆ Beobachten'})
@@ -43,7 +45,7 @@ function groupDraw(a){
  fill('grBody',h('p',null,h('button',{type:'button',data:{key:'zurueck'},onclick:()=>{G.id='';groupPage()},text:'← Alle Gruppen'})),
   h('article',{cls:'panel pad'},h('div',{cls:'flex'},h('h2',null,raw(a.name)),h('span',{cls:'right'},watchButton(a))),
    h('p',{cls:'warning',text:'Zuordnungen stammen von Leak-Seiten und Presseberichten. Ob eine Gruppe wirklich verantwortlich ist, ist damit nicht bewiesen.'}),
-   h('div',{cls:'flex'},big(a.total,a.total===1?'Vorfall':'Vorfälle'),shares([['bestätigt',a.states.bestaetigt||0,'#ff6b66'],['berichtet',a.states.berichtet||0,'#6fb1ff'],['nur behauptet',a.states.behauptet||0,'#ffb84d']])),
+   h('div',{cls:'flex'},big(a.total,a.total===1?'Vorfall':'Vorfälle'),shares([['bestätigt',a.states.bestaetigt||0,'var(--critical)'],['berichtet',a.states.berichtet||0,'var(--info)'],['nur behauptet',a.states.behauptet||0,'var(--serious)']])),
    h('dl',{cls:'facts'},[['Schreibweisen in den Quellen',a.names.join(', ')],['Eigene Zuordnung',a.aliases.length?a.aliases.join(', '):''],['Erster Vorfall im Archiv',date(a.first)],['Letzter Vorfall',date(a.last)],['Persönliche Relevanz',a.current?'höchstens '+a.relevance+' von 100, '+num(a.relevant)+' von '+num(a.current)+' aktuellen Vorfällen ab 60':'Keine aktuellen Vorfälle']].filter(f=>f[1]).map(([k,v])=>h('div',null,h('dt',{text:k}),h('dd',{text:v}))))),
   h('article',{cls:'panel pad'},h('h2',{text:'Aktivität'}),chart,note('Daten vom '+date(a.since)+' bis '+date(a.end)+'.')),
   h('div',{cls:'columns'},h('article',{cls:'panel pad'},h('h2',{text:'Betroffene Branchen'}),barBox(rows(a.sectors))),h('article',{cls:'panel pad'},h('h2',{text:'Betroffene Länder'}),barBox(a.countries.map(([c,n])=>[flagged(c),n])))),
@@ -60,9 +62,9 @@ const dependencyBox=(d,most)=>d.total?[h('div',{cls:'figures'},[['Lieferanten',d
 async function dependencyPanel(){try{const d=await shared('/abhaengigkeiten');if(page==='lieferketten')fill('depRows',dependencyBox(d,20))}catch(e){fill('depRows',h('p',{cls:'errorText',text:e.message}))}}
 
 Object.assign(VIEWS,{
- risikoverlauf:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne});return d.course.length?[h('div',{cls:'figures'},[['offen',d.open.length],['neu in 7 Tagen',d.fresh],['beendet',d.gone.length]].map(([n,v])=>h('div',null,h('strong',{text:num(v)}),h('span',{text:n})))),d.open.length?lines(d.open.slice(0,o.anzahl).map(riskLine)):null,h('a',{href:'#verlauf',text:'Verlauf öffnen'})]:none('Der Verlauf beginnt mit dem ersten Abruf in dieser Version.')},
+ risikoverlauf:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne});return d.course.length?[h('div',{cls:'figures'},[['offen',d.open.length],['neu in 7 Tagen',d.fresh],['beendet',d.gone.length]].map(([n,v])=>h('div',null,h('strong',{text:num(v)}),h('span',{text:n})))),d.open.length?lines(d.open.slice(0,o.anzahl).map(riskLine)):null,pageLink('verlauf','Verlauf öffnen')]:none('Der Verlauf beginnt mit dem ersten Abruf in dieser Version.')},
  behoben:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne}),fixed=d.gone.filter(r=>r.reason==='behoben'||r.reason==='geklaert');return fixed.length?lines(fixed.slice(0,o.anzahl).map(goneLine)):none('Im Zeitraum ist kein Risiko nachweislich behoben. Was nur aus dem Datenbestand fiel oder was Tenable nicht mehr meldet, zählt hier nicht.')},
- beobachtet:async({o})=>{const d=await shared('/akteure'),list=d.rows.filter(a=>a.watched);return list.length?lines(list.slice(0,o.anzahl).map(a=>[h('button',{type:'button',cls:'linkish',onclick:()=>groupOpen(a.key)},raw(a.name)),h('small',{text:plural(a.month,'Vorfall','Vorfälle')+' in 30 Tagen · zuletzt '+date(a.last)})])):[none('Noch keine Gruppe beobachtet.'),h('a',{href:'#gruppen',text:'Gruppen ansehen'})]},
+ beobachtet:async({o})=>{const d=await shared('/akteure'),list=d.rows.filter(a=>a.watched);return list.length?lines(list.slice(0,o.anzahl).map(a=>[h('button',{type:'button',cls:'linkish',onclick:()=>groupOpen(a.key)},raw(a.name)),h('small',{text:plural(a.month,'Vorfall','Vorfälle')+' in 30 Tagen · zuletzt '+date(a.last)})])):[none('Noch keine Gruppe beobachtet.'),pageLink('gruppen','Gruppen ansehen')]},
  abhaengig:async({o})=>dependencyBox(await shared('/abhaengigkeiten'),o.anzahl)
 })
 function bindCourse(){

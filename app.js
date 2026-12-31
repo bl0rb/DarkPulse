@@ -19,7 +19,7 @@ function build(el,props,children){
   else if(k==='data')Object.assign(el.dataset,v)
   else el.setAttribute(k==='cls'?'class':k,v===true?'':SPOKEN.includes(k)?T(v):v)
  }
- el.append(...children.flat(3).filter(c=>c!=null&&c!==false&&c!=='').map(T))
+ el.append(...children.flat(Infinity).filter(c=>c!=null&&c!==false&&c!=='').map(T))
  return el
 }
 const h=(tag,props,...children)=>build(document.createElement(tag),props,children)
@@ -34,7 +34,7 @@ function fill(target,...children){
  const open=[...el.querySelectorAll('details')].map(d=>d.open),scrolled=[...el.querySelectorAll('.scroll')].map(s=>[s.scrollLeft,s.scrollTop])
  // Angefangenes in leeren Feldern bleibt stehen. Vorgegebene Werte kommen immer aus den Daten.
  const started=[...el.querySelectorAll('input[data-key]:not([type=checkbox])')].filter(i=>i.value&&!i.defaultValue)
- el.replaceChildren(...children.flat(3).filter(c=>c!=null&&c!==false&&c!=='').map(T))
+ el.replaceChildren(...children.flat(Infinity).filter(c=>c!=null&&c!==false&&c!=='').map(T))
  for(const i of started){const next=el.querySelector('input[data-key="'+CSS.escape(i.dataset.key)+'"]');if(next&&!next.defaultValue)next.value=i.value}
  const now=el.querySelectorAll('details')
  if(now.length===open.length)now.forEach((d,i)=>{d.open=open[i]})
@@ -48,12 +48,10 @@ function fill(target,...children){
 // --- Bewegung -------------------------------------------------------------
 // Ein Schalter für alles: Wer Bewegung anhält oder sie im System reduziert hat, sieht sofort den Endzustand.
 const calm=matchMedia('(prefers-reduced-motion:reduce)')
-let still=localStorage.getItem('bewegung')==='aus'
-const moving=()=>!still&&!calm.matches&&!document.hidden
-function setStill(value){
- still=value;localStorage.setItem('bewegung',value?'aus':'');document.documentElement.classList.toggle('still',value)
-}
-setStill(still)
+// Die neuen Designs bewegen nur, was eine Funktion hat, und das steht in style.css. Einblenden und Hochzählen gehören zu den älteren.
+let still=look.bewegung==='aus'
+const moving=()=>isClassic()&&!still&&!calm.matches&&!document.hidden
+function setStill(value){still=value;setLook({bewegung:value?'aus':'dezent'})}
 const EASE='cubic-bezier(.2,.8,.25,1)',COUNT=2400 // Millisekunden, die eine Zahl zum Hochlaufen braucht
 // Was erst beim Scrollen ins Bild kommt, läuft dann ein.
 const later=new IntersectionObserver(list=>{for(const {isIntersecting,target} of list)if(isIntersecting){
@@ -117,7 +115,7 @@ function fresh(el,key,state){
  el.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')markRead(el)});el.addEventListener('focusin',()=>markRead(el));el.addEventListener('click',()=>markRead(el))
  return el
 }
-const badges=r=>h('span',{cls:'tags'},r.hosts?tag('Auf '+plural(r.hosts,'eigenem System','eigenen Systemen'),'red'):null,r.state==='changed'?tag('Geändert'):null,WATCH[r.watch]?tag(...WATCH[r.watch]):null,relevanceTag(r.relevance),nameTags([...new Set([...(r.relevance?.names||[]),...(r.named||[])])]))
+const badges=r=>h('span',{cls:'tags'},r.hosts&&isFeatureEnabled('tenable')?tag('Auf '+plural(r.hosts,'eigenem System','eigenen Systemen'),'red'):null,r.state==='changed'?tag('Geändert'):null,WATCH[r.watch]&&isFeatureEnabled('watchlist')?tag(...WATCH[r.watch]):null,relevanceTag(r.relevance),nameTags([...new Set([...(r.relevance?.names||[]),...(r.named||[])])]))
 const table=(heads,rows)=>h('div',{cls:'scroll'},h('table',null,h('thead',null,h('tr',null,heads.map(t=>h('th',{scope:'col',text:t})))),h('tbody',null,rows.map(r=>h('tr',null,r.map(c=>h('td',null,c)))))))
 
 // Zahlentabelle zu einem Diagramm: jüngste Zeile zuerst, bei mehreren Reihen mit Summe, der Balken zeigt die Anteile in den Farben des Diagramms.
@@ -169,7 +167,7 @@ async function post(path,data={}){
  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
  const body=await res.json().catch(()=>({}))
  if(res.status===401)signedOut()
- if(!res.ok)throw Object.assign(Error(body.error||'Serverfehler '+res.status),{status:res.status})
+ if(!res.ok)throw Object.assign(Error(body.error||'Serverfehler '+res.status),{status:res.status,data:body})
  return body
 }
 let broken='',heard=Date.now() // Grund der letzten Störung und Zeitpunkt der letzten Antwort
@@ -207,6 +205,8 @@ function attackSet(change){
  loadAttacks()
 }
 async function loadAttacks(){
+ if(!isFeatureEnabled(A.layer==='vorfall'?'ransomware':'news'))A.layer=A.layer==='vorfall'?'bericht':'vorfall'
+ if(!isFeatureEnabled(A.layer==='vorfall'?'ransomware':'news'))return
  const token=++aSeq,want={...A},inc=want.layer==='vorfall',time=want.day?{day:want.day}:{days:want.days}
  try{
   const d=await get(inc?'/ransomware':'/data',inc?{...time,country:want.country,group:want.group,sector:want.sector}:{...time,filter:'news',country:want.country,topic:want.topic||'!Analyse',sector:want.sector})
@@ -223,16 +223,17 @@ function drawAttacks(){
  if(!aData||page!=='uebersicht')return
  hideTip()
  const d=aData,S=aShown,inc=S.layer==='vorfall',unit=inc?'Vorfälle':'Berichte'
+ const layers=A_LAYERS.filter(([v])=>isFeatureEnabled(v==='vorfall'?'ransomware':'news'))
  const segment=(id,list,key)=>fill(id,list.map(([v,t])=>h('button',{type:'button',data:{key:key+v},'aria-pressed':String(S[key]===v&&!(key==='days'&&S.day)),onclick:()=>{Object.assign(A,key==='layer'?{layer:v,group:'',topic:''}:{days:v,day:''});loadAttacks()},text:t})))
- segment('aLayer',A_LAYERS,'layer');segment('aDays',[['7','7 Tage'],['14','14 Tage'],['30','30 Tage']],'days')
+ segment('aLayer',layers.length>1?layers:[],'layer');segment('aDays',[['7','7 Tage'],['14','14 Tage'],['30','30 Tage']],'days')
  const chosen=[['country',S.country&&flagged(S.country)],['day',S.day&&date(S.day)],['group',S.group],['topic',S.topic],['sector',S.sector]].filter(c=>c[1])
  $('aTitle').words=chosen.length?(inc?'Vorfälle: ':'Berichte: ')+chosen.map(c=>c[1]).join(' · '):'Angriffe weltweit'
  const reported=inc?d.total-(d.statuses.behauptet||0):0
  $('aInfo').words=!d.total?'In dieser Auswahl ist nichts gemeldet.':inc?plural(d.total,'Vorfall','Vorfälle')+', '+num(reported)+' belegt, der Rest nur von Tätern behauptet':plural(d.total,'Pressebericht','Presseberichte')
  fill('aPath',h('button',{type:'button',cls:'linkish',data:{key:'welt'},disabled:!chosen.length,onclick:()=>{Object.assign(A,{country:'',day:'',group:'',sector:'',topic:''});loadAttacks();$('aTitle').focus({preventScroll:true})},text:'Welt'}),
   chosen.length?chosen.map(([key,text])=>[h('span',{'aria-hidden':'true',text:'›'}),h('button',{type:'button',cls:'chip',data:{key:'weg '+key},'aria-label':'Auswahl aufheben: '+text,onclick:()=>attackSet({[key]:S[key]})},text,h('span',{'aria-hidden':'true',text:' ✕'}))]):h('span',{cls:'caption',text:'Land oder Säule wählen, um einzusteigen'}))
- const color=inc?'#9887ef':'var(--mention)',pick=code=>attackSet({country:code})
- worldMap('aMap',{locations:d.around,color,selected:S.country,unit,focus:S.country,pick})
+ const color=inc?'var(--t-violet)':'var(--mention)',pick=code=>attackSet({country:code})
+ if(isFeatureEnabled('worldMap'))worldMap('aMap',{locations:d.around,color,selected:S.country,unit,focus:S.country,pick})
  ranking('aRank',d.around,S.country,pick)
  $('aRankTitle').words=unit+' nach Land'
  $('aMapInfo').words=(inc?'Sitz der Organisation, soweit bekannt':'Land, Ort oder bekannte Firma in der Überschrift, kein Nachweis des Angriffsorts')+' · '+plural(Object.keys(d.around).length,'Land','Länder')
@@ -298,7 +299,7 @@ function gauge(t,drivers,name='Bedrohungsstufe'){
  return h('div',{cls:'gauge'},
   svg('svg',{viewBox:'0 0 220 134',role:'img','aria-label':T(name)+' '+T(t.level)+(t.score==null?'':', '+t.score+' von 100 Punkten')},arcs,needle,
    svg('text',{x:8,y:130,fill:'var(--muted)','font-size':11},'Niedrig'),svg('text',{x:212,y:130,fill:'var(--muted)','font-size':11,'text-anchor':'end'},'Kritisch')),
-  h('div',null,h('div',{cls:'level'},t.step?['●','▲','▲','■'][t.step-1]+' '+t.level:'? '+t.level,' ',t.score==null?null:h('small',{cls:'caption',text:t.score+' / 100'})),
+  h('div',null,h('div',{cls:'level'},t.step?[h('i',{'aria-hidden':'true',style:'color:var('+LEVELS[t.step-1][1]+')',text:['●','▲','▲','■'][t.step-1]}),T(t.level)]:'? '+t.level,' ',t.score==null?null:h('small',{cls:'caption',text:t.score+' / 100'})),
    // Auf der Startseite zeigen Balken, was die Stufe treibt, statt eines Satzes.
    drivers?h('div',{cls:'drivers'},t.factors.filter(f=>f.share).sort((a,b)=>b.share-a.share).slice(0,3).map(f=>h('div',{title:f.value},h('span',{text:f.name}),h('div',{cls:'track'},h('div',{style:'width:'+Math.min(100,f.score)+'%'}))))):h('p',{text:t.reason}),
    t.partial?tag('Eine Quelle fällt aus','orange'):null,drivers&&t.coverage>=100?null:tag('Datenabdeckung '+t.coverage+' %',t.coverage<100?'orange':tone&&'plain')))
@@ -312,50 +313,69 @@ function threatDetails(t,created){
   h('p',{cls:'caption',text:'Stufen: Niedrig unter 30, Erhöht ab 30, Hoch ab 55, Kritisch ab 75 Punkten. Fehlende Faktoren werden nicht geschätzt, die übrigen Gewichte zählen entsprechend mehr. Unter 70 % Abdeckung oder ohne aktuellen KEV-Katalog lautet die Stufe „Unbekannt“. Die Stufe beschreibt die weltweite Lage, eigene Produkte und Systeme stehen getrennt unter „Eigene Betroffenheit“. Die Anzeige ist eine Orientierung, keine amtliche Einstufung. Letzte Auswertung: '+stamp(created)}))
 }
 
-// --- Design ---------------------------------------------------------------
-function applyTheme(name){$('logo').src='/icons/'+setTheme(name)+'.svg'}
-function designs(){
- dialog('Design wählen',h('div',{cls:'designs'},Object.entries(THEMES).map(([key,[name,info]])=>h('button',{type:'button',data:{key},'aria-pressed':String(currentTheme()===key),onclick:()=>{
-  applyTheme(key);localStorage.setItem('theme',key)
-  for(const b of document.querySelectorAll('.designs button'))b.setAttribute('aria-pressed',String(b.dataset.key===key))
- }},h('img',{src:'/icons/'+key+'.svg',alt:''}),h('b',{text:name}),h('small',{text:info})))),h('p',{cls:'caption',text:'Icon, Farben und Formen wechseln sofort. Die Auswahl gilt für diesen Browser.'}),
-  calm.matches?null:h('label',{cls:'check'},h('input',{type:'checkbox',checked:!still,onchange:e=>{setStill(!e.target.checked);if(page==='lieferketten')drawChain()}}),'Animationen zeigen'))
+// --- Aussehen --------------------------------------------------------------
+// Sofort sichtbar, danach beim Konto gespeichert.
+function setLook(change){
+ applyLook(change);still=look.bewegung==='aus'
+ for(const key of ['theme','bewegung'])localStorage.removeItem?.(key)
+ SET.aussehen={...SET.aussehen,...change};tellTheme();recolor()
+ return sendSettings('speichern',{aussehen:change}).catch(()=>false)
 }
-$('design').onclick=designs
-applyTheme(currentTheme())
+// Diagramme messen ihre Schrift beim Zeichnen. Nach einer neuen Dichte entstehen sie noch einmal.
+const recolor=()=>{resized();if(page==='meldungen')drawTrend();if(page==='ransomware')drawRansom()}
+const tellTheme=()=>tellApp({hell:shownTheme()==='paper',system:look.thema==='system'})
 // Andere offene Fenster ziehen mit.
-addEventListener('storage',e=>{if(e.key==='theme')applyTheme(e.newValue)})
+addEventListener('storage',e=>{if(e.key==='aussehen'&&e.newValue){applyLook(parsed(e.newValue));still=look.bewegung==='aus'}})
 
 // --- Seiten ---------------------------------------------------------------
-const PAGES={uebersicht:'Lage auf einen Blick',risikoprofil:'Risikoprofil',radar:'Branchenradar',hinweise:'Hinweise',massnahmen:'Maßnahmen',gruppen:'Angreifergruppen',verlauf:'Verlauf',briefing:'Briefing',meldungen:'Meldungen',ransomware:'Ransomware-Radar',auswertung:'Auswertung',lieferketten:'Lieferketten',watchlist:'Watchlist',tenable:'Eigene Systeme',ki:'KI-Zusammenfassungen',quellen:'Datenquellen',zugang:'Zugang',suche:'Suche'}
-let page='',world={},state=null,stale=false,finished=null,seen=null,poll
+const PAGES={uebersicht:'Lage auf einen Blick',risikoprofil:'Risikoprofil',radar:'Branchenradar',hinweise:'Hinweise',massnahmen:'Maßnahmen',gruppen:'Angreifergruppen',verlauf:'Verlauf',briefing:'Briefing',meldungen:'Meldungen',ransomware:'Ransomware-Radar',auswertung:'Auswertung',lieferketten:'Lieferketten',watchlist:'Watchlist',tenable:'Eigene Systeme',ki:'KI-Zusammenfassungen',quellen:'Datenquellen',zugang:'Zugang',suche:'Suche',einstellungen:'Einstellungen'}
+let page='',P_OFF='',world={},state=null,stale=false,finished=null,seen=null,poll
 // Alte und neue Seite blenden ineinander, sofern der Browser das kann.
+// Adresse -> [Seite, Teil]. Die früheren Seiten der Einrichtung stehen jetzt in den Einstellungen, ihre Adressen gelten weiter.
+const MOVED={ki:'ki',zugang:'sicherheit',quellen:'datenquellen'}
+function target(){
+ const [name,part='']=location.hash.slice(1).split('/')
+ if(Object.hasOwn(MOVED,name))return ['einstellungen',MOVED[name]]
+ const known=name&&Object.hasOwn(PAGES,name)?name:homePage()
+ return [pageEnabled(known)?known:'aus',part,known]
+}
 function route(focus){
- const next=location.hash.slice(1),change=(next in PAGES?next:'uebersicht')!==page
+ const change=target()[0]!==page
  if(change&&page&&focus===true&&moving()&&document.startViewTransition){
   const t=document.startViewTransition(()=>showPage(focus));t.ready.catch(()=>{});t.finished.catch(()=>{})
  }else showPage(focus)
 }
 function showPage(focus){
- const next=location.hash.slice(1)
- const known=next in PAGES?next:'uebersicht'
- const moved=known!==page
- page=known
+ const [known,part,wanted]=target(),moved=known!==page||known==='aus'&&P_OFF!==wanted
+ page=known;P_OFF=known==='aus'?wanted:''
+ if(moved)hideTip()
  if(page!=='uebersicht')leaveBoards()
- for(const p in PAGES)$('page-'+p).hidden=p!==page
- for(const a of document.querySelectorAll('.links a'))a.hash==='#'+page?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')
- navGroups()
- $('pageTitle').words=PAGES[page]
- document.title=T(PAGES[page])+' · Lagebild'
+ if(moved&&!taskDirty())closeTask(true)
+ for(const p of [...PAGE_IDS,'aus'])$('page-'+p).hidden=p!==page
+ const title=page==='aus'?pageName(P_OFF):page==='meldungen'||page==='einstellungen'||page==='tenable'?pageName(page)||PAGES[page]:PAGES[page]
+ $('pageTitle').words=title
+ document.title=T(title)+' · DarkPulse'
+ drawSide()
+ if(page==='einstellungen')settingsPart(part,moved)
+ if(page==='aus')offPage(P_OFF)
  if(moved&&page!=='suche')clearTimeout(qWait)
  if(moved)animateIn($('page-'+page))
  if(moved&&focus===true){scrollTo(0,0);if(document.activeElement!==$('qInput'))$('pageTitle').focus({preventScroll:true})} // Wer gerade sucht, tippt weiter.
  if(page==='meldungen')load(true)
  if(page==='ransomware')loadRansom(true)
  if(page==='tenable')loadSystems(true)
- if(page==='zugang')loadPeople()
  if(page==='suche'&&moved)runSearch()
  if(state)render()
+}
+
+// Die früheren Seiten der Einrichtung haben kein eigenes Element mehr.
+const PAGE_IDS=Object.keys(PAGES).filter(p=>!Object.hasOwn(MOVED,p))
+// Eine abgeschaltete Seite unter ihrer Adresse: sagen, was los ist, und den Weg zurück zeigen.
+function offPage(p){
+ const keys=pageFeatures(p),key=keys.find(isFeatureAvailable),home=homePage(),blocked=!key&&whyIdle(keys[0])
+ fill('page-aus',h('article',{cls:'panel offPage'},shape(REG.seiten[p]?.symbol||'lupe'),h('h2',{text:'„'+T(PAGES[p])+'“ ist ausgeschaltet'}),
+  h('p',{text:key?'Du hast diese Funktion in deinen Einstellungen ausgeschaltet. Die Daten sind noch da.':blocked}),
+  h('div',{cls:'flex'},key?h('button',{type:'button',cls:'primary',onclick:()=>setFeatureEnabled(key,true),text:'Wieder einschalten'}):FACTS.verwalter&&p==='tenable'?h('a',{cls:'button primary',href:'#einstellungen/integrationen',text:'Einrichten'}):null,h('a',{cls:'button',href:'#'+home,text:'Zur Startseite'}),h('a',{cls:'button',href:'#einstellungen/module',text:'Module und Funktionen'}))))
 }
 
 function render(){
@@ -364,17 +384,13 @@ function render(){
  versionLine(d.version)
  tellApp({own:levelLine('Eigene Stufe',d.mine),world:levelLine('Weltweit',d.threat)})
  for(const el of document.querySelectorAll('[data-admin]'))el.hidden=!d.me.admin
- if(!d.me.admin&&(page==='ki'||page==='zugang'))return location.replace('#uebersicht')
- $('tNone').hidden=d.me.admin||d.tenable.active
- $('logout').hidden=false;$('logout').title=T('Angemeldet als '+(d.me.name||d.me.mail))
- if(page==='zugang')accessPage(d)
  aiBoxes(d)
- if(page==='ki')aiPage(d)
+ if(page==='einstellungen')settingsPage(d)
  if(page==='tenable')scanPage(d)
  if(page==='uebersicht')boardPage(d)
  if(page==='briefing')briefingPage(d)
  if(page==='auswertung')analysisPage(d)
- if(page==='lieferketten'){chainPage();dependencyPanel()}
+ if(page==='lieferketten'){chainPage();if(isFeatureEnabled('supplyChain.dependencies'))dependencyPanel()}
  if(page==='watchlist')watchPage(d)
  if(page==='risikoprofil')profilePage()
  if(page==='radar')radarPage()
@@ -382,7 +398,6 @@ function render(){
  if(page==='massnahmen')taskPage()
  if(page==='gruppen')groupPage()
  if(page==='verlauf')coursePage()
- if(page==='quellen')sourcePage(d)
  if(!$('kiosk').hidden)kioskPage(d)
 }
 // Ausgeblendet bleibt nur diese eine Version, die nächste meldet sich wieder.
@@ -393,7 +408,10 @@ function versionLine(v){
  if(show)fill('update',h('span',{text:'Version '+v.new+' ist da, hier läuft '+v.now+'.'}),link('Was ist neu?',v.notes),link('So aktualisieren',v.guide),
   h('button',{type:'button',cls:'linkish',onclick:()=>{localStorage.setItem('versionAus',v.new);box.hidden=true},text:'Ausblenden'}))
 }
+// Nur wo die Seite Daten aus einem Zeitraum zeigt
+const WITH_SPAN=['uebersicht','briefing','meldungen','ransomware','auswertung']
 function stampLine(){
+ $('stamp').hidden=!WITH_SPAN.includes(page)
  const d=page==='meldungen'?current:page==='ransomware'?rCurrent:state
  if(!d)return
  const until=d.to||d.end
@@ -407,7 +425,7 @@ let stateSeq=0
 // „stale“ behält den Grund, denn jede andere gelungene Abfrage leert „broken“, ohne dass die Übersicht wieder da wäre.
 async function refreshOverview(){
  const token=++stateSeq
- try{const d=await get('/overview');if(token!==stateSeq)return;state=d;stale=false;render();tellNews(d.top)}catch(e){if(token!==stateSeq)return;fail(e);stale=broken}
+ try{const d=await get('/overview');if(token!==stateSeq)return;state=d;stale=false;noticeSettings(d);render();loadTaskLinks();tellAll(d)}catch(e){if(token!==stateSeq)return;fail(e);stale=broken}
 }
 
 // --- Übersicht ------------------------------------------------------------
@@ -415,7 +433,7 @@ const METRICS=[['critical','Kritische Schwachstellen','CVSS ab 9,0',{score:'9'}]
  ['updates','Update verfügbar','vom Hersteller dokumentiert',{patch:'update'}],['new','Neu seit gestern','Meldungen zu deinen Produkten']]
 // Ohne Version lässt sich nicht prüfen, ob ein Produkt betroffen ist. Dann steht das vorn, statt eine große Zahl ohne Aussage zu zeigen.
 function metricCards(d,quiet){
- return METRICS.map(([key,name,info,filters])=>{
+ return METRICS.filter(([key])=>key==='new'?isFeatureEnabled('activity')&&isFeatureEnabled('briefing'):isFeatureEnabled('cves')).map(([key,name,info,filters])=>{
   const m=d.metrics[key],any=d.watch.length>0,open=m.total-m.confirmed,blind=Math.min(m.no_version,open),state=!any?'leer':key==='new'?'neu':m.confirmed?'betroffen':blind?'offen':open?'moeglich':'gut'
   const [n,label]={leer:['–','Watchlist ist leer'],neu:[num(m.total),m.total===1?'Meldung':'Meldungen'],betroffen:[num(m.confirmed),'betreffen dich'],offen:[num(open),blind===open?'nicht prüfbar':'möglicherweise'],moeglich:[num(open),'möglicherweise'],gut:['0','keine Treffer']}[state]
   const parts=[symbol(key),h('span',{cls:'metricName',text:name}),h('strong',{text:n}),h('span',{cls:'metricLabel',text:label}),h('small',{text:info}),
@@ -437,7 +455,7 @@ function openItem(i){
  dialog(i.title,h('p',{cls:'caption',text:KIND[i.kind]+' · '+i.sources.map(nameOf).join(', ')+' · '+date(i.day)}),badges(i),i.kind==='claim'?h('p',{text:'Unbestätigte Behauptung einer Ransomware-Gruppe.'}):null,h('p',null,link('Quelle öffnen',i.url)))
 }
 function newList(d){
- const only=$('onlyWatch').checked,c=only?d.watch_changes:d.changes
+ const only=$('onlyWatch').checked&&isFeatureEnabled('watchlist'),c=only?d.watch_changes:d.changes
  const first=d.fetches.some(f=>f.ok)&&!d.fetches.some(f=>f.previous)
  $('newInfo').words=!d.fetches.some(f=>f.ok)?'Noch kein erfolgreicher Abruf in dieser Version.':
   num(c.total)+' neu, '+num(c.changed)+' geändert in den letzten 24 Stunden.'+(first?' Der erste Abruf legt nur den Vergleichsstand an.':'')+(c.listed>c.items.length?' Angezeigt werden die wichtigsten '+num(c.items.length)+'.':'')
@@ -451,7 +469,7 @@ function watchMetrics(d){
  fill('metrics',metricCards(d))
  fill('metricInfo',!d.watch.length?'Trage unten die Produkte ein, die ihr einsetzt.':bare.length?[h('b',{text:plural(bare.length,'Eintrag hat','Einträge haben')+' kein Produkt oder keine prüfbare Version. '}),'Erst damit kann Lagebild sagen, ob ihr betroffen seid.']:plural(d.watch.length,'Eintrag','Einträge')+', alle prüfbar')
 }
-function briefingPage(d){scanPanel(d);ticker($('tickerView'),d.ticker);newList(d);briefing(d);personalDraw()}
+function briefingPage(d){scanPanel(d);if(isFeatureEnabled('ticker'))ticker($('tickerView'),d.ticker);if(isFeatureEnabled('activity'))newList(d);briefing(d);if(isFeatureEnabled('briefing.personal'))personalDraw()}
 // Kleine Verlaufslinie der letzten 30 Tage, ohne Achsen. Die Zahl daneben trägt die Aussage.
 function sparkLine(values){
  const max=Math.max(1,...values),x=i=>i*100/(values.length-1),y=v=>30-26*v/max,line=values.map((v,i)=>x(i).toFixed(1)+' '+y(v).toFixed(1)).join('L')
@@ -459,7 +477,7 @@ function sparkLine(values){
 }
 // Karte mit Kennzahl, Verlauf und Sprung auf die passende Seite.
 const jump=({sign,name,value,label,values,tone,go,trend,parts,title})=>h('button',{type:'button',cls:'jump '+(tone||''),title,data:{key:'sprung '+name},onclick:go},h('span',{cls:'jumpHead'},symbol(sign),h('span',{cls:'metricName',text:name}),h('i',{cls:'arrow','aria-hidden':'true',text:'→'})),
- h('strong',{text:value}),h('span',{cls:'metricLabel '+(trend||'')},label),values?sparkLine(values):parts?shares(parts):null)
+ h('strong',{text:value}),h('span',{cls:'metricLabel '+(trend||'')},label),values&&isFeatureEnabled('trends')?sparkLine(values):parts?shares(parts):null)
 // Anteile als Balken mit Beschriftung.
 const shares=parts=>{const some=parts.filter(p=>p[1]);return some.length?h('span',{cls:'shares'},h('span',{cls:'shareBar','aria-hidden':'true'},some.map(([,n,color])=>h('i',{style:'flex:'+n+';background:'+color}))),h('small',null,some.map(([name,n,color],i)=>[i?' ':'',h('span',null,h('i',{cls:'mark',style:'background:'+color}),num(n)+' '+name)]))):null}
 // Die Zahl gilt für die letzten 7 Tage mit heute. Verglichen werden nur volle Tage: die 7 bis gestern mit den 7 davor.
@@ -471,25 +489,30 @@ function trendOf(values){
 let hot=null,hotKey='',hotSeq=0
 function supplierCard(){
  const named=hot?.alerts||[],sure=named.filter(a=>a.warned==='berichtet').length
- return jump({sign:'Lieferant',name:'Lieferanten im Fokus',value:hot?num(named.length):'–',label:hot?'als Opfer genannt':'wird geladen',tone:sure?'betroffen':'',parts:[['belegt',sure,'#ff6b66'],['nur behauptet',named.length-sure,'#ffb84d']],go:()=>{location.hash='#lieferketten'}})
+ return jump({sign:'Lieferant',name:'Lieferanten im Fokus',value:hot?num(named.length):'–',label:hot?'als Opfer genannt':'wird geladen',tone:sure?'betroffen':'',parts:[['belegt',sure,'var(--critical)'],['nur behauptet',named.length-sure,'var(--serious)']],go:()=>{location.hash='#lieferketten'}})
 }
 function jumps(d){
  const row=name=>d.heatmap.rows.find(r=>r.name===name)?.values||[],to=page=>()=>{location.hash='#'+page},cards=[]
- const week=(sign,name,source,go)=>{const values=row(source),t=trendOf(values);cards.push(jump({sign,name,value:num(t.now),label:t.text,trend:t.trend,title:t.title,values,go}))}
- week('Ransomware','Ransomware-Vorfälle','Ransomware-Vorfälle',to('ransomware'))
- week('kritisch','Kritische Schwachstellen','Davon kritisch',()=>openList('critical',{}))
- week('Ausnutzung','Neu ausgenutzt','KEV-Aufnahmen',()=>openList('kev',{}))
- cards.push(supplierCard())
+ const week=(sign,name,source,go)=>{const values=row(source),t=trendOf(values);if(!isFeatureEnabled('trends'))Object.assign(t,{text:'in 7 Tagen',trend:'',title:null});cards.push(jump({sign,name,value:num(t.now),label:t.text,trend:t.trend,title:t.title,values,go}))}
+ if(isFeatureEnabled('ransomware'))week('Ransomware','Ransomware-Vorfälle','Ransomware-Vorfälle',to('ransomware'))
+ const cves=isFeatureEnabled('cves')
+ if(cves)week('kritisch','Kritische Schwachstellen','Davon kritisch',()=>openList('critical',{}))
+ if(cves)week('Ausnutzung','Neu ausgenutzt','KEV-Aufnahmen',()=>openList('kev',{}))
+ if(isFeatureEnabled('supplyChain.awards'))cards.push(supplierCard())
  const total=k=>d.watch.reduce((n,w)=>n+w[k],0),open=d.watch.filter(unchecked).length,own=total('confirmed')
- cards.push(jump({sign:'kev',name:'Unsere Produkte',value:d.watch.length?num(own):'–',tone:own?'betroffen':open||!d.watch.length?'offen':'gut',label:!d.watch.length?'Noch nichts hinterlegt':own?'sicher betroffen':open?plural(open,'Eintrag','Einträge')+' nicht prüfbar':'keine bestätigten Treffer',parts:[['betroffen',own,'#ff6b66'],['offen',total('possible'),'#ffb84d'],['nicht betroffen',total('excluded'),'#4fdca4']],go:to('watchlist')}))
+ if(isFeatureEnabled('watchlist'))cards.push(jump({sign:'kev',name:'Unsere Produkte',value:d.watch.length?num(own):'–',tone:own?'betroffen':open||!d.watch.length?'offen':'gut',label:!d.watch.length?'Noch nichts hinterlegt':own?'sicher betroffen':open?plural(open,'Eintrag','Einträge')+' nicht prüfbar':'keine bestätigten Treffer',parts:[['betroffen',own,'var(--critical)'],['offen',total('possible'),'var(--serious)'],['nicht betroffen',total('excluded'),'var(--good)']],go:to('watchlist')}))
  const s=d.scan
- if(d.tenable.active&&s.ok)cards.push(jump({sign:'System',name:'Eigene Systeme',value:num(s.levels[2]),tone:s.levels[2]?'betroffen':'gut',label:'sofort handeln',go:to('tenable')}))
- else cards.push(jump({sign:'new',name:'Neu seit gestern',value:num(d.changes.total),label:'Meldungen aus allen Quellen',parts:Object.entries(d.changes.items.filter(i=>i.state==='new').reduce((n,i)=>({...n,[i.kind]:(n[i.kind]||0)+1}),{})).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,n])=>[KIND[k],n,SYMBOLS[KIND[k]][1]]),go:to('briefing')}))
+ if(isFeatureEnabled('tenable')&&s.ok)cards.push(jump({sign:'System',name:'Eigene Systeme',value:num(s.levels[2]),tone:s.levels[2]?'betroffen':'gut',label:'sofort handeln',go:to('tenable')}))
+ else if(isFeatureEnabled('activity')&&isFeatureEnabled('briefing'))cards.push(jump({sign:'new',name:'Neu seit gestern',value:num(d.changes.total),label:'Meldungen aus allen Quellen',parts:Object.entries(d.changes.items.filter(i=>i.state==='new').reduce((n,i)=>({...n,[i.kind]:(n[i.kind]||0)+1}),{})).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,n])=>[KIND[k],n,SYMBOLS[KIND[k]][1]]),go:to('briefing')}))
+ // Sind die meisten Bereiche ausgeschaltet, etwa im Profil „Management“, stehen hier die beiden Stufen. Leer ist die Reihe nie.
+ const level=(name,l,page)=>jump({sign:'kritisch',name,value:l.score==null?'?':num(l.score),label:'Stufe '+l.level,tone:['','gut','offen','betroffen','betroffen'][l.step],go:to(page)})
+ if(cards.length<3){if(isFeatureEnabled('riskProfile'))cards.unshift(level('Eigene Bedrohungsstufe',d.mine,'risikoprofil'));cards.push(level('Globale Bedrohungsstufe',d.threat,pageEnabled('briefing')?'briefing':homePage()))}
  fill('jumps',cards)
 }
 // Zuerst belegte Vorfälle, darin die Lieferanten mit den meisten Auftraggebern.
 const weight=a=>a.current*(a.warned==='berichtet'?4:1)
 async function hotSuppliers(){
+ if(!isFeatureEnabled('supplyChain.awards'))return
  const token=++hotSeq
  try{
   const list=await get('/supply',{part:'firms',country:C.country,sector:C.sector})
@@ -523,11 +546,11 @@ function briefing(d){
   h('p',{cls:'leadText'},h('b',{text:'Stufe '+b.threat.level+'. '}),b.threat.reason),ownPart(b.own),
   h('div',{cls:'briefingParts'},h('section',null,h('h3',{text:'Relevante Änderungen'}),h('ul',{cls:'points'},b.points.map(point))),
    h('section',null,h('h3',{text:'Beobachtungspunkte'}),b.observe.length?h('ul',{cls:'points'},b.observe.map(point)):h('p',{cls:'caption',text:'Keine besonderen Beobachtungspunkte.'}))),
-  h('h3',{text:'Betroffene Produkte aus der Watchlist'}),
-  b.products.length?h('div',{cls:'tiles'},b.products.map(p=>tile({title:p.name,tone:p.confirmed?'berichtet':'',tags:p.version?null:tag('Version fehlt','orange'),facts:[['Bestätigt',num(p.confirmed)],['Möglich',num(p.possible)],['Im KEV',num(p.kev)]]}))):h('p',{cls:'caption',text:'Keine Produkte hinterlegt.'}),
-  h('h3',{text:'Priorisierte Updates'}),
+  !isFeatureEnabled('watchlist')?null:[h('h3',{text:'Betroffene Produkte aus der Watchlist'}),
+  b.products.length?h('div',{cls:'tiles'},b.products.map(p=>tile({title:p.name,tone:p.confirmed?'berichtet':'',tags:p.version?null:tag('Version fehlt','orange'),facts:[['Bestätigt',num(p.confirmed)],['Möglich',num(p.possible)],['Im KEV',num(p.kev)]]}))):h('p',{cls:'caption',text:'Keine Produkte hinterlegt.'})],
+  !isFeatureEnabled('advice')?null:[h('h3',{text:'Priorisierte Updates'}),
   b.updates.length?h('div',{cls:'tiles'},b.updates.map((u,i)=>tile({sign:'updates',key:'update '+u.id,title:cveButton(u.id,(i+1)+'. '+u.title),tags:u.hosts?tag('Auf '+plural(u.hosts,'eigenem System','eigenen Systemen'),'red'):null,
-    facts:[u.products.length&&['Betrifft',u.products.join(', ')+(u.versions?' ('+u.versions+')':'')],u.finding&&['Watchlist',u.finding]],foot:[h('b',{text:u.advice}),link(u.url.split('/')[2]||'Quelle',u.url)]},h('p',{cls:'caption',text:u.id+' · '+u.why}),u.note?h('p',{text:u.note}):null))):h('p',{cls:'caption',text:'Keine Einträge mit hoher Dringlichkeit.'}))
+    facts:[u.products.length&&['Betrifft',u.products.join(', ')+(u.versions?' ('+u.versions+')':'')],u.finding&&['Watchlist',u.finding]],foot:[h('b',{text:u.advice}),link(u.url.split('/')[2]||'Quelle',u.url)]},h('p',{cls:'caption',text:u.id+' · '+u.why}),u.note?h('p',{text:u.note}):null))):h('p',{cls:'caption',text:'Keine Einträge mit hoher Dringlichkeit.'})])
 }
 
 // --- Ticker ---------------------------------------------------------------
@@ -646,7 +669,7 @@ function worldMap(target,{locations,color,selected,pick,unit,focus}){
  for(const [code,[,,x,y,path]] of Object.entries(world)){
   const name=flagged(code)
   const n=locations[code]||0,hit=n||code===selected?{code}:null
-  const shape=svg('path',{d:path,data:hit,stroke:code===selected?'white':'var(--coast)','stroke-width':code===selected?2:1,'vector-effect':'non-scaling-stroke',fill:n?'var(--land-on)':'var(--land)'})
+  const shape=svg('path',{d:path,data:hit,stroke:code===selected?'var(--ink)':'var(--coast)','stroke-width':code===selected?2:1,'vector-effect':'non-scaling-stroke',fill:n?'var(--land-on)':'var(--land)'})
   shape.onpointermove=e=>tip(shape,e.clientX,e.clientY,name+' · '+num(n)+' '+unit)
   shape.onpointerleave=hideTip
   shapes.push(shape)
@@ -709,11 +732,12 @@ function picker(target,reload){
  const same=(a,b)=>a.day===b.day&&a.days===b.days
  const buttons=PRESETS.map(([text,value])=>h('button',{type:'button',text,onclick:()=>choose(value)}))
  const input=h('input',{type:'date'})
- const show=()=>{buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(same(mode,PRESETS[i][1]))));input.value=shown}
+ const show=()=>{buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(same(mode,PRESETS[i][1]))));input.value=shown;input.classList.toggle('leer',!shown)}
  const choose=value=>{set(value);reload()}
  const set=value=>{if(!mode.day)before=mode;mode=value;shown=value.day?.includes('-')?value.day:'';show()}
  // Während des Tippens entstehen kurz ungültige Daten. Sie werden beim Verlassen des Feldes verworfen.
  input.onchange=()=>{if(!input.value)choose(before);else if(input.checkValidity())choose({day:input.value})}
+ input.oninput=()=>input.classList.toggle('leer',!input.value) // siehe dayInput() in aufgabe.js
  input.onblur=show
  fill(target,h('div',{cls:'segments'},buttons),h('label',null,'Einzelner Tag ',input))
  show()
@@ -763,14 +787,14 @@ function slider(target,days,reload){
 // --- Meldungen ------------------------------------------------------------
 const LABELS=['Alle CVEs','Ausgenutzt','Kritisch','Ransomware','Berichte','Sicherheitshinweise'],KEYS=['all','kev','critical','ransom','news','advisory']
 const NOTES=['In der Auswahl','CISA bestätigt','CVSS ≥ 9,0','KEV mit Ransomware','Artikel im Zeitraum','Hersteller und Behörden']
-const COLORS=['#338ced','#e76624','#d28e05','#9887ef','#00a888','#e24d8b']
+const COLORS=['var(--s1)','var(--critical)','var(--serious)','var(--t-violet)','var(--t-cyan)','var(--warning)'],KIND_FEATURE={news:'news',advisory:'advisories'},kindAllowed=k=>isFeatureEnabled(KIND_FEATURE[k]||'cves')
 const FIELDS=['country','topic','sector','source','severity','score','epss','kev','patch','watch','scan','newness','relevance','sort','layer']
 let filter=4,offset=0,shown=0,seq=0,timer,vendorFilter='',current
 const line=slider('timeline','days',()=>load(true))
 const range=picker('range',()=>{line.reset();return load(true)})
 const LAYERS={mention:['Länder in den Schlagzeilen','Land, Ort oder bekannte Firma in der Überschrift, kein Nachweis des Angriffsorts','Artikel','var(--mention)'],
- incident:['Gemeldete Vorfälle nach Land','Ransomware-Vorfälle mit öffentlichem Bericht, Land laut Quelle · nur der Zeitraum filtert, Auswahl öffnet den Radar','Vorfälle','#e76624'],
- origin:['Zugeschriebene Herkunft','Formulierungen wie „Russian hackers“ in Titeln · Zuschreibung, kein Beweis','Artikel','#338ced']}
+ incident:['Gemeldete Vorfälle nach Land','Ransomware-Vorfälle mit öffentlichem Bericht, Land laut Quelle · nur der Zeitraum filtert, Auswahl öffnet den Radar','Vorfälle','var(--serious)'],
+ origin:['Zugeschriebene Herkunft','Formulierungen wie „Russian hackers“ in Titeln · Zuschreibung, kein Beweis','Artikel','var(--s1)']}
 for(const id of FIELDS)$(id).onchange=()=>{if(id==='layer')$('country').value='';load(true)}
 function resetFilters(){
  for(const id of FIELDS)$(id).selectedIndex=0
@@ -785,8 +809,13 @@ function choose(code){
  }
  $('country').value=$('country').value===code?'':code;load(true)
 }
+// Ein Filter, der mit seiner Funktion ausgeblendet ist, wirkte sonst unsichtbar weiter.
+function dropHidden(ids){for(const id of ids){const el=$(id);if(el.closest('[data-off]')||el.selectedOptions?.[0]?.matches('[data-off]'))el.selectedIndex=0}}
 async function load(reset=false){
+ dropHidden(FIELDS)
  if(reset)offset=0
+ if(!kindAllowed(KEYS[filter]))filter=KEYS.findIndex(kindAllowed)
+ if(filter<0){filter=4;return}
  const token=++seq,kind=KEYS[filter],group=kind==='news'?'news':kind==='advisory'?'advisory':'cve'
  for(const el of document.querySelectorAll('#tools [data-for]')){el.hidden=!el.dataset.for.split(' ').includes(group);if(el.tagName==='OPTION')el.disabled=el.hidden}
  if(!state?.tenable.active){$('scan').hidden=true;if(state)$('scan').value=''}
@@ -806,7 +835,7 @@ async function load(reset=false){
   if(!d.day)line.sync(d.start,d.end)
   current=d;stampLine()
   const news=group==='news'
-  $('mapPanel').hidden=$('topicPanel').hidden=!news
+  $('mapPanel').hidden=!news||!isFeatureEnabled('worldMap')&&!isFeatureEnabled('rankings');$('topicPanel').hidden=!news
   $('vendorNote').hidden=!vendorFilter||group!=='cve'
   fill('vendorNote','Hersteller: ',h('b',{text:vendorFilter}),' ',h('button',{type:'button',cls:'linkish',onclick:()=>{vendorFilter='';load(true)},text:'Filter entfernen'}))
   if(news){
@@ -816,7 +845,7 @@ async function load(reset=false){
    bars('topics',Object.entries(d.topics),{pick:t=>{$('topic').value=$('topic').value===t?'':t;load(true)},active:$('topic').value})
   }else if(group==='advisory')options('source','Alle Quellen',['AWS','BSI / CERT-Bund','CERT@VDE','CERT-EU','CERT-FR','CERT.at','Cisco','Fortinet','GitHub Advisories','NHS England'])
   drawTrend()
-  fill('cards',LABELS.map((l,i)=>h('button',{type:'button',data:{key:KEYS[i]},cls:filter===i?'active':'',style:'--tone:'+COLORS[i],'aria-pressed':String(filter===i),onclick:()=>{filter=i;$('source').value='';load(true)}},h('span',{text:l}),h('strong',{text:num(i===5?d.advisory_count:d.counts[i])}),h('small',{text:NOTES[i]}))))
+  fill('cards',LABELS.map((l,i)=>!kindAllowed(KEYS[i])?null:h('button',{type:'button',data:{key:KEYS[i]},cls:filter===i?'active':'',style:'--tone:'+COLORS[i],'aria-pressed':String(filter===i),onclick:()=>{filter=i;$('source').value='';load(true)}},h('span',{text:l}),h('strong',{text:num(i===5?d.advisory_count:d.counts[i])}),h('small',{text:NOTES[i]}))))
   $('list').words=LABELS[filter]
   $('brief').words=news?'Das Datum zeigt die Veröffentlichung. Mehrere Artikel können denselben Vorfall beschreiben.':group==='advisory'?'Das Datum zeigt die letzte Aktualisierung des Hinweises.':
    'Schwere (CVSS), Prognose (EPSS) und bestätigte Ausnutzung (KEV) sind getrennte Bewertungen. In der Auswahl sind '+num(d.counts[1])+' CVEs mit bestätigter Ausnutzung, davon '+num(d.counts[3])+' mit Ransomware-Bezug.'+(d.epss_day?' EPSS-Bewertung vom '+date(d.epss_day)+'.':'')
@@ -834,7 +863,7 @@ function options(id,all,values,names=false){
  $(id).value=old
 }
 function drawTrend(){
- if(!current)return
+ if(!current||!isFeatureEnabled('charts'))return
  const unit=filter===4?'Artikel':filter===5?'Hinweise':'CVEs'
  $('chartTitle').words=LABELS[filter]+' im Zeitverlauf'
  $('legend').words=num(current.total)+' '+unit+' · '+(filter===4?'Veröffentlichung':filter===5?'letzte Aktualisierung':'Veröffentlichung oder KEV-Aufnahme')+(current.day?' · zweiter Klick auf den Tag hebt die Auswahl auf':' · Klick auf einen Tag zeigt nur diesen')
@@ -844,21 +873,21 @@ function mapView(d){
  const [title,caption,unit,color]=LAYERS[$('layer').value],selected=$('country').value
  $('mapTitle').words=title;$('mapCaption').words=caption
  $('mapInfo').words=plural(Object.keys(d.locations).length,'Land','Länder')+' · Zählung in '+unit+($('layer').value==='incident'?'n':'n, Mehrfachnennungen möglich')
- worldMap('map',{locations:d.locations,color,unit,selected,pick:choose})
+ if(isFeatureEnabled('worldMap'))worldMap('map',{locations:d.locations,color,unit,selected,pick:choose})
  ranking('rank',d.locations,selected,choose)
  const c=d.country_info
  fill('countryInfo',c?[h('b',{text:flagged(selected)}),h('dl',null,[['Artikel mit Bezug zum Land',c.mentions],['Artikel mit Herkunftszuschreibung',c.origins],['Vorfälle mit Medienbericht',c.reported],['Unbestätigte Behauptungen',c.claimed]].map(([t,n])=>[h('dt',{text:t}),h('dd',{text:num(n)})])),d.day?null:spark(c,d)]:null)
 }
 function spark(c,d){
  const days=dayList(d.start,d.end),total=days.map(x=>(c.daily[x]||0)+(c.incident_daily[x]||0)),max=Math.max(1,...total)
- return h('div',null,h('small',{text:'Verlauf: Nennungen und Vorfälle je Tag'}),svg('svg',{viewBox:'0 0 300 44',style:'width:100%;display:block',role:'img','aria-label':'Höchster Tageswert '+max},total.map((v,i)=>hover(svg('g',null,svg('rect',{x:i*300/days.length,y:0,width:300/days.length,height:44,fill:'transparent'}),svg('rect',{x:i*300/days.length+1,y:42-40*v/max,width:Math.min(24,300/days.length-2),height:40*v/max+(v?1:0),rx:1.5,fill:'#338ced'})),num(v)+' · '+date(days[i])))))
+ return h('div',null,h('small',{text:'Verlauf: Nennungen und Vorfälle je Tag'}),svg('svg',{viewBox:'0 0 300 44',style:'width:100%;display:block',role:'img','aria-label':'Höchster Tageswert '+max},total.map((v,i)=>hover(svg('g',null,svg('rect',{x:i*300/days.length,y:0,width:300/days.length,height:44,fill:'transparent'}),svg('rect',{x:i*300/days.length+1,y:42-40*v/max,width:Math.min(24,300/days.length-2),height:40*v/max+(v?1:0),rx:1.5,fill:'var(--s1)'})),num(v)+' · '+date(days[i])))))
 }
-const cveRow=r=>fresh(h('button',{type:'button',cls:'row',onclick:()=>showCve(r.id)},h('span',{cls:'id'},symbol(r.score>=9?'kritisch':'CVE'),r.id),h('span',{cls:'title'},h('span',{cls:'cut',text:r.title||r.name||r.description||'Keine Beschreibung'}),badges(r)),
+const cveRow=r=>fresh(h('button',{type:'button',cls:'row',onclick:()=>showCve(r.id)},h('span',{cls:'id'},symbol(r.score>=9?'kritisch':'CVE'),r.id),h('span',{cls:'title'},h('span',{cls:'cut',text:r.title||r.name||r.description||'Keine Beschreibung'}),badges(r),taskTag('cve',r.id)),
  h('span',{data:{label:'CVSS'}},h('span',{cls:'tag '+(r.score>=9?'red':r.score>=7?'orange':'plain'),'aria-label':'CVSS '+cvss(r.score),text:cvss(r.score)})),h('span',{data:{label:'EPSS'},'aria-label':'EPSS '+percent(r.epss),title:r.epss_day?'Bewertung vom '+date(r.epss_day):null,text:percent(r.epss)}),
  h('span',{data:{label:'KEV'}},r.added?tag(r.ransom?'Ransomware':'Ausgenutzt',r.ransom?'purple':'red'):'–'),h('span',{cls:'patch',data:{label:'Update'}},r.patch===1?tag('Update','green'):r.patch===2?tag('Workaround'):r.patch===3?h('small',{text:'Nur Hinweis'}):h('small',{text:'–'})),h('time',{text:date(r.added||r.pub)})),r.id,r.state)
-const articleRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showArticle(r)},symbol(r.topic),h('span',{cls:'title'},h('b',null,raw(r.title)),h('br'),h('small',{text:[r.topic,r.sector==='Unbekannt'?'':r.sector,...r.codes.map(flagged)].filter(Boolean).join(' · ')+' '}),badges(r)),h('small',null,raw(r.source)),h('time',{text:r.published?new Date(r.published).toLocaleString(LOCALE,{day:EN?'numeric':'2-digit',month:EN?'short':'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):date(r.day)})),r.title,r.state)
+const articleRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showArticle(r)},symbol(r.topic),h('span',{cls:'title'},h('b',null,raw(r.title)),h('br'),h('small',{text:[r.topic,r.sector==='Unbekannt'?'':r.sector,...r.codes.map(flagged)].filter(Boolean).join(' · ')+' '}),badges(r),taskTag('meldung',r.url)),h('small',null,raw(r.source)),h('time',{text:r.published?new Date(r.published).toLocaleString(LOCALE,{day:EN?'numeric':'2-digit',month:EN?'short':'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):date(r.day)})),r.title,r.state)
 const TONE={kritisch:'red',hoch:'orange'}
-const advisoryRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showAdvisory(r)},symbol(r.severity in SYMBOLS?r.severity:'ohne Stufe'),h('span',{cls:'title'},h('b',{text:r.title}),h('br'),h('small',{text:'Stufe '+(r.severity||'unbekannt')+' · '+r.id+(r.cves.length?' · '+plural(r.cves.length,'CVE','CVEs'):'')+' '}),badges(r),r.unpatched?tag('Ohne Update','red'):null),h('small',{text:r.source}),h('time',{text:date(r.updated)})),r.id,r.state)
+const advisoryRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showAdvisory(r)},symbol(r.severity in SYMBOLS?r.severity:'ohne Stufe'),h('span',{cls:'title'},h('b',{text:r.title}),h('br'),h('small',{text:'Stufe '+(r.severity||'unbekannt')+' · '+r.id+(r.cves.length?' · '+plural(r.cves.length,'CVE','CVEs'):'')+' '}),badges(r),taskTag('meldung',r.id),r.unpatched?tag('Ohne Update','red'):null),h('small',{text:r.source}),h('time',{text:date(r.updated)})),r.id,r.state)
 $('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(true),350)}
 $('reset').onclick=()=>{resetFilters();load(true)}
 for(const [id,by] of [['next',1],['prev',-1]])$(id).onclick=async()=>{offset=Math.max(0,offset+by);await load();$('list').scrollIntoView({block:'start'});$('list').focus({preventScroll:true})}
@@ -881,16 +910,16 @@ function dialog(title,...content){
  $('detail').scrollTop=0
 }
 function showArticle(r){
- dialog(raw(r.title),h('p',{cls:'caption'},raw(r.source),' · '+(r.published?stamp(r.published):date(r.day))),badges(r),relevancePart(r.relevance),h('p',null,taskFrom(r.title,{art:'meldung',ref:r.url,titel:r.title,url:r.url})),h('h3',{text:'Thema und Branche'}),h('p',{text:r.topic+' · Branche: '+r.sector}),
+ dialog(raw(r.title),h('p',{cls:'caption'},raw(r.source),' · '+(r.published?stamp(r.published):date(r.day))),badges(r),relevancePart(r.relevance),taskSource('tasks.fromNews',{titel:CHECK+r.title,prioritaet:relevancePriority(r.relevance),bezug:[refOf('meldung',r.url,r.title,r.url)]}),h('h3',{text:'Thema und Branche'}),h('p',{text:r.topic+' · Branche: '+r.sector}),
   h('h3',{text:'Erkannte Länder'}),h('p',{text:r.codes.map(flagged).join(', ')||'Kein Land erkannt'}),r.origins.length?[h('h3',{text:'Zugeschriebene Herkunft'}),h('p',{text:r.origins.map(flagged).join(', ')})]:null,
   h('p',{cls:'caption',text:'Das Datum bezieht sich auf die Veröffentlichung. Thema, Branche und Länder sind automatisch aus der Überschrift abgeleitet.'}),h('p',null,link('Originalartikel lesen',r.url)))
 }
 function showAdvisory(r){
- dialog(r.title,h('p',{cls:'caption',text:r.source+' · '+r.id+' · aktualisiert '+date(r.updated)}),h('p',{cls:'tags'},tag(r.severity||'ohne Stufe',TONE[r.severity]||'plain'),r.unpatched?tag('Ohne Update','red'):null,badges(r)),h('p',{text:r.summary}),relevancePart(r.relevance),h('p',null,taskFrom(r.title,{art:'meldung',ref:r.id,titel:r.title,url:r.url})),
+ dialog(r.title,h('p',{cls:'caption',text:r.source+' · '+r.id+' · aktualisiert '+date(r.updated)}),h('p',{cls:'tags'},tag(r.severity||'ohne Stufe',TONE[r.severity]||'plain'),r.unpatched?tag('Ohne Update','red'):null,badges(r)),h('p',{text:r.summary}),relevancePart(r.relevance),taskSource('tasks.fromNews',{titel:CHECK+r.title,prioritaet:r.severity==='kritisch'?'hoch':relevancePriority(r.relevance),beschreibung:(r.summary||'').slice(0,2000),bezug:[refOf('meldung',r.id,r.title,r.url)]}),
   r.cves.length?[h('h3',{text:'Enthaltene CVEs'}),h('p',{cls:'flex'},r.cves.slice(0,60).map(id=>cveButton(id)),r.cves.length>60?h('small',{text:'und '+num(r.cves.length-60)+' weitere'}):null)]:h('p',{cls:'caption',text:'Keine CVE-Zuordnung in der Quelle gefunden.'}),h('p',null,link('Hinweis öffnen',r.url)))
 }
 async function showCve(id){
- const token=++dSeq,own=()=>state?.tenable.active?[h('h3',{text:'Betroffene eigene Systeme'}),systemsOf(id)]:null
+ const token=++dSeq,own=()=>isFeatureEnabled('tenable')?[h('h3',{text:'Betroffene eigene Systeme'}),systemsOf(id)]:null
  let r
  try{r=await get('/cve',{id})}catch(e){return token===dSeq&&dialog(id,h('p',{text:e.message==='CVE nicht im Zeitraum'?'Diese CVE liegt außerhalb der gespeicherten 30 Tage.':e.message}),h('p',null,link('In der NVD öffnen','https://nvd.nist.gov/vuln/detail/'+encodeURIComponent(id))),own())}
  if(token!==dSeq)return
@@ -900,8 +929,8 @@ async function showCve(id){
   h('div',{cls:'ratings'},h('div',null,h('small',{text:'Technische Schwere'}),h('strong',{text:cvss(r.score)}),h('small',{text:'CVSS-Basiswert, höchstens 10'})),
    h('div',null,h('small',{text:'Prognose'}),h('strong',{text:percent(r.epss)}),h('small',{text:r.epss==null?'Kein EPSS-Wert vorhanden':'EPSS, Ausnutzung in 30 Tagen. Höher als '+num(Math.floor(r.percentile*100))+' % aller CVEs. Bewertung vom '+date(r.epss_day)})),
    h('div',null,h('small',{text:'Bestätigte Ausnutzung'}),h('strong',{text:r.added?'Ja':'Nicht gelistet'}),h('small',{text:r.added?'CISA KEV seit '+date(r.added)+(r.ransom?', mit Ransomware':''):'Kein Eintrag im CISA-KEV-Katalog'}))),
-  h('p',{text:r.summary||r.description||'Keine Beschreibung'}),relevancePart(r.relevance),h('p',null,taskFrom(r.id+': '+(r.title||r.name||''),{art:'cve',ref:r.id,titel:r.title||r.name||r.id,url:'https://nvd.nist.gov/vuln/detail/'+key},r.added?'hoch':'mittel')),
-  r.matches.length?[h('h3',{text:'Abgleich mit deiner Watchlist'}),h('ul',null,r.matches.map(m=>h('li',null,h('b',{text:[m.vendor,m.product,m.version].filter(Boolean).join(' ')+' '}),tag(...WATCH[m.status]),' '+m.reason)))]:null,
+  h('p',{text:r.summary||r.description||'Keine Beschreibung'}),relevancePart(r.relevance),taskSource('tasks.fromCves',cveTask(r)),
+  r.matches.length&&isFeatureEnabled('watchlist')?[h('h3',{text:'Abgleich mit deiner Watchlist'}),h('ul',null,r.matches.map(m=>h('li',null,h('b',{text:[m.vendor,m.product,m.version].filter(Boolean).join(' ')+' '}),tag(...WATCH[m.status]),' '+m.reason)))]:null,
   r.hosts?own():null,
   h('h3',{text:'Betroffene Versionen'}),r.versions.length?table(['Hersteller','Produkt','Betroffen'],r.versions.slice(0,25).map(v=>[v.vendor||'–',v.product,v.ranges||'Keine Angabe'])):h('p',{cls:'caption',text:'Die Quellen nennen keine Versionen.'}),r.versions.length>25?h('p',{cls:'caption',text:num(r.versions.length-25)+' weitere Produkte im CVE-Eintrag'}):null,
   kinds('update','Verfügbare Updates','Kein Update dokumentiert. Das schließt ein Update nicht aus.'),kinds('workaround','Übergangsmaßnahmen'),kinds('advisory','Herstellerhinweise'),kinds('note','Angaben des Herstellers zur Behebung'),
@@ -926,6 +955,7 @@ function facet(id,all,rows,label=v=>v,extra=[]){
  $(id).value=old
 }
 async function loadRansom(reset=false){
+ dropHidden(R)
  if(reset)rOffset=0
  const token=++rSeq
  $('rPrev').disabled=$('rNext').disabled=true
@@ -938,7 +968,7 @@ async function loadRansom(reset=false){
   if(!d.day)rLine.sync(d.start,d.end)
   stampLine()
   facet('rGroup','Alle Gruppen',d.facets.groups);facet('rSector','Alle Branchen',d.facets.sectors);facet('rCountry','Alle Länder',d.facets.countries,countryChoice,[option('Ohne Angabe','none')])
-  worldMap('rMap',{locations:d.locations,color:'#9887ef',unit:'Vorfälle',selected:$('rCountry').value,pick:pickCountry})
+  if(isFeatureEnabled('worldMap'))worldMap('rMap',{locations:d.locations,color:'var(--t-violet)',unit:'Vorfälle',selected:$('rCountry').value,pick:pickCountry})
   ranking('rRank',d.locations,$('rCountry').value,pickCountry)
   $('rMapInfo').words=num(d.located)+' von '+num(d.total)+' Vorfällen mit Länderangabe'
   $('rLegend').words=plural(d.total,'Vorfall','Vorfälle')+' · letzter bekannter Meldetag'+(d.day?' · zweiter Klick auf den Tag hebt die Auswahl auf':' · Klick auf einen Tag zeigt nur diesen')
@@ -953,10 +983,10 @@ async function loadRansom(reset=false){
   $('rPrev').disabled=!rOffset;$('rNext').disabled=(rOffset+1)*30>=d.total
  }catch(e){if(token===rSeq){rOffset=rShown;$('rPrev').disabled=!rOffset;$('rNext').disabled=false;fail(e)}}
 }
-const incidentRow=i=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showIncident(i)},symbol(i.sector),h('span',{cls:'title'},h('b',{text:i.victim}),h('br'),h('small',{text:[i.groups.join(', ')||'Gruppe unbekannt',i.sector==='Unbekannt'?'Branche unbekannt':i.sector,i.country?flagged(i.country):'Land unbekannt',plural(i.sources.length+i.reports.length,'Quelle','Quellen')].join(' · ')+' '}),badges(i)),tag(...STATUS[i.status]),h('time',{text:date(i.day)})),i.victim+i.first,i.state)
-function drawRansom(){if(rCurrent)trend('rTrend',{...rCurrent,color:'#9887ef',unit:'Vorfälle',pick:rRange.toggle})}
+const incidentRow=i=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showIncident(i)},symbol(i.sector),h('span',{cls:'title'},h('b',{text:i.victim}),h('br'),h('small',{text:[i.groups.join(', ')||'Gruppe unbekannt',i.sector==='Unbekannt'?'Branche unbekannt':i.sector,i.country?flagged(i.country):'Land unbekannt',plural(i.sources.length+i.reports.length,'Quelle','Quellen')].join(' · ')+' '}),badges(i),taskTag('meldung',i.sources[0]?.id||i.victim)),tag(...STATUS[i.status]),h('time',{text:date(i.day)})),i.victim+i.first,i.state)
+function drawRansom(){if(rCurrent&&isFeatureEnabled('charts'))trend('rTrend',{...rCurrent,color:'var(--t-violet)',unit:'Vorfälle',pick:rRange.toggle})}
 function showIncident(i){
- dialog(dots(i.victim),h('p',{cls:'tags'},tag(...STATUS[i.status])),i.status==='behauptet'?h('p',{text:'Bisher ist das nur eine Behauptung der Gruppe. Lagebild hat keinen unabhängigen Bericht zugeordnet.'}):h('p',{text:i.status==='bestaetigt'?'Mindestens eine Überschrift spricht von einer Bestätigung. Bitte im Artikel prüfen.':'Es gibt einen öffentlichen Bericht. Er kann sich auf die Behauptung der Gruppe stützen.'}),relevancePart(i.relevance),h('p',{cls:'flex'},taskFrom(i.victim,{art:'meldung',ref:i.sources[0]?.id||i.victim,titel:i.victim,url:i.reports[0]?.url||''}),i.groups.map(g=>h('button',{type:'button',onclick:()=>{$('detail').close();groupOpen(g)}},T('Profil'),': ',raw(g)))),
+ dialog(dots(i.victim),h('p',{cls:'tags'},tag(...STATUS[i.status])),i.status==='behauptet'?h('p',{text:'Bisher ist das nur eine Behauptung der Gruppe. Lagebild hat keinen unabhängigen Bericht zugeordnet.'}):h('p',{text:i.status==='bestaetigt'?'Mindestens eine Überschrift spricht von einer Bestätigung. Bitte im Artikel prüfen.':'Es gibt einen öffentlichen Bericht. Er kann sich auf die Behauptung der Gruppe stützen.'}),relevancePart(i.relevance),taskSource('tasks.fromNews',{titel:CHECK+i.victim,prioritaet:relevancePriority(i.relevance),bezug:[refOf('meldung',i.sources[0]?.id||i.victim,i.victim,i.reports[0]?.url)]}),h('p',{cls:'flex'},!isFeatureEnabled('threatActors')?null:i.groups.map(g=>h('button',{type:'button',onclick:()=>{$('detail').close();groupOpen(g)}},T('Profil'),': ',raw(g)))),
   table(['Angabe','Wert'],[['Gruppe',i.groups.join(', ')||'Unbekannt'],['Branche',i.sector],['Land',i.country?flagged(i.country)+' ('+i.country_origin+')':'Unbekannt'],['Zeitraum der Meldungen',date(i.first)+(i.first===i.day?'':' – '+date(i.day))]]),
   i.sources.length?[h('h3',{text:'Einträge aus Leak-Beobachtung'}),h('ul',null,i.sources.map(s=>h('li',null,date(s.day)+' · '+s.group+' · ',link(s.name,s.url),s.press?[' · ',link('Bericht',s.press)]:null)))]:null,
   i.reports.length?[h('h3',{text:'Medienberichte'}),h('ul',null,i.reports.map(r=>h('li',null,date(r.day)+' · ',raw(r.title+' '),link(raw(r.source),r.url))))]:null)
@@ -966,7 +996,7 @@ $('rReset').onclick=()=>{for(const id of R)$(id).selectedIndex=0;$('rSearch').va
 for(const [id,by] of [['rNext',1],['rPrev',-1]])$(id).onclick=async()=>{rOffset=Math.max(0,rOffset+by);await loadRansom();$('rList').scrollIntoView({block:'start'});$('rList').focus({preventScroll:true})}
 
 // --- Statistik seit 1999 ---------------------------------------------------
-const SEVERITY=[['kritisch','var(--r5)'],['hoch','var(--r4)'],['mittel','var(--r3)'],['niedrig','var(--r1)'],['ohne Wertung','var(--axis)']]
+const SEVERITY=[['kritisch','var(--critical)'],['hoch','var(--serious)'],['mittel','var(--warning)'],['niedrig','var(--low)'],['ohne Wertung','var(--axis)']]
 const KINDS={16:'Fehlkonfiguration',20:'Fehlende Eingabeprüfung',22:'Zugriff auf fremde Pfade',59:'Unsichere Verknüpfungen',74:'Einschleusung allgemein',77:'Befehle einschleusen',78:'Systembefehle einschleusen',79:'Cross-Site-Scripting',89:'SQL einschleusen',94:'Code einschleusen',119:'Speicherfehler allgemein',120:'Pufferüberlauf',121:'Überlauf auf dem Stack',122:'Überlauf auf dem Heap',125:'Lesen außerhalb des Speichers',189:'Rechenfehler',190:'Ganzzahlüberlauf',200:'Preisgabe von Daten',254:'Schutzfunktionen',255:'Umgang mit Zugangsdaten',264:'Rechteverwaltung',269:'Falsche Rechtevergabe',276:'Falsche Standardrechte',284:'Mangelnde Zugriffskontrolle',287:'Schwache Anmeldung',306:'Fehlende Anmeldung',310:'Kryptografie',352:'Gefälschte Anfragen (CSRF)',362:'Gleichzeitiger Zugriff',399:'Umgang mit Ressourcen',400:'Überlastung',401:'Speicherleck',416:'Nutzung freigegebenen Speichers',434:'Gefährliche Datei-Uploads',476:'Nullzeiger',502:'Unsichere Deserialisierung',639:'Zugriff über fremde Kennung',770:'Ressourcen ohne Grenze',787:'Schreiben außerhalb des Speichers',862:'Fehlende Rechteprüfung',863:'Falsche Rechteprüfung',918:'Server ruft fremde Ziele auf (SSRF)'}
 const L={year:'',vendor:''}
 let lData=null,lCourse=null,lSeq=0
@@ -1009,7 +1039,7 @@ $('yearForm').onsubmit=e=>{e.preventDefault();historyVendor($('lVendor').value.t
 const RAMP=[0,1,2,3,4,5].map(i=>'var(--r'+i+')')
 let heatPick=''
 function analysisPage(d){
- historyPage()
+ if(isFeatureEnabled('analytics.statistics'))historyPage()
  const m=d.heatmap,out=h('p',{role:'status',text:'Kein Feld ausgewählt.'})
  const cells=m.rows.map(r=>{
   const max=Math.max(1,...r.values)
@@ -1024,7 +1054,7 @@ function analysisPage(d){
   h('div',{cls:'scale'},'0 ',RAMP.map(c=>h('i',{style:'background:'+c})),' Zeilenhöchstwert'),out,numbers('Tag',m.days,m.rows,false))
  $('vendorInfo').words='Eindeutige CVEs mit CVSS ab 9,0 aus 30 Tagen. Die Anzahl allein sagt nichts über die Sicherheit eines Herstellers. Sie hängt auch von Produktzahl und Meldepraxis ab. Bei '+num(d.vendors_missing)+' von '+num(d.critical)+' CVEs fehlt der Hersteller.'
  bars('vendors',d.vendors.map(v=>[v.vendor,v.count,v.kev?num(v.kev)+' im KEV':'']),{pick:v=>openList('all',{score:'9'},v)})
- get('/data',{filter:'news'}).then(n=>bars('sectors',Object.entries(n.sectors).sort((a,b)=>(a[0]==='Unbekannt')-(b[0]==='Unbekannt')||b[1]-a[1]),{pick:s=>{options('sector','Alle Branchen',[s]);openList('news',{});$('sector').value=s;load(true)}})).catch(fail)
+ if(isFeatureEnabled('rankings')&&isFeatureEnabled('news'))get('/data',{filter:'news'}).then(n=>bars('sectors',Object.entries(n.sectors).sort((a,b)=>(a[0]==='Unbekannt')-(b[0]==='Unbekannt')||b[1]-a[1]),{pick:s=>{options('sector','Alle Branchen',[s]);openList('news',{});$('sector').value=s;load(true)}})).catch(fail)
  fill('breaches',d.breaches.length?tiles('pannen',d.breaches.map(b=>tile({sign:'Datenpanne',id:'panne'+b.id,state:b.state,title:link(b.title,b.url),tags:[tag(b.status==='bestätigt'?'Bestätigt':b.status==='erfunden'?'Vermutlich erfunden':'Nicht bestätigt',b.status==='bestätigt'?'green':'orange'),badges(b),nameTags(b.names)],figure:num(b.accounts),unit:'Konten',
    facts:[['Dienst',b.domain],['Aufgenommen',date(b.added)],['Vorfall',date(b.happened)],['Art',b.kind]]},h('p',{text:b.data}))),6):h('p',{cls:'caption',text:'Im Zeitraum wurden keine Datenpannen aufgenommen.'}))
  fill('zerodays',d.zero_days.length?tiles('zeroday',d.zero_days.map(z=>tile({sign:'Ausnutzung',title:cveButton(z.id,z.title),tags:badges(z),facts:[['CVE',z.id],['Veröffentlicht',date(z.pub)],['CVSS',cvss(z.score)],['EPSS',percent(z.epss)],['Update',z.patch?link(z.patch.source,z.patch.url):'Nicht dokumentiert']]},
@@ -1061,7 +1091,7 @@ async function loadChain(jump,quiet){
  }
 }
 let cJump=false
-const chainPage=()=>{const jump=cJump;cJump=false;loadOwn();return loadChain(jump,!jump&&!!cList)}
+const chainPage=()=>{const jump=cJump;cJump=false;if(isFeatureEnabled('supplyChain.own'))loadOwn();if(isFeatureEnabled('supplyChain.awards'))return loadChain(jump,!jump&&!!cList)}
 function chainRow(r){
  const firm=r.part==='firms'
  return tile({sign:firm?'Lieferant':'Auftraggeber',key:r.part+r.key,tone:r.warned,title:h('button',{type:'button',cls:'linkish',data:{key:r.part+' '+r.key},onclick:()=>chainOpen(r.part,r.key,r.name),text:r.name}),tags:warned(r.warned),figure:num(r.count?r.current:r.helping),unit:!r.count?'Unteraufträge':firm?'aktuelle Auftraggeber':r.current===1?'aktueller Lieferant':'aktuelle Lieferanten',
@@ -1144,7 +1174,7 @@ function chainMap(box,d,{firm,scope,size:[many,few]=[10,8],open=chainOpen,redraw
  const toggle=(key,on,text,act)=>h('button',{type:'button',data:{key},'aria-pressed':String(on),onclick:act,text})
  fill(box,stage,h('div',{cls:'flowFoot'},
   h('div',{cls:'legend'},touched?[['berichtet','Vorfall gemeldet'],['behauptet','Nur von Tätern behauptet']].map(([c,t])=>h('span',null,h('i',{cls:'dot '+c}),t)):null,edges.some(e=>e.second&&e.state)?h('span',null,h('i',{cls:'via',text:'⚠ '}),'beauftragt auch einen betroffenen Lieferanten'):null,plain?null:h('span',null,'Dicke Linie: viele Vergaben')),
-  h('div',{cls:'segments'},touched?toggle('bild wege',mapOnly,'Betroffene Wege',()=>{mapOnly=!mapOnly;redraw()}):null,calm.matches?null:toggle('bild still',still,'Bewegung anhalten',()=>{setStill(!still);redraw()}))),
+  h('div',{cls:'segments'},touched?toggle('bild wege',mapOnly,'Betroffene Wege',()=>{mapOnly=!mapOnly;redraw()}):null,calm.matches||!isClassic()?null:toggle('bild still',still,'Bewegung anhalten',()=>{setStill(!still);redraw()}))),
   right.length&&!plain?h('p',{cls:'caption',text:firm?'Rechts stehen Firmen mit denselben Auftraggebern. Das belegt keine Zusammenarbeit.':'Rechts stehen Auftraggeber mit denselben Lieferanten.'}):null,
   d.partners>middle.length&&!plain?h('p',{cls:'caption',text:'Das Bild zeigt '+middle.length+' von '+num(d.partners)+', die vollständige Liste steht darunter.'}):null)
  stage.edges=edges
@@ -1162,7 +1192,7 @@ function wire(stage){
  const port=(key,e,r)=>{const all=fan.get(key),room=Math.min(r.height*.6,all.length*7);return r.top+r.height/2+(all.length>1?(all.indexOf(e)/(all.length-1)-.5)*room:0)}
  const wires=stage.querySelector('.wires')
  wires.setAttribute('viewBox',`0 0 ${area.width} ${area.height}`)
- wires.replaceChildren(svg('defs',null,svg('linearGradient',{id:color,gradientUnits:'userSpaceOnUse',x1:0,x2:area.width},svg('stop',{offset:0,'stop-color':'var(--s1)'}),svg('stop',{offset:1,'stop-color':'var(--aqua)'}))),
+ wires.replaceChildren(svg('defs',null,svg('linearGradient',{id:color,gradientUnits:'userSpaceOnUse',x1:0,x2:area.width},svg('stop',{offset:0,'stop-color':'var(--s1)'}),svg('stop',{offset:1,'stop-color':'var(--accent)'}))),
   ...edges.map((e,i)=>{
    const a=at.get(e.a),b=at.get(e.b),x1=a.right,x2=b.left,y1=port('>'+e.a,e,a),y2=port('<'+e.b,e,b),m=(x1+x2)/2
    const d=`M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`,line=(cls,width)=>svg('path',{cls,d,pathLength:100,stroke:'url(#'+color+')','stroke-width':width})
@@ -1218,7 +1248,7 @@ async function ownPost(path,data,button){
 }
 const ownHas=key=>own?.rows.some(r=>r.links.some(l=>l.key===key))
 // Knopf auf den Karten öffentlicher Lieferanten. Eingetragenes bleibt sichtbar, damit klar ist, was schon in der Liste steht.
-const ownAdd=(key,name)=>!own?null:ownHas(key)?h('small',{cls:'owned',text:'✓ In eurer Liste'}):h('button',{type:'button',data:{key:'eigen '+key},onclick:e=>ownPost('speichern',{name,ref:key},e.currentTarget),text:'+ Zu unseren Lieferanten'})
+const ownAdd=(key,name)=>!own||!isFeatureEnabled('supplyChain.own')?null:ownHas(key)?h('small',{cls:'owned',text:'✓ In eurer Liste'}):h('button',{type:'button',data:{key:'eigen '+key},onclick:e=>ownPost('speichern',{name,ref:key},e.currentTarget),text:'+ Zu unseren Lieferanten'})
 function ownCase(c,short,mark){
  const act=(action,text,cls)=>h('button',{type:'button',cls,data:{key:action+c.id},onclick:e=>ownPost('fall',{case:c.id,action},e.currentTarget),text})
  return h('div',{cls:'ownCase'},mark?h('p',{cls:'tags'},tag(...O_STATES[c.kind])):null,c.again?h('p',{cls:'caption',text:'Neue Meldung nach dem Klären.'}):null,
@@ -1233,7 +1263,7 @@ function ownTile(r){
  const send=(ref,state)=>e=>ownPost('zuordnen',{id:r.id,ref,state},e.currentTarget),last=r.past.find(c=>c.state==='geklaert')
  return tile({key:'eigen'+r.id,sign:'Lieferant',tone:r.state==='gemeldet'?'berichtet':r.state==='behauptet'?'behauptet':'',title:h('button',{type:'button',cls:'linkish',data:{key:'eigener '+r.id},onclick:()=>ownForm(r)},raw(r.name)),
   tags:[tag(...O_STATES[r.state]),r.weight?tag('Wichtigkeit: '+r.weight,r.weight==='hoch'?'orange':'plain'):null],
-  foot:[h('button',{type:'button',data:{key:'bearbeiten '+r.id},onclick:()=>ownForm(r),text:'Bearbeiten'}),r.links.filter(l=>l.key).slice(0,2).map(l=>h('button',{type:'button',cls:'chip',data:{key:'kette '+r.id+l.key},onclick:()=>chainOpen('firms',l.key,l.name),text:'Lieferkette'}))]},
+  foot:[h('button',{type:'button',data:{key:'bearbeiten '+r.id},onclick:()=>ownForm(r),text:'Bearbeiten'}),r.links.filter(l=>l.key&&isFeatureEnabled('supplyChain.awards')).slice(0,2).map(l=>h('button',{type:'button',cls:'chip',data:{key:'kette '+r.id+l.key},onclick:()=>chainOpen('firms',l.key,l.name),text:'Lieferkette'}))]},
   r.service?h('p',{cls:'caption'},raw(r.service)):null,r.open.map(c=>ownCase(c,false,c.kind!==r.state)),
   r.links.some(l=>!l.key)?h('p',{cls:'caption',text:'Der zugeordnete Eintrag ist nicht mehr zu finden. Bitte neu zuordnen.'}):null,
   !r.matched&&r.proposals.length?h('div',{cls:'ownMatch'},h('h4',{text:'Ist das eure Firma?'}),h('ul',null,r.proposals.map(p=>h('li',null,h('span',null,raw(p.name),h('small',{text:[p.country?flagged(p.country):'',p.count?plural(p.count,'Vergabe','Vergaben'):'nur Unteraufträge'].filter(Boolean).join(' · ')}),p.customers.length?h('small',{cls:'cut',title:p.customers.join(', ')},'Beliefert ',raw(p.customers[0])):null,p.group?h('small',{text:'Fasst mehrere Firmen des Konzerns zusammen'}):null),
@@ -1244,7 +1274,7 @@ function ownTile(r){
 }
 function drawOwn(){
  if(!own||page!=='lieferketten')return
- const d=own,n=d.counts,open=n.gemeldet+n.behauptet+n.pruefen,admin=state?.me.admin
+ const d=own,n=d.counts,open=n.gemeldet+n.behauptet+n.pruefen,admin=isFeatureEnabled('supplyChain.import')
  const filters=[['','Alle',d.total],['offen','Mit Meldung',open],['zuordnen','Zuordnen',n.zuordnen]].filter(f=>!f[0]||f[2])
  if(!filters.some(f=>f[0]===oFilter))oFilter=''
  const rows=d.rows.filter(r=>!oFilter||(oFilter==='offen'?r.open.length:r.state==='zuordnen')),exact=d.rows.filter(r=>r.proposals.some(p=>p.exact)).length
@@ -1338,6 +1368,8 @@ function ownSummary(d,most){
 
 // --- Volltextsuche --------------------------------------------------------
 const Q={q:sessionStorage.getItem('suche')||'',kind:''},FOUND={eigener:['Unsere Lieferanten','Lieferant'],cve:['Schwachstellen','CVE'],warnung:['Warnungen','Warnung'],meldung:['Meldungen','Meldung'],vorfall:['Ransomware-Vorfälle','Vorfall'],panne:['Datenpannen','Datenpanne'],partner:['Lieferanten und Auftraggeber','Lieferkette'],vergabe:['Vergaben','Vergabe'],hersteller:['Hersteller und Produkte','Hersteller'],system:['Eigene Systeme','System']}
+// Treffer zu ausgeschalteten Funktionen erscheinen nicht.
+const FOUND_FEATURE={eigener:'supplyChain.own',cve:'cves',warnung:'advisories',meldung:'news',vorfall:'ransomware',panne:'analytics.breaches',partner:'supplyChain.awards',vergabe:'supplyChain.awards',hersteller:'watchlist.catalog',system:'tenable'},findable=kind=>isFeatureEnabled(FOUND_FEATURE[kind])
 let qSeq=0,qWait,qData=null
 const marked=parts=>parts.map((p,i)=>i%2?h('mark',null,raw(p)):raw(p))
 // Ein Treffer in der Lieferkette kann außerhalb der zuletzt gewählten Branche liegen.
@@ -1374,10 +1406,13 @@ async function runSearch(offset=0,from=false){
  finally{clearTimeout(slow)}
 }
 function drawSearch(){
- const d=qData,all=d?.total||0
+ const d=qData,all=d?(d.kind?d.total:Object.keys(FOUND).filter(findable).reduce((n,k)=>n+(d.counts[k]||0),0)):0
  $('qInfo').words=!d?'Gib mindestens zwei Zeichen ein. Durchsucht werden Schwachstellen mit Beschreibung, Warnungen, Meldungen, Vorfälle, Datenpannen, Hersteller, Produkte, Lieferketten, eure Lieferanten und deine eigenen Systeme.':(d.ready?'':d.failed?'Der Suchindex konnte nicht aufgebaut werden, es fehlen Treffer. ':'Der Suchindex entsteht gerade, es können noch Treffer fehlen. ')+(all?plural(all,'Treffer','Treffer')+' für „'+d.q+'“':'Keine Treffer für „'+d.q+'“. Prüfe die Schreibweise oder nimm weniger Wörter.')+(d.ignored?.length?' Nicht berücksichtigt: '+d.ignored.join(', ')+'.':'')
- fill('qKinds',all?[['',all],...Object.keys(FOUND).map(k=>[k,d.counts[k]])].filter(k=>k[1]).map(([k,n])=>h('button',{type:'button',data:{key:'art '+k},'aria-pressed':String(Q.kind===k),onclick:()=>{Q.kind=k;runSearch()}},k?symbol(FOUND[k][1]==='Lieferkette'?'Lieferant':FOUND[k][1],'small'):null,(k?FOUND[k][0]:'Alles')+' ',h('small',{text:num(n)}))):null)
- fill('qRows',(d?.groups||[]).filter(g=>g.rows.length).map(g=>h('section',null,h('h2',{text:FOUND[g.kind][0]}),h('div',{cls:'tiles'},g.rows.map(r=>hitTile(g.kind,r))),
+ fill('qKinds',all?[['',all],...Object.keys(FOUND).filter(findable).map(k=>[k,d.counts[k]])].filter(k=>k[1]).map(([k,n])=>h('button',{type:'button',data:{key:'art '+k},'aria-pressed':String(Q.kind===k),onclick:()=>{Q.kind=k;runSearch()}},k?symbol(FOUND[k][1]==='Lieferkette'?'Lieferant':FOUND[k][1],'small'):null,(k?FOUND[k][0]:'Alles')+' ',h('small',{text:num(n)}))):null)
+ // Auch Seiten lassen sich finden, selbst wenn sie im Menü ausgeblendet sind.
+ const words=Q.q.trim().toLowerCase(),places=words.length<2?[]:[...Object.keys(REG.seiten).filter(pageEnabled).map(p=>[p,pageName(p),REG.seiten[p].symbol]),...Object.entries(E_PARTS).filter(p=>!p[1][3]||ME.admin).map(([k,[n,s]])=>['einstellungen/'+k,n,s,true])].filter(([,n])=>(n+' '+T(n)).toLowerCase().includes(words))
+ fill('qPages',places.length&&!Q.kind?h('div',{cls:'suggestions'},h('small',{text:'Seiten:'}),places.map(([p,n,s,own])=>h('a',{cls:'button',href:'#'+p},shape(s),(own?T('Einstellungen')+' · ':'')+T(n)))):null)
+ fill('qRows',(d?.groups||[]).filter(g=>g.rows.length&&findable(g.kind)).map(g=>h('section',null,h('h2',{text:FOUND[g.kind][0]}),h('div',{cls:'tiles'},g.rows.map(r=>hitTile(g.kind,r))),
   (d.kind?d.loaded:g.rows.length)<g.total?h('button',{type:'button',cls:'moreTiles',data:{key:'mehr '+g.kind},onclick:()=>{if(d.kind)return runSearch(d.loaded,true);Q.kind=g.kind;runSearch(0,true);scrollTo(0,0)},text:d.kind?'Weitere anzeigen':'Alle '+num(g.total)+' anzeigen'}):null)))
 }
 const qInput=$('qInput')
@@ -1389,7 +1424,7 @@ function searchNow(now){
 qInput.addEventListener('input',()=>searchNow())
 $('qForm').onsubmit=e=>{e.preventDefault();searchNow(true)}
 addEventListener('keydown',e=>{
- if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.closest('input,textarea,select,dialog,[contenteditable]')&&$('kiosk').hidden){e.preventDefault();qInput.focus();qInput.select()}
+ if(e.key==='/'&&isFeatureEnabled('search')&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.closest('input,textarea,select,dialog,[contenteditable]')&&$('kiosk').hidden){e.preventDefault();qInput.focus();qInput.select()}
 })
 
 // --- Watchlist ------------------------------------------------------------
@@ -1518,7 +1553,7 @@ let sOffset=0,sShown=0,sSeq=0,sTimer
 function scanCounts(s){return [['Betroffene Systeme',s.systems,'mit dringenden oder schweren Funden',''],['Sofort handeln',s.levels[2],'bestätigt ausgenutzte Schwachstellen','3'],['Dringend',s.levels[1],'kritisch oder wahrscheinlich ausgenutzt','2'],['Einplanen',s.levels[0],'aktuelle schwere Schwachstellen','1']]}
 function scanPanel(d){
  const s=d.scan,el=$('scanPanel')
- el.hidden=!d.tenable.active
+ el.hidden=!isFeatureEnabled('tenable')
  if(el.hidden)return
  fill(el,h('div',{cls:'flex'},h('h2',{text:'Eigene Systeme'}),s.levels[2]?tag(plural(s.levels[2],'System','Systeme')+': sofort handeln','red'):s.levels[1]?tag(plural(s.levels[1],'System','Systeme')+': dringend','orange'):null,h('a',{cls:'button right',href:'#tenable',text:'Alle anzeigen'})),
   !s.ok?h('p',{cls:'caption',text:s.error?'Abgleich mit Tenable gescheitert: '+s.error:'Der erste Abgleich mit Tenable läuft noch.'}):s.top.length?h('ul',{cls:'steps'},s.top.slice(0,3).map(x=>h('li',null,h('button',{type:'button',cls:'linkish',data:{key:x.id},onclick:()=>showSystem(x.id),text:x.name||x.ip}),h('p',null,x.worst.title),h('p',{cls:'caption',text:x.worst.cve+' · '+impactText(x.worst)})))):h('p',{text:scanGap(s)||'Unter den gescannten CVEs der letzten '+d.tenable.days+' Tage meldet Tenable keine ausgenutzten oder aktuellen schweren. Akzeptierte Risiken und Funde ohne CVE sind nicht enthalten.'}),
@@ -1570,7 +1605,7 @@ const whoHas=r=>r.listed?h('button',{type:'button',cls:'linkish','aria-label':pl
 let tDirty=false
 function scanPage(d){
  const t=d.tenable,s=d.scan
- $('scanResults').hidden=!t.active
+ $('scanResults').hidden=!isFeatureEnabled('tenable')
  if(!tDirty){$('tUrl').value=t.url;$('tDays').value=t.days;$('tEnabled').checked=t.enabled||!t.key;$('tAccess').value=$('tSecret').value=''}
  $('tAccess').placeholder=$('tSecret').placeholder=t.key?T('Gespeichert (leer = behalten)'):''
  $('tForget').hidden=!t.url;$('tRun').disabled=!t.active||d.job==='Tenable'
@@ -1670,19 +1705,18 @@ $('pForm').onsubmit=async e=>{
  if($('pNew').value!==$('pAgain').value){$('pError').words='Die beiden neuen Passwörter sind verschieden.';return}
  try{await post('/login/passwort',{old:$('pOld').value,password:$('pNew').value});$('pForm').reset();$('pName').value=state.me.name;$('pDone').words='Gespeichert. Alle anderen Sitzungen des Admin-Kontos sind beendet.'}catch(x){$('pError').words=x.message}
 }
-$('logout').onclick=async()=>{try{await post('/login/ende');location.reload()}catch(e){fail(e)}}
 
 // --- KI-Zusammenfassungen -------------------------------------------------
 const AI_SCOPE={uebersicht:'letzte 7 Tage',meldungen:'neueste Berichte und kritische Hinweise, unabhängig von den Filtern',ransomware:'letzte 7 Tage, unabhängig von den Filtern',auswertung:'letzte 30 Tage',watchlist:'letzte 30 Tage'}
 function aiBoxes({ai,watch}){
  for(const el of document.querySelectorAll('[data-ai]')){
   const part=el.dataset.ai,t=ai.texts[part],error=ai.error||ai.errors[part]
-  el.hidden=!ai.active||part==='watchlist'&&!(ai.watch&&watch.length)||!t&&!ai.running&&!error
+  el.hidden=!isFeatureEnabled('ai.summaries')||part==='watchlist'&&!(ai.watch&&watch.length)||!t&&!ai.running&&!error
   if(el.hidden)continue
   fill(el,h('div',{cls:'flex'},h('h2',{text:'KI-Zusammenfassung'}),tag('KI-generiert','purple')),
    t?t.text.split('\n').map(p=>h('p',{text:p})):h('p',{text:ai.running?'Der Text wird gerade erzeugt …':'Noch kein Text vorhanden.'}),
    t?h('p',{cls:'caption',text:'Zeitraum: '+AI_SCOPE[part]+' · erzeugt '+stamp(t.created)+' mit '+t.model+' · kann Fehler enthalten'}):null,
-   error?h('p',{cls:'caption'},'Letzter Versuch gescheitert: '+error+'. ',state?.me.admin?h('a',{href:'#ki',text:'KI-Einstellungen'}):null):null)
+   error?h('p',{cls:'caption'},'Letzter Versuch gescheitert: '+error+'. ',state?.me.admin?h('a',{href:'#einstellungen/ki',text:'KI-Einstellungen'}):null):null)
  }
 }
 let aiDirty=false
@@ -1745,10 +1779,10 @@ function kioskStamp(){
 }
 function kioskPage(d){
  kioskStamp()
- fill('kioskThreat',gauge(d.threat),ownPart(d.own))
- fill('kioskMetrics',metricCards(d,true))
- fill('kioskList',h('h2',{text:'Heute zuerst'}),d.briefing?.updates.length?h('ul',{cls:'steps'},d.briefing.updates.slice(0,5).map(u=>h('li',null,h('b',{text:u.id}),h('span',null,u.title,h('br'),h('small',{text:u.why})),h('span',{text:u.advice})))):h('p',{text:'Noch kein Briefing vorhanden.'}))
- ticker($('kioskTicker'),d.ticker)
+ fill('kioskThreat',gauge(d.threat),isFeatureEnabled('watchlist')?ownPart(d.own):null)
+ fill('kioskMetrics',isFeatureEnabled('metrics')&&isFeatureEnabled('watchlist')?metricCards(d,true):null)
+ fill('kioskList',!isFeatureEnabled('advice')?null:[h('h2',{text:'Heute zuerst'}),d.briefing?.updates.length?h('ul',{cls:'steps'},d.briefing.updates.slice(0,5).map(u=>h('li',null,h('b',{text:u.id}),h('span',null,u.title,h('br'),h('small',{text:u.why})),h('span',{text:u.advice})))):h('p',{text:'Noch kein Briefing vorhanden.'})])
+ if(isFeatureEnabled('ticker'))ticker($('kioskTicker'),d.ticker)
  // Nur ganze Einträge zeigen. Am Büromonitor scrollt niemand.
  const list=$('kioskList')
  if(matchMedia('(min-width:62.51em)').matches)while(list.scrollHeight>list.clientHeight+1&&list.querySelectorAll('li').length>1)list.querySelector('li:last-child').remove()
@@ -1756,7 +1790,7 @@ function kioskPage(d){
 const tick=()=>{kioskStamp();wallStamp();$('clock').textContent=new Date().toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'})}
 function kiosk(on){
  $('kiosk').hidden=!on
- document.querySelector('main').inert=$('top').inert=on
+ for(const part of ['main','#side','#top'])document.querySelector(part).inert=on
  if(on){tick();if(state)kioskPage(state);$('kioskClose').focus()}else $('kioskOpen').focus()
 }
 $('kioskOpen').onclick=()=>{kiosk(true);document.documentElement.requestFullscreen?.().catch(()=>{})}
@@ -1770,64 +1804,24 @@ setInterval(tick,5000)
 const STAGES=[['Schwachstellen',BLUE,['CISA','modified','CVE List','Microsoft','FIRST EPSS']],['Warnungen',AMBER,['GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England']],
  ['Vorfälle',VIOLET,['ransomware.live','RansomLook','Have I Been Pwned']],['Berichte',CYAN,[]],['',GREEN,['TED','Tenable','Auswertung']]]
 const stageOf=name=>STAGES.find(s=>s[2].includes(name))||STAGES[3]
-let ringPlan='',ringEnd=0
-function arc(r,from,to){
- const at=a=>(60+r*Math.sin(a)).toFixed(2)+' '+(60-r*Math.cos(a)).toFixed(2),middle=(from+to)/2
- // Zwei Hälften, weil ein Bogen allein keinen ganzen Kreis zeichnen kann.
- return `M${at(from)}A${r} ${r} 0 0 1 ${at(middle)}A${r} ${r} 0 0 1 ${at(to)}`
-}
-function drawRings(plan){
- const stages=STAGES.map(s=>[s[1],plan.filter(name=>stageOf(name)===s)]).filter(s=>s[1].length)
- // Wenige Ringe werden breiter, damit der Kreis immer gleich groß bleibt.
- const pitch=Math.min(12,34/stages.length),width=pitch*.62
- $('rings').querySelector('svg').replaceChildren(
-  ...stages.map(([color,names],i)=>{
-   const r=57-width/2-i*pitch,part=2*Math.PI/names.length,gap=names.length>1?(width+2.2)/r:0
-   return svg('g',{cls:'ring',style:`--tone:${color};--i:${i}`,'stroke-width':width.toFixed(2)},names.map((name,n)=>{
-    const d=arc(r,n*part+gap/2,(n+1)*part-gap/2)
-    return svg('g',{cls:'part',data:{name}},['base','full','light'].map(cls=>svg('path',{cls,d,pathLength:100})))
-   }))
-  }),
-  svg('text',{cls:'count',x:60,y:61}),svg('text',{cls:'of',x:60,y:73}),svg('path',{cls:'check',d:'M49 60.500l8 8 15-17',pathLength:100}),svg('path',{cls:'alert',d:'M60 49v13M60 70v.01'}),
-  svg('path',{cls:'again',d:'M71.500 56.500a12 12 0 1 0-.600 8.500M72.500 47v9.500H63'}))
-}
-// Beim Abruf zeigt der Kreis, was in diesem Lauf ansteht. Sonst steht er für alle Quellen und startet auf Klick einen Abruf.
-function rings(d,busy){
- const box=$('rings'),run=d.plan||[],at=run.indexOf(d.job),over=!busy&&box.classList.contains('busy')&&run.length>0
- if(!busy&&!over&&ringEnd)return
- clearTimeout(ringEnd);ringEnd=0
- $('progress').hidden=!busy;$('ringStart').setAttribute('aria-disabled',busy)
- if(busy&&!run.length){box.className='busy';return}
- const plan=busy||over?run:[...d.sources,...(state?.tenable?.active?['Tenable']:[]),'Auswertung'],done=busy?Math.max(0,at):plan.length
- const key=plan.join('|')
- if(ringPlan!==key){ringPlan=key;drawRings(plan)}
- // Nach einem Neustart kennt nur die Übersicht die Fehler des letzten Abrufs.
- const failed=plan.filter((name,i)=>i<done&&(d.errors[name]||!busy&&!over&&state?.fetches.find(f=>f.source===name)?.error))
- box.className=busy?'busy':over?'over'+(failed.length||d.errors.Datenbank?' failed':''):''
- let late=0
- for(const part of box.querySelectorAll('.part')){
-  const i=plan.indexOf(part.dataset.name),before=part.classList.contains('done')
-  part.setAttribute('class','part'+(i<done?' done':busy&&i===at?' run':'')+(failed.includes(part.dataset.name)?' bad':''))
-  // Was zwischen zwei Abfragen zusammen fertig wurde, füllt sich nacheinander.
-  if(i<done&&!before)part.style.setProperty('--late',late++*140+'ms')
- }
- for(const ring of box.querySelectorAll('.ring'))ring.classList.toggle('now',!!ring.querySelector('.run'))
- box.querySelector('.count').textContent=num(done);box.querySelector('.of').textContent='/ '+num(plan.length)
- $('progress').max=plan.length;$('progress').value=done
- $('progress').setAttribute('aria-valuetext',T('Schritt '+Math.min(done+1,plan.length)+' von '+plan.length))
- // Der Haken bleibt kurz stehen, dann ist der Kreis wieder bereit.
- if(over)ringEnd=setTimeout(()=>{ringEnd=0;rings(d,false)},4200)
+// Der Ring um „Aktualisieren“ füllt sich mit jeder fertigen Quelle.
+function ringShow(d,busy){
+ const run=d.plan||[],done=Math.max(0,run.indexOf(d.job)),share=busy&&run.length?100*done/run.length:0,button=$('refresh'),failed=!busy&&Object.keys(d.errors).length>0
+ button.classList.toggle('busy',busy);button.classList.toggle('failed',failed)
+ button.querySelector('.part')?.setAttribute('style','stroke-dashoffset:'+(100-share))
+ const text=busy?'Aktualisiere, Schritt '+Math.min(done+1,run.length||1)+' von '+(run.length||1):failed?'Alles aktualisieren, zuletzt mit Fehlern':'Alles aktualisieren'
+ for(const name of ['title','aria-label'])button.setAttribute(name,T(text))
+ $('progress').hidden=!busy;$('progress').max=run.length||1;$('progress').value=done
 }
 function progress(d){
  const errors=Object.keys(d.errors).length,notes=Object.keys(d.notes||{}).length,busy=!!d.job
  $('state').className=busy?'busy':errors?'':d.finished?'done':''
  const stage=busy&&d.plan?.includes(d.job)?stageOf(d.job)[0]:''
  $('state').words=busy?(stage?stage+' · ':'')+nameOf(d.job)+(d.detail?' · '+d.detail:''):
-  d.finished?(errors?'Teilweise aktualisiert, '+plural(errors,'Fehler','Fehler'):'Alle '+d.sources.length+' Quellen geprüft')+(notes?' · '+plural(notes,'Hinweis','Hinweise')+' unter Quellen':'')+' · '+new Date(d.finished).toLocaleTimeString('de-DE'):'Quellenstand unter „Quellen“'
+  d.finished?(errors?'Teilweise aktualisiert, '+plural(errors,'Fehler','Fehler'):'Alle '+d.sources.length+' Quellen geprüft')+(notes?' · '+plural(notes,'Hinweis','Hinweise')+' bei den Datenquellen':'')+' · '+new Date(d.finished).toLocaleTimeString('de-DE'):'Noch kein Abruf seit dem Start'
  if(!busy&&d.next)$('state').textContent+=T(' · nächster Abruf ')+new Date(d.next).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'})
- rings(d,busy);alertBadge(d.alerts);tellApp({busy,state:$('state').textContent})
+ ringShow(d,busy);alertBadge(d.alerts);tellApp({busy,state:$('state').textContent})
  $('refresh').disabled=busy
- $('refresh').words=busy?'Aktualisiere …':'↻ Alles aktualisieren'
  const outdated=!busy&&(!d.feeds.modified||d.feeds.modified.slice(0,10)<d.end)
  $('notice').words=Object.entries(d.errors).map(([k,v])=>nameOf(k)+' nicht aktualisiert: '+v).join(' · ')+(outdated?' Die CVE-Daten sind nicht von heute. Bitte aktualisieren.':'')
  // Am Zeitstempel erkennt die Seite auch Abrufe, die zwischen zwei Statusabfragen begonnen und geendet haben.
@@ -1847,13 +1841,16 @@ async function watchJob(){
   if(progress(await get('/data',{filter:'kev',days:7}))||!state||stale){await refreshOverview();if(page==='meldungen')load();if(page==='ransomware')loadRansom();if(page==='tenable')loadSystems()}
  }catch(e){fail(e);poll=setTimeout(watchJob,5000)}
 }
-$('refresh').onclick=$('ringStart').onclick=async()=>{
+$('refresh').onclick=async()=>{
  if($('refresh').disabled)return
- $('refresh').disabled=true;$('rings').className='busy';$('state').words='Aktualisierung wird gestartet …'
- try{await post('/sync');watchJob()}catch(e){$('refresh').disabled=false;$('rings').className='';$('notice').words='Aktualisierung fehlgeschlagen. '+e.message}
+ $('refresh').disabled=true;$('refresh').classList.add('busy');$('state').words='Aktualisierung wird gestartet …'
+ try{await post('/sync');watchJob()}catch(e){$('refresh').disabled=false;$('refresh').classList.remove('busy');$('notice').words='Aktualisierung fehlgeschlagen. '+e.message}
 }
-let resizing
-addEventListener('resize',()=>{clearTimeout(resizing);resizing=setTimeout(()=>{if(!$('kiosk').hidden&&state)kioskPage(state);resized();if(page==='meldungen')drawTrend();if(page==='ransomware')drawRansom();if(page==='radar'&&RR.data)radarPage();if(page==='auswertung')drawHistory()},100)})
+let resizing,mainWidth=0
+const refit=()=>{clearTimeout(resizing);resizing=setTimeout(()=>{if(!$('kiosk').hidden&&state)kioskPage(state);resized();if(page==='meldungen')drawTrend();if(page==='ransomware')drawRansom();if(page==='radar'&&RR.data)radarPage();if(page==='auswertung')drawHistory()},100)}
+addEventListener('resize',refit)
+// Auch die Leiste verändert den Platz, ohne dass sich das Fenster ändert.
+globalThis.ResizeObserver&&new ResizeObserver(([e])=>{const w=Math.round(e.contentRect.width);if(mainWidth&&Math.abs(w-mainWidth)>8)refit();mainWidth=w}).observe(document.querySelector('main'))
 addEventListener('hashchange',()=>route(true))
 async function init(){
  try{
@@ -1864,10 +1861,7 @@ async function init(){
  await refreshOverview()
  watchJob()
 }
-init()
-
-// --- Symbole in Navigation und Überschriften ------------------------------
-for(const a of document.querySelectorAll('.links a'))a.prepend(shape(PAGE_SYMBOLS[a.hash.slice(1)]))
+// --- Symbole in Überschriften ----------------------------------------------
 for(const head of document.querySelectorAll('main .page h2')){
  const form=(HEAD_SYMBOLS.find(([words])=>words.test(head.textContent||head.id))||[])[1]
  // Als Maske, damit wechselnde Überschriften das Symbol behalten.
@@ -1875,12 +1869,17 @@ for(const head of document.querySelectorAll('main .page h2')){
 }
 // Lichtkegel, der dem Zeiger über die Karten folgt.
 addEventListener('pointermove',e=>{
- if(e.pointerType!=='mouse'||still||calm.matches)return
- const card=e.target.closest?.('.tile,.metric,.jump,.panel,.list .row,.cards button,.hub')
+ if(!isClassic()||e.pointerType!=='mouse'||still||calm.matches)return
+ const card=e.target.closest?.('.tile,.metric,.jump,.panel,.cards button')
  if(!card)return
  const box=card.getBoundingClientRect()
  card.style.setProperty('--mx',e.clientX-box.left+'px');card.style.setProperty('--my',e.clientY-box.top+'px')
 },{passive:true})
-bindBoards();bindProfile();bindAlerts();bindCourse();bindTasks()
-// Zuletzt, weil die Symbole der Überschriften an den deutschen Wörtern hängen.
+bindBoards();bindProfile();bindAlerts();bindCourse();bindTasks();bindSettings()
+// Weil die Symbole der Überschriften an den deutschen Wörtern hängen, kommt die Übersetzung danach.
 translatePage()
+markFeatures();applyLook();bindSide();tellTheme()
+lightDevice.addEventListener?.('change',()=>tellTheme())
+// Was bisher nur in diesem Browser gewählt war, gehört ab jetzt zum Konto.
+if(OWNER&&oldLook.thema&&!parsed(given).thema)setLook(oldLook)
+init()

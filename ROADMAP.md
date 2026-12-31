@@ -15,6 +15,14 @@
 
 Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 
+## Neue Oberfläche und persönliche Auswahl (1.0.5)
+
+- [x] **Designsystem** mit Graphite als Vorgabe, dazu Slate, Sage, Carbon und Paper
+- [x] **Seitenleiste** mit Favoriten, eigener Reihenfolge und Startseite
+- [x] **Einstellungen** an einem Ort, mit Suche
+- [x] **Module und Funktionen** je Person ein- und ausschaltbar, mit Arbeitsprofilen
+- [x] **Maßnahmen** als Liste oder Kanban-Board, mit Schnellerfassung, Detailansicht und Verknüpfung zur Quelle
+
 ### Mögliche nächste Schritte
 
 - **Angriffstechniken** je Gruppe aus MITRE ATT&CK. Dafür braucht es eine weitere Quelle und die Prüfung ihrer Bedingungen.

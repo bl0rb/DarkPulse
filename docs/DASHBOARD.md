@@ -2,7 +2,7 @@
 
 ## Bedienung
 
-Die **Übersicht** zeigt euer gewähltes Dashboard. Ohne eigene Änderungen ist das die Vorlage „Lage auf einen Blick“, die bisherige Startseite. Gespeichert wird automatisch, sobald du etwas änderst.
+Die **Übersicht** zeigt euer gewähltes Dashboard. Ohne eigene Änderungen ist das die Vorlage deines [Arbeitsprofils](EINSTELLUNGEN.md#arbeitsprofile), im Profil „Standard“ also „Lage auf einen Blick“. Gespeichert wird automatisch, sobald du etwas änderst.
 
 | Aufgabe | So geht es |
 | --- | --- |
@@ -19,11 +19,13 @@ Die **Übersicht** zeigt euer gewähltes Dashboard. Ohne eigene Änderungen ist 
 
 Für Desktop (12 Spalten), Tablet (6) und Handy (2) gibt es getrennte Anordnungen. Fehlt eine, entsteht sie aus der großen. Überschneidungen löst Lagebild selbst auf und schließt Lücken nach oben.
 
+**Ausgeschaltete Funktionen:** Ihre Widgets nehmen keinen Platz ein und laden keine Daten, die Nachbarn wachsen in die Lücke. Gespeichert bleiben sie samt Platz und Einstellungen. Beim Bearbeiten steht oben, wie viele gerade ausgeblendet sind, der Katalog zeigt nur, was eingeschaltet ist.
+
 Dashboards gehören zur Person, bis zu 30 je Konto mit je 60 Widgets. Im Einzelplatzbetrieb gehören sie dem Admin-Konto. Wird jemand entfernt, verschwinden auch dessen Dashboards.
 
 ## Ein neues Widget
 
-1. **Eintrag in `widgets.json`**: Name, Gruppe, Symbol, `bild` (Skizze im Katalog, eine Art aus `SKETCHES` in `widgets.js`), Beschreibung, `klein` (Mindestgröße), `vorgabe` (Standardgröße), `daten` und `felder` mit Vorgabewerten. Server und Browser lesen dieselbe Datei.
+1. **Eintrag in `widgets.json`**: Name, Gruppe, Symbol, `bild` (Skizze im Katalog, eine Art aus `SKETCHES` in `widgets.js`), Beschreibung, `klein` (Mindestgröße), `vorgabe` (Standardgröße), `daten`, `felder` mit Vorgabewerten und `braucht` (Kennungen aus `funktionen.json`, ohne die das Widget nicht erscheint). Server und Browser lesen dieselbe Datei.
 2. **Darstellung in `VIEWS`** (`widgets.js` oder die Datei der passenden Seite). Sie bekommt `{o, d, tiny, after}`: Einstellungen, Übersichtsdaten, „wenig Platz“ und eine Funktion für alles, was erst nach dem Einfügen geht, etwa Diagramme. Zurück kommen Elemente oder ein Versprechen darauf.
 3. **Daten über `shared(pfad, parameter)`** holen. Gleiche Abfragen laufen je Datenstand nur einmal, egal wie viele Widgets sie brauchen.
 4. **Übersetzung** in `englisch.js`, sonst schlägt `LanguageTest` fehl.

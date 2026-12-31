@@ -52,8 +52,36 @@ Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versione
 | `widgets.js` | Dashboards und Darstellung der Widgets |
 | `macos/`, `charts/darkpulse/` | macOS-App und Helm-Chart, siehe [TECHNIK.md](TECHNIK.md#macos-app) |
 | `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` | Seiten und Widgets der jeweiligen Bereiche |
+| `funktionen.py`, `funktionen.json`, `funktionen.js` | Persönliche Funktionsauswahl: Register, Prüfung, Wirkung in der Oberfläche |
+| `leiste.js`, `einstellungen.js`, `aufgabe.js` | Kopf und Menü, Einstellungsseite, einzelne Maßnahme |
+| `theme.js`, `style.css`, `designs.css` | Aussehen: Auswahl, Designsystem, die sechs älteren Designs |
 
 Neue Dateien gehören zusätzlich in `.dockerignore` und, sofern sie der Browser lädt, in `STATIC` in `app.py`.
+
+## Neue Oberfläche und persönliche Auswahl (31.12.2026)
+
+Gemeinsamer Plan für Design, Navigation, Einstellungen, Module und Maßnahmen, damit nichts doppelt entsteht:
+
+| Phase | Inhalt | Baut auf |
+| --- | --- | --- |
+| 1 | Bestand aufnehmen, Register aller Funktionen | – |
+| 2 | `funktionen.py`, Tabelle `preferences`, Migration, Rechte | 1 |
+| 3 | Designsystem mit Graphite, vier weiteren Designs und getrenntem App-Icon | – |
+| 4 | Seitenleiste, Kopf, persönliche Navigation | 2, 3 |
+| 5 | Einstellungsseite, Arbeitsprofile | 2, 4 |
+| 6 | Maßnahmen: Liste, Schnellerfassung, Detailansicht, Board, Verknüpfungen | 2, 3 |
+| 7 | Alle Seiten, Widgets, Suche, Dialoge und Mitteilungen anbinden | 2 bis 6 |
+| 8 | Tests, Browserprüfung, Gegenprüfung, Dokumentation | alle |
+
+Entscheidungen:
+
+1. **Ein Register für Server und Browser**, wie bei den Widgets. Sonst liefen Regeln und Anzeige auseinander. Ein Test vergleicht beide.
+2. **Gespeichert werden Abweichungen vom Profil**, nicht der ganze Stand. Neue Funktionen bekommen so ihre Vorgabe, und „angepasst“ lässt sich anzeigen.
+3. **Teiländerungen statt ganzer Formulare**, bei Einstellungen und bei Maßnahmen. Was eine Ansicht ausblendet, kann sie nicht versehentlich leeren.
+4. **Auswahl ist Komfort, kein Schutz.** Rechte prüft weiterhin nur der Server.
+5. **Die Einstellungen kommen mit der Seite.** So stimmen Farben und Menü vom ersten Bild an.
+6. **Die sechs älteren Designs bleiben**, ihre Effekte stehen in einer eigenen Datei. Aufbau und Abstände teilen sie mit den neuen.
+7. **Bewusst nicht gebaut:** Schalter für KI-Bewertungen, KI-Empfehlungen und akustische Hinweise, denn diese Funktionen gibt es nicht.
 
 ## Bewertung
 
@@ -75,17 +103,28 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 - [x] Prüfung in vier Bereichen mit Gegenprüfung: 31 bestätigte Funde, alle behoben, die auf dem Server mit Regressionstests
 - [x] Prüfung des ganzen Programms: 73 weitere Funde, alle nach Freigabe der offenen Entscheidungen mit Regressionstests behoben
 - [x] Auslieferung auf drei Wegen: Docker, Helm-Chart und macOS-App, dazu Mitteilungen bei neuen wichtigen Meldungen
+- [x] Neue Oberfläche, persönliche Auswahl und Maßnahmen, geprüft in fünf Bereichen mit Gegenprüfung: 38 bestätigte Funde, alle behoben, einer davon (Rückwechsel auf eine ältere Fassung) nur in [TECHNIK.md](TECHNIK.md) beschrieben
 
 ## Letzter Prüfstand (31.12.2026)
 
-- 539 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
-- `node --check` für alle JavaScript-Dateien
-- Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet
-- Browser: alle neuen Seiten, 53 Widgets, 9 Vorlagen, Desktop, Tablet, Handy, Großbild, Deutsch und Englisch, mit einer Testkopie und erfundenen Einträgen
+Mit der neuen Oberfläche geprüft:
+
+- 627 Tests bestanden unter Python 3.9 und 3.15 (dort sind 92 übersprungen, vor allem Browser-Tests, weil im Image kein Node liegt)
+- `node --check` für alle JavaScript-Dateien, einzeln und zusammengefügt
+- Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet, erster Abruf der öffentlichen Quellen in eine leere Datenbank
+- Helm-Chart: `helm lint --strict` und Vorlage mit Ingress
+- macOS-App auf Apple-Chip mit macOS 27: gebaut, Signatur, Start des Servers, Sicherung, Ende mit der App und nach einem Absturz
+- Browser, mit einer Testkopie: alle Seiten in Graphite, Übersicht in allen neuen Designs und Eclipse, Breiten von 360 bis 1920 Pixel, Deutsch und Englisch, Profile, Kanban mit der Maus, Tastatur und Fokus, Dichte, Vollbild, Büromonitor
+- WebKit, die Engine von Safari und der macOS-App: 15 Ansichten in vier Breiten ohne Skriptfehler, abgeschnittenen Text oder seitliches Scrollen
+- Kontraste nach WCAG AA für alle neuen Designs mit jeder Akzentfarbe, als Test
+
+Aus dem Stand davor, seither nicht wiederholt:
+
 - Helm-Chart in k3s 1.37: Installation, Update mit Ingress, Deinstallation mit erhaltenen Daten, Schlüssel aus einem Secret
-- macOS-App auf Apple-Chip mit macOS 27: Update auf eine neuere Version, Abwehr verfälschter und älterer Dateien, Start, Anmeldung, Menüleiste, Mitteilungen, PDF, Sichern, Vollbild, Beenden, Absturz von App und Server
-- GitHub: alle Prüfungen bestanden, darunter das Chart in einem kind-Cluster und der Start der App auf einem Mac mit Intel-Prozessor
-- Nicht geprüft: macOS-App auf Systemen vor macOS 26, Fenster und Menüs auf Intel, Beglaubigung durch Apple, Anmeldung mit Microsoft im Fenster der App, Ingress mit echtem Controller, Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, sechs Designs einzeln, Vorleseprogramme, eine Datenbank mit monatelanger Historie
+- macOS-App: Update auf eine neuere Version, Abwehr verfälschter und älterer Dateien, Fenster, Menüleiste, Mitteilungen, PDF, Vollbild
+- GitHub: alle Prüfungen des Pull Requests, darunter das Chart in einem kind-Cluster und der Start der App auf einem Mac mit Intel-Prozessor
+
+Nicht geprüft: die neue Oberfläche in Firefox, Bedienung im Fenster der macOS-App, echte Touch-Geräte, Vorleseprogramme, fünf der sechs älteren Designs einzeln, macOS-App auf Systemen vor macOS 26, Beglaubigung durch Apple, Anmeldung mit Microsoft im Fenster der App, Ingress mit echtem Controller, Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, eine Datenbank mit monatelanger Historie.
 
 ## Nächste Schritte
 

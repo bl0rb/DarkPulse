@@ -17,6 +17,15 @@ function arrange(spots,moved){
 const least=(w,grid)=>[Math.min(WIDGETS[w.art].klein[0],GRIDS[grid]),WIDGETS[w.art].klein[1]]
 // Minimierte Widgets belegen nur ihre Kopfzeile. Ihre eigentliche Höhe bleibt gespeichert.
 const shownSpots=(widgets,grid)=>arrange(widgets.map(w=>({...w.platz[grid],h:w.zu?1:w.platz[grid].h,id:w.id})))
+// Fehlen Widgets, weil ihre Funktion ausgeschaltet ist, wachsen die Nachbarn in die Lücke. Gespeichert wird das nicht, sonst fehlte später der alte Platz.
+function fillGaps(spots,columns){
+ for(const s of [...spots].sort((a,b)=>a.y-b.y||a.x-b.x)){
+  const free=change=>!spots.some(o=>o!==s&&hits({...s,...change},o))
+  while(s.x+s.w<columns&&free({w:s.w+1}))s.w++
+  while(s.x&&free({x:s.x-1,w:s.w+1})){s.x--;s.w++}
+ }
+ return spots
+}
 const freeRow=(widgets,grid)=>Math.max(0,...widgets.map(w=>w.platz[grid].y+w.platz[grid].h))
 const gridFor=width=>width>=62?'gross':width>=40?'mittel':'klein' // Breite in rem
 
@@ -33,8 +42,13 @@ function shifted(widgets,grid,id,change){
  else{me.y=Math.max(0,me.y+(change.y||0));arrange(spots,me)}
  return JSON.stringify(spots)===before?null:spots
 }
+// Ausgeblendete Widgets behalten ihren Platz in der Reihenfolge: gleich vor dem Widget, das bisher auf sie folgte.
 function keepSpots(widgets,grid,spots){
+ const all=spots.length<widgets.length?shownSpots(widgets,grid).sort((a,b)=>a.y-b.y||a.x-b.x):[],seen=id=>spots.find(s=>s.id===id)
  for(const s of spots){const w=widgets.find(w=>w.id===s.id);w.platz[grid]={x:s.x,y:s.y,w:s.w,h:w.zu?w.platz[grid].h:s.h}}
+ if(!all.length)return
+ const full=arrange(all.map((s,i)=>{const own=seen(s.id),next=own||all.slice(i+1).map(n=>seen(n.id)).find(Boolean);return own?{...own,y:own.y*2+1}:{...s,y:next?next.y*2:1e6}}))
+ for(const s of full){const p=widgets.find(w=>w.id===s.id).platz[grid];p.x=s.x;p.y=s.y}
 }
 // Ziehen am Kopf (mode „x“) oder an der Ecke (mode „w“). done bekommt die fertige Anordnung oder null nach Abbruch.
 // Liefert true, wenn das Ziehen begonnen hat. Rechtsklick und zweiter Finger beginnen keines, dann kommt auch kein done.

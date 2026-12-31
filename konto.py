@@ -12,9 +12,9 @@ FREE, SLOWEST = 5, 30  # So viele Fehlversuche ohne Wartezeit, danach höchstens
 
 
 class Denied(ValueError):
-    def __init__(self, message, code=401):
+    def __init__(self, message, code=401, **more):
         super().__init__(message)
-        self.code = code
+        self.code, self.more = code, more  # more steht zusätzlich in der Antwort, etwa was schon vorhanden ist.
 
 
 def derive(password, salt, rounds):

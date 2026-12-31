@@ -36,6 +36,7 @@ import eigene
 import ketten
 import ki
 import konto
+import funktionen
 import massnahmen
 import melden
 import pdf
@@ -172,6 +173,7 @@ def init():
         CREATE TABLE IF NOT EXISTS dashboards(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, name TEXT, data TEXT, created TEXT, changed TEXT);
         CREATE INDEX IF NOT EXISTS dashboards_owner ON dashboards(owner);
         CREATE TABLE IF NOT EXISTS dashboard_prefs(owner TEXT PRIMARY KEY, data TEXT);
+        CREATE TABLE IF NOT EXISTS preferences(owner TEXT PRIMARY KEY, data TEXT, changed TEXT);
         CREATE TABLE IF NOT EXISTS summaries(part TEXT PRIMARY KEY, text TEXT, model TEXT, created TEXT, checked TEXT, hash TEXT);
         """)
         if 'oid' not in {r[1] for r in db.execute('PRAGMA table_info(sessions)')}:
@@ -189,6 +191,10 @@ def init():
         if not get_meta(db, 'names_cleared'):
             own_unname(db, 0)
             set_meta(db, 'names_cleared', now())
+        # Wer Lagebild schon vor der Funktionsauswahl genutzt hat, behält alles, was er kannte. Das Profil „Standard“ gilt nur für neue Personen.
+        if not get_meta(db, 'preferences_since'):
+            db.execute("INSERT OR IGNORE INTO preferences SELECT ?,?,'' FROM account UNION ALL SELECT oid,?,'' FROM people WHERE oid IS NOT NULL", (LOCAL, *[json.dumps(funktionen.blank(''))]*2))
+            set_meta(db, 'preferences_since', now())
     datenbank.adopt(DB, (ki.NAME, tenable.NAME, entra.NAME))
 
 
@@ -4235,30 +4241,85 @@ def sender_try(data, user):
 # --- Maßnahmen ------------------------------------------------------------
 # Pflegen darf sie jeder Angemeldete, löschen nur ein Verwalter. Jede Änderung steht im Verlauf.
 
+def person_key(owner):
+    """Feste Kennung eines Kontos für die Oberfläche. Sie verrät weder Adresse noch Objekt-ID."""
+    return hashlib.sha256(('person '+owner).encode()).hexdigest()[:16]
+
+
+def person_names(db):
+    """Alle Konten, denen sich eine Maßnahme zuweisen lässt: Kennung -> Name."""
+    known = account(db)
+    people = {person_key(oid): name or mail for oid, name, mail in db.execute("SELECT oid,name,mail FROM people WHERE oid IS NOT NULL AND state='aktiv'")}
+    return dict({person_key(LOCAL): known['name']} if known else {}, **people)
+
+
 def task_rows(db):
-    today = window()[1]
-    rows = [dict(json.loads(r[1]), id=r[0], created=r[2], author=r[3], changed=r[4]) for r in db.execute('SELECT id,data,created,author,changed FROM tasks')]
+    today, names = window()[1], person_names(db)
+    rows = [dict(massnahmen.EMPTY, **json.loads(r[1]), id=r[0], created=r[2], author=r[3], changed=r[4]) for r in db.execute('SELECT id,data,created,author,changed FROM tasks')]
     for r in rows:
-        r['frist'] = massnahmen.due(r, today)
+        r['frist'], r['wieder'] = massnahmen.due(r, today), massnahmen.again(r, today)
+        r['verantwortlich'] = names.get(r['person'], r['verantwortlich'])  # Wer umbenannt wurde, erscheint mit dem neuen Namen.
     return sorted(rows, key=massnahmen.rank)
 
 
-def task_page(params):
+def task_page(params, user):
+    """Liste, Board (ansicht=board) oder mit id eine einzelne Maßnahme samt Verlauf."""
+    me = person_key(user['owner'])
     with database() as db:
-        rows = task_rows(db)
+        rows, names = task_rows(db), person_names(db)
+        accounts = dict(ich=me, konten=sorted(([k, n] for k, n in names.items()), key=lambda k: k[1].casefold()))
         if params.get('id'):
             found = next((r for r in rows if str(r['id']) == params['id']), None)
             if not found:
                 raise LookupError('Diese Maßnahme ist nicht mehr vorhanden')
             log = [dict(at=r[0], who=r[1], kind=r[2], text=json.loads(r[3])) for r in db.execute('SELECT at,who,kind,text FROM task_log WHERE task=? ORDER BY id DESC', (found['id'],))]
-            return dict(found, log=log)
-    state, priority, frist = (params.get(k, '') for k in ('status', 'prioritaet', 'frist'))
-    if state not in ('', 'aktiv', *massnahmen.STATES) or priority not in ('', *massnahmen.PRIORITIES) or frist not in ('', 'ueberfaellig', 'bald', 'vorlage'):
+            return dict(found, log=log, **accounts)
+    board = params.get('ansicht') == 'board'
+    fits = massnahmen.chooser(dict(params, status='') if board else params, me, names)
+    chosen = massnahmen.ordered([r for r in rows if fits(r)], params.get('sort') or 'dringend', params.get('ab') == '1')
+    active = [r for r in rows if r['status'] in massnahmen.ACTIVE]
+    result = dict(accounts, total=len(chosen), counts=Counter(r['status'] for r in rows), late=sum(r['frist'] == 'ueberfaellig' for r in rows), soon=sum(r['frist'] == 'bald' for r in rows), again=sum(r['wieder'] for r in rows),
+                  active=len(active), mine=sum(r['person'] == me for r in active), nobody=sum(not r['verantwortlich'] for r in active), people=sorted({r['verantwortlich'] for r in rows if r['verantwortlich']}, key=str.casefold),
+                  others=sorted({r['verantwortlich'] for r in rows if r['verantwortlich'] and r['person'] not in names}, key=str.casefold), states=massnahmen.STATES, priorities=massnahmen.PRIORITIES)
+    if board:
+        # Offenes steht vollständig da. Von Erledigtem genügen zunächst die letzten, sonst wächst die Spalte ohne Ende.
+        columns = {state: [r for r in chosen if r['status'] == state] for state in massnahmen.BOARD}
+        decided = {state: [r for r in chosen if r['status'] == state] for state in massnahmen.STATES if state not in massnahmen.BOARD}
+
+        def lane(state, found):
+            if state not in massnahmen.ACTIVE:
+                found = massnahmen.ordered(found, 'geaendert')[:None if params.get('alle') == '1' else TASK_DONE]
+            return [{k: v for k, v in r.items() if k not in massnahmen.LONG} for r in found]
+
+        lanes = lambda part: [dict(status=state, total=len(found), rows=lane(state, found)) for state, found in part.items()]
+        return dict(result, spalten=lanes(columns), entscheidungen=lanes(decided))
+    size = int(params.get('anzahl', 30))
+    if size not in funktionen.SIZES:
         raise ValueError('Unbekannter Filter')
-    chosen = [r for r in rows if massnahmen.fits(r, analysis.norm(params.get('q', '')[:100]).split(), state, priority, params.get('person', '')[:120], frist)]
-    offset = max(0, int(params.get('page', 0)))*30
-    return dict(total=len(chosen), rows=chosen[offset:offset+30], counts=Counter(r['status'] for r in rows), late=sum(r['frist'] == 'ueberfaellig' for r in rows), soon=sum(r['frist'] == 'bald' for r in rows), again=sum(r['frist'] == 'vorlage' for r in rows),
-                active=sum(r['status'] in massnahmen.ACTIVE for r in rows), people=sorted({r['verantwortlich'] for r in rows if r['verantwortlich']}, key=str.casefold), states=massnahmen.STATES, priorities=massnahmen.PRIORITIES)
+    offset = max(0, int(params.get('page', 0)))*size
+    return dict(result, rows=chosen[offset:offset+size])
+
+
+TASK_DONE = 50  # So viele behobene Maßnahmen zeigt das Board, bis jemand alle verlangt.
+
+
+def task_names(db):
+    """Vor dem Entfernen von Konten: den jetzigen Namen festhalten. Danach kennt ihn niemand mehr."""
+    names = person_names(db)
+    for number, data in db.execute('SELECT id,data FROM tasks').fetchall():
+        task = json.loads(data)
+        if task.get('person') in names and task['verantwortlich'] != names[task['person']]:
+            db.execute('UPDATE tasks SET data=? WHERE id=?', (json.dumps(dict(task, verantwortlich=names[task['person']]), ensure_ascii=False), number))
+
+
+def task_links(params):
+    """Zu jeder Verknüpfung die Maßnahmen, für alle Quellen in einer Antwort. Offene stehen vorn."""
+    found = defaultdict(list)
+    with database() as db:
+        for r in task_rows(db):
+            for b in r['bezug']:
+                found[b['art']+' '+b['ref']].append(dict(id=r['id'], titel=r['titel'], status=r['status'], frist=r['frist'], verantwortlich=r['verantwortlich']))
+    return dict(rows=found)
 
 
 def task_note(db, number, user, kind, text):
@@ -4269,29 +4330,43 @@ def task_known(db, number):
     row = db.execute('SELECT data,changed FROM tasks WHERE id=?', (number,)).fetchone() if type(number) is int else None
     if not row:
         raise ValueError('Diese Maßnahme ist nicht mehr vorhanden')
-    return json.loads(row[0]), row[1]
+    return dict(massnahmen.EMPTY, **json.loads(row[0])), row[1]
 
 
 def task_save(data, user):
-    number, mark = data.pop('id', None), data.pop('changed', None)
-    task, stamp = massnahmen.check(data), now()+' '+secrets.token_hex(4)
+    number, mark, twice, stamp = data.pop('id', None), data.pop('changed', None), data.pop('doppelt', False), now()+' '+secrets.token_hex(4)
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
+        if number is None:
+            old, task = {}, massnahmen.check(data)
+        else:
+            old, known = task_known(db, number)
+            if known != mark:
+                raise konto.Denied('Diese Maßnahme wurde inzwischen geändert. Bitte neu öffnen', 409)
+            task = massnahmen.changed(old, data)
+        if task['person'] and task['person'] != old.get('person'):
+            names = person_names(db)
+            if task['person'] not in names:
+                raise ValueError('Diese Person ist unbekannt')
+            task['verantwortlich'] = names[task['person']]
         value = json.dumps(task, ensure_ascii=False)
         if number is None:
+            if twice is not True:
+                same = massnahmen.twins(task_rows(db), task)
+                if same:
+                    raise konto.Denied('Dazu gibt es schon eine offene Maßnahme', 409, vorhanden=[{k: t[k] for k in ('id', 'titel', 'status', 'verantwortlich', 'faellig', 'frist')} for t in same[:5]])
             if db.execute('SELECT count(*) FROM tasks').fetchone()[0] >= massnahmen.MOST:
                 raise ValueError('Möglich sind höchstens {} Maßnahmen'.format(massnahmen.MOST))
             number = db.execute('INSERT INTO tasks(data,created,author,changed) VALUES(?,?,?,?)', (value, now(), user['name'] or user['mail'], stamp)).lastrowid
             task_note(db, number, user, 'angelegt', '')
         else:
-            old, known = task_known(db, number)
-            if known != mark:
-                raise konto.Denied('Diese Maßnahme wurde inzwischen geändert. Bitte neu öffnen', 409)
             moved = massnahmen.differences(old, task)
             if moved:
                 db.execute('UPDATE tasks SET data=?,changed=? WHERE id=?', (value, stamp, number))
                 task_note(db, number, user, 'geaendert', moved)
-    return dict(id=number)
+            else:
+                stamp = mark
+    return dict(id=number, changed=stamp)
 
 
 def task_comment(data, user):
@@ -4390,7 +4465,7 @@ def board_prefs(db, owner):
     return dict(dict(start=None, wechsel=[], takt=60), **json.loads(row[0] if row else '{}'))
 
 
-def board_list(user):
+def board_list(params, user):
     with database() as db:
         rows = [dict(id=r[0], name=r[1], data=json.loads(r[2]), changed=r[3]) for r in db.execute('SELECT id,name,data,changed FROM dashboards WHERE owner=? ORDER BY id', (user['owner'],))]
         prefs = board_prefs(db, user['owner'])
@@ -4445,9 +4520,58 @@ def board_choose(data, user):
         db.execute('INSERT OR REPLACE INTO dashboard_prefs VALUES(?,?)', (user['owner'], json.dumps(dict(start=start, wechsel=list(dict.fromkeys(order)), takt=pace))))
 
 
+# --- Persönliche Einstellungen --------------------------------------------
+# Welche Funktionen jemand sieht, die Reihenfolge im Menü und das Aussehen. Regeln und Register stehen in funktionen.py und funktionen.json.
+
+def abilities(user):
+    """Was es in dieser Installation gibt und was die Person darf. Danach richtet sich, welche Funktionen überhaupt zur Wahl stehen."""
+    ai = ai_state()
+    return dict(tenable=scan_state()['active'], ki=ai['active'], ki_persoenlich=ai['active'] and ai['personal'] and ai['local'], verwalter=user['role'] == ADMIN)
+
+
+def preference_row(db, user):
+    row = db.execute('SELECT data,changed FROM preferences WHERE owner=?', (user['owner'],)).fetchone()
+    try:
+        return (funktionen.clean(json.loads(row[0])), row[1]) if row else (funktionen.blank(), '')
+    except ValueError:
+        print('Persönliche Einstellungen sind beschädigt, es gelten die Vorgaben', flush=True)
+        return funktionen.clean({}), row[1]
+
+
+def preferences(params, user):
+    with database() as db:
+        settings, changed = preference_row(db, user)
+    return dict(data=funktionen.full(settings), aussehen=settings['aussehen'], stand=changed, verfuegbar=abilities(user), person=dict(id=person_key(user['owner']), name=user['name'], mail=user['mail'], admin=user['role'] == ADMIN, lokal=user['local']))
+
+
+def preference_change(rule):
+    """Lesen, prüfen und schreiben in einem Zug, immer nur beim angemeldeten Konto."""
+    def run(data, user):
+        facts = abilities(user)
+        with database() as db:
+            db.execute('BEGIN IMMEDIATE')
+            settings, _ = preference_row(db, user)
+            try:
+                settings = rule(settings, data, facts)
+            except PermissionError as exc:
+                raise konto.Denied(str(exc), 403) from None
+            db.execute('INSERT OR REPLACE INTO preferences VALUES(?,?,?)', (user['owner'], json.dumps(settings, ensure_ascii=False), now()+' '+secrets.token_hex(4)))
+        return preferences({}, user)
+    return run
+
+
+def start_page(user):
+    """Die Seite samt Einstellungen der Person. So stimmen Farben und Menü vom ersten Bild an."""
+    start = preferences({}, user)
+    page = (ROOT/'index.html').read_text(encoding='utf-8')
+    page = page.replace('<html lang="de" data-theme="graphite">', '<html lang="de" data-theme="graphite" data-person="{}" data-aussehen="{}">'.format(start['person']['id'], html.escape(json.dumps(start['aussehen']))), 1)
+    # Reine Daten, kein Programm. „<“ kann den Block nicht vorzeitig beenden.
+    return page.replace('<script type="application/json" id="start"></script>', '<script type="application/json" id="start">'+json.dumps(dict(start, register=funktionen.REGISTER)).replace('<', '\\u003c')+'</script>', 1).encode()
+
+
 def board_orphans(db):
-    """Wer keinen Zugang mehr hat, hinterlässt auch keine Dashboards."""
-    for table in ('dashboards', 'dashboard_prefs'):
+    """Wer keinen Zugang mehr hat, hinterlässt auch keine Dashboards und Einstellungen."""
+    for table in ('dashboards', 'dashboard_prefs', 'preferences'):
         db.execute(f'DELETE FROM {table} WHERE owner<>? AND owner NOT IN (SELECT oid FROM people WHERE oid IS NOT NULL)', (LOCAL,))
 
 
@@ -4740,6 +4864,7 @@ def setup_finish(db, setup, person):
     else:
         # Einladungen gelten nur für den Mandanten, in dem sie ausgesprochen wurden.
         if get_meta(db, 'people_tenant') != tenant:
+            task_names(db)
             db.execute('DELETE FROM people')
         db.execute('DELETE FROM people WHERE oid=? OR mail=?', (person['oid'], setup['mail']))
         db.execute('INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?)', (setup['mail'], ADMIN, 'aktiv', person['oid'], person['name'], person['guest'], now(), setup['mail'], now()))
@@ -4800,6 +4925,7 @@ def people_change(data, user):
         if not known:
             raise ValueError('Diese Person steht nicht mehr in der Liste')
         if action == 'delete':
+            task_names(db)
             db.execute('DELETE FROM sessions WHERE mail=?', (address,))
             db.execute('DELETE FROM people WHERE mail=?', (address,))
             board_orphans(db)
@@ -4815,10 +4941,12 @@ def people_change(data, user):
 
 STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/symbole.js':('symbole.js','text/javascript'),'/style.css':('style.css','text/css'),
           '/theme.js':('theme.js','text/javascript'),'/login.js':('login.js','text/javascript'),'/sprache.js':('sprache.js','text/javascript'),'/englisch.js':('englisch.js','text/javascript'),
-          **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in ('flux','eclipse','strix','signal','prism','klassisch')},
-          '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/widgets.json':('widgets.json','application/json'),
+          **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in funktionen.ICONS},
+          '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/aufgabe.js':('aufgabe.js','text/javascript'),'/funktionen.js':('funktionen.js','text/javascript'),'/leiste.js':('leiste.js','text/javascript'),'/einstellungen.js':('einstellungen.js','text/javascript'),'/designs.css':('designs.css','text/css'),'/widgets.json':('widgets.json','application/json'),
           '/world.json':('world.json','application/json')}
-API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen':task_page,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+# Diese Antworten hängen von der angemeldeten Person ab.
+BY_PERSON = {'/tafeln':board_list,'/massnahmen':task_page,'/einstellungen':preferences}
 POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,
          '/tenable':scan_save,'/tenable/run':start_scan}
 # Diese Aufrufe bekommen zusätzlich die angemeldete Person.
@@ -4830,13 +4958,14 @@ OWN = {'/eigene/speichern':then_rate(own_save),'/eigene/loeschen':then_rate(own_
 # Berichte und Tabellen zum Herunterladen
 FILES = {'/bericht.pdf':(report_file,'application/pdf'),'/bericht.json':(report_json,'application/json'),'/tabelle.csv':(table_file,'text/csv')}
 # Dashboards gehören zur Person, jeder Angemeldete hat eigene.
-BOARDS = {'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose}
+BOARDS = {'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose,
+          '/einstellungen/speichern':preference_change(funktionen.merge),'/einstellungen/profil':preference_change(funktionen.profile),'/einstellungen/zuruecksetzen':preference_change(lambda settings, data, facts: funktionen.reset(settings, data.get('teil')))}
 # Nur hier sind größere Anfragen erlaubt, und erst nach der Prüfung der Anmeldung.
 LARGE = {'/eigene/pruefen','/eigene/import'}
 SIZES = {**dict.fromkeys(LARGE, 4_000_000), '/profil/speichern': 200_000, '/regeln/speichern': 60_000, '/regeln/probe': 60_000, '/melden': 20_000, '/massnahmen/speichern': 80_000, '/massnahmen/kommentar': 20_000, '/tafeln/speichern': 400_000}
 ADMIN_ONLY = {'/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
 # Ohne Anmeldung erreichbar: Aussehen der Anmeldeseite und der Anmeldevorgang selbst.
-PUBLIC = {'/style.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,*(path for path in STATIC if path.startswith('/icons/'))}
+PUBLIC = {'/style.css','/designs.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,*(path for path in STATIC if path.startswith('/icons/'))}
 
 
 HIDDEN = 'Einzelheiten sieht ein Verwalter'
@@ -4851,7 +4980,10 @@ def for_person(data, microsoft, user):
     admin = user['role'] == ADMIN
     known = version_state()
     data['version'] = known if admin else dict(now=known['now'], new='', notes='', guide='')  # Aktualisieren kann nur, wer die Installation betreut.
-    data['me'] = dict({k: v for k, v in user.items() if k != 'owner'}, microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
+    data['verfuegbar'] = abilities(user)
+    with database() as db:
+        data['einstellungen'] = preference_row(db, user)[1]
+    data['me'] = dict({k: v for k, v in user.items() if k != 'owner'}, id=person_key(user['owner']), microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
     if not admin:
         data.update(scan=dict(data['scan'], error=HIDDEN if data['scan']['error'] else None), ai=dict(data['ai'], url='', model='', error=HIDDEN if data['ai']['error'] else '', errors={k: HIDDEN for k in data['ai']['errors']}), tenable=dict(data['tenable'], url='', fingerprint=''))
     return data
@@ -4951,8 +5083,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(data)
 
-    def error(self, code, message):
-        self.reply(json.dumps({'error':message}).encode(),code=code)
+    def error(self, code, message, **more):
+        self.reply(json.dumps(dict(more, error=message)).encode(),code=code)
 
     def health(self):
         try:
@@ -5106,15 +5238,17 @@ class Handler(BaseHTTPRequestHandler):
             params = {k:v[0] for k,v in parse_qs(u.query).items()}
             if u.path in ('/login','/login/antwort'):
                 return self.login_flow(u.path, params, host) if self.command == 'GET' else self.error(405,'Nicht erlaubt')
+            if u.path == '/':
+                return self.reply(start_page(user),'text/html')
             if u.path in STATIC:
                 name,kind = STATIC[u.path]
                 return self.reply((ROOT/name).read_bytes(),kind)
-            if u.path in API or u.path in FILES or u.path == '/briefing.pdf':
+            if u.path in API or u.path in BY_PERSON or u.path in FILES or u.path == '/briefing.pdf':
                 evaluate_new_day()
             if u.path == '/people':
                 return self.reply(json.dumps(people_list(params)).encode())
-            if u.path == '/tafeln':
-                return self.reply(json.dumps(board_list(user)).encode())
+            if u.path in BY_PERSON:
+                return self.reply(json.dumps(BY_PERSON[u.path](params, user)).encode())
             if u.path == '/overview':
                 return self.reply(json.dumps(for_person(overview(params), microsoft, user)).encode())
             if u.path in API:
@@ -5142,7 +5276,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404,str(exc))
         except (ValueError,OverflowError) as exc:
             message = 'Ungültige Anfrage' if isinstance(exc,(UnicodeError,json.JSONDecodeError)) else str(exc)
-            return self.error(exc.code if isinstance(exc,konto.Denied) else 400,message)
+            return self.error(exc.code if isinstance(exc,konto.Denied) else 400,message,**getattr(exc,'more',{}))
         except sqlite3.Error as exc:
             print('Datenbank',exc,flush=True)
             return self.error(503,'Datenbank nicht verfügbar: '+str(exc))

@@ -6,6 +6,17 @@
 
 **Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten. Von 2.0.1 oder älter aus lädt der erste Abruf die NVD-Daten der letzten 30 Tage einmal neu.
 
+**Zurückwechseln:** Ältere Fassungen öffnen die Datenbank, verlieren aber beim Speichern einer Maßnahme deren neue Angaben, siehe [Technik](docs/TECHNIK.md). Dafür ist die Sicherung da.
+
+**Neue Oberfläche:** Menü links statt oben, ein ruhigeres Design und alle Einstellungen an einem Ort. Wer Lagebild schon nutzt, behält alle Funktionen, Dashboards und das selbst gewählte Design. Wer nie eines gewählt hat, sieht jetzt Graphite.
+
+- **Module und Funktionen:** Jede Person schaltet ab, was sie nicht braucht, bis hinunter zu einzelnen Teilen wie Kommentaren oder Wiedervorlagen. Daten bleiben erhalten. Sechs Arbeitsprofile von „Minimal“ bis „Vollständig“ geben einen Ausgangspunkt, eigene lassen sich speichern. Neue Konten beginnen mit „Standard“, siehe [Einstellungen](docs/EINSTELLUNGEN.md).
+- **Seitenleiste:** einklappbar, mit Favoriten, eigener Reihenfolge, ausblendbaren Menüpunkten und wählbarer Startseite. Auf dem Handy öffnet sie sich über der Seite.
+- **Einstellungen:** Sprache, Design, Navigation, Maßnahmen, Benachrichtigungen, Datenquellen, Tenable, Kanäle, KI und Zugang auf einer Seite mit Suche. Alte Adressen wie `#ki` oder `#zugang` führen dorthin.
+- **Designs:** Graphite, Slate, Sage, Carbon und das helle Paper, wahlweise nach der Einstellung des Geräts. Dazu Akzentfarbe, Dichte und ein eigenes App-Icon, unabhängig vom Farbschema. Die sechs früheren Designs stehen unter „Weitere Designs“. Die Auswahl gilt jetzt je Konto statt je Browser.
+- **Maßnahmen:** Tabelle mit wählbaren Spalten, Schnellfilter wie „Meine Aufgaben“, Schnellerfassung, Detailansicht neben der Liste und auf Wunsch ein Kanban-Board. Maßnahmen entstehen jetzt auch aus Hinweisen, übernehmen Empfehlung und Quelle und warnen vor Doppeltem. An Meldung, CVE, Hinweis und Risiko steht, was dazu schon läuft.
+- **Zuweisen an Konten:** Verantwortliche lassen sich aus den Konten wählen. Frei eingetragene Namen bleiben möglich.
+- **Mitteilungen** in acht statt zwei Arten, etwa für kritische Schwachstellen, eigene Lieferanten und überfällige Maßnahmen.
 - **Versionscheck:** Lagebild fragt zweimal täglich nach, ob es eine neuere Version gibt, und zeigt Verwaltern einen Hinweis. Welche Version läuft, steht jetzt unten auf jeder Seite. Abschalten lässt sich das mit `LAGEBILD_VERSIONSCHECK=0`.
 - **Update aus der macOS-App:** **Nach Updates suchen …** lädt die neue Fassung, prüft ihre Signatur, sichert die Datenbank und startet neu. Wer noch 2.6.0 nutzt, ersetzt die App einmal von Hand, siehe [Aktualisieren](README.md#aktualisieren).
 - **macOS-App:** „Daten sichern …“ konnte manchmal ohne Meldung hängen bleiben, ohne eine Datei anzulegen. Das ist behoben.

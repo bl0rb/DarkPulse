@@ -219,7 +219,7 @@ class NoteTest(unittest.TestCase):
         show([first,single,sent])
         """)
         self.assertEqual(found[:2], [0, 1])
-        self.assertEqual(found[2], [['Lagebild · Wichtige Meldung', 'DE c', 'lagebild c'], ['Lagebild', '4 neue wichtige Meldungen', 'lagebild meldungen']])
+        self.assertEqual(found[2], [['DarkPulse · Wichtige Meldung', 'DE c', 'lagebild c'], ['DarkPulse', '4 neue wichtige Meldungen', 'lagebild meldungen']])
 
     def test_silent_until_switched_on(self):
         found = browser(NEWS + """
@@ -267,8 +267,8 @@ class NoteTest(unittest.TestCase):
         define('Notification',class{static permission='granted';static async requestPermission(){return 'granted'};constructor(){throw TypeError('Illegal constructor')}})
         let loads=0;location.reload=()=>{loads++};stock.meldungBrowser='an';answer=async()=>({status:401})
         await Promise.allSettled([get('/data')])
-        bindAlerts();const box=$('hwNews');box.checked=true;await box.onchange({target:box})
-        show([loads,box.checked,stock.meldungBrowser,$('hwState').textContent.length>0])
+        page='einstellungen';const on=await switchNote('hwNews',true)
+        show([loads,on,stock.meldungBrowser,$('peSay').textContent.length>0])
         """)
         self.assertEqual(found, [1, False, '', True])
 
@@ -277,7 +277,7 @@ class NoteTest(unittest.TestCase):
         alertBadge({open:3,last:0});tellApp({own:levelLine('Eigene Stufe',{level:'Hoch',score:62}),world:levelLine('Weltweit',{level:'Erhöht',score:null})})
         show(told)
         """)
-        self.assertEqual(found, dict(signedIn=True, open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
+        self.assertEqual(found, dict(signedIn=True, hell=False, system=False, open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
 
 
 if __name__ == '__main__':

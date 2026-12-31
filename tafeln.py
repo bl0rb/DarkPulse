@@ -16,7 +16,7 @@ WIDGETS = REGISTER['widgets']
 # Je Bildschirmgröße ein eigenes Raster: Name -> Spalten.
 GRIDS = {'gross': 12, 'mittel': 6, 'klein': 2}
 MOST, TILES, TALL, DEEP = 30, 60, 40, 2000  # Dashboards je Person, Widgets je Dashboard, größte Höhe eines Widgets, unterste Zeile
-PAGES = ('uebersicht', 'briefing', 'meldungen', 'ransomware', 'auswertung', 'lieferketten', 'watchlist', 'risikoprofil', 'radar', 'hinweise', 'massnahmen', 'gruppen', 'verlauf', 'tenable', 'ki', 'quellen', 'zugang')
+PAGES = ('uebersicht', 'briefing', 'meldungen', 'ransomware', 'auswertung', 'lieferketten', 'watchlist', 'risikoprofil', 'radar', 'hinweise', 'massnahmen', 'gruppen', 'verlauf', 'tenable', 'einstellungen', 'ki', 'quellen', 'zugang')
 INTERVALS = (15, 30, 60, 120, 300, 600)  # Sekunden je Dashboard beim automatischen Wechsel
 
 CHOICES = {'tage': ('7', '14', '30'), 'thema': ('', '!Analyse', 'Angriff', 'Datenabfluss', 'Ransomware', 'Ausnutzung', 'Kampagne', 'Analyse'), 'branche': ('', *analysis.SECTORS),

@@ -252,7 +252,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.pageZoom = UserDefaults.standard.object(forKey: "zoom") as? Double ?? 1
-        web.underPageBackgroundColor = .black
 
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
@@ -267,7 +266,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 380, height: 480)
         window.collectionBehavior = .fullScreenPrimary
-        window.appearance = NSAppearance(named: .darkAqua)  // Die Oberfläche ist in jedem Design dunkel.
+        dress(light: UserDefaults.standard.bool(forKey: "hell"), system: UserDefaults.standard.bool(forKey: "system"))  // Wie zuletzt, bis sich die Seite meldet.
         let content = window.contentView!
         for view in [web!, starting!] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -337,7 +336,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             entry(t("Über DarkPulse", "About DarkPulse"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             entry(t("Nach Updates suchen …", "Check for Updates …"), #selector(askForUpdate)),
             entry(t("Automatisch nach Updates suchen", "Check for Updates Automatically"), #selector(toggleUpdates)),
-            entry(t("Mitteilungen einrichten …", "Set Up Notifications …"), #selector(openAlerts)), .separator(),
+            entry(t("Mitteilungen einrichten …", "Set Up Notifications …"), #selector(openNotes)), .separator(),
             entry(t("DarkPulse ausblenden", "Hide DarkPulse"), #selector(NSApplication.hide(_:)), "h"),
             entry(t("Andere ausblenden", "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             entry(t("Alle einblenden", "Show All"), #selector(NSApplication.unhideAllApplications(_:))), .separator(),
@@ -395,8 +394,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         menu.addItem(entry(t("DarkPulse beenden", "Quit DarkPulse"), #selector(NSApplication.terminate(_:))))
     }
 
+    /// Titelleiste und Hintergrund passen zum gewählten Design. Nur „Paper“ ist hell. Beim Design „System“ bleibt das Fenster ohne eigene Vorgabe,
+    /// denn die Seite liest daraus, ob macOS gerade hell oder dunkel ist.
+    private func dress(light: Bool, system: Bool) {
+        window.appearance = system ? nil : NSAppearance(named: light ? .aqua : .darkAqua)
+        web.underPageBackgroundColor = light ? NSColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1) : NSColor(red: 0.067, green: 0.075, blue: 0.082, alpha: 1)
+    }
+
     func take(_ status: [String: Any]) {
         self.status = status
+        if let light = status["hell"] as? Bool {
+            let system = status["system"] as? Bool == true, kept = UserDefaults.standard
+            if light != kept.bool(forKey: "hell") || system != kept.bool(forKey: "system") {
+                kept.set(light, forKey: "hell")
+                kept.set(system, forKey: "system")
+                dress(light: light, system: system)
+            }
+        }
         showStatus()
     }
 
@@ -419,6 +433,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
 
     @objc func openAlerts() { go("hinweise") }
+    @objc func openNotes() { go("einstellungen/mitteilungen") }
     @objc func openOverview() { go("uebersicht") }
     @objc func refresh() { web.evaluateJavaScript("document.getElementById('refresh')?.click()") }
     @objc func openInBrowser() { if let home { NSWorkspace.shared.open(home) } }
