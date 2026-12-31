@@ -53,6 +53,8 @@ spec:
               value: {{ include "darkpulse.hosts" . | quote }}
             - name: LAGEBILD_INTERVAL
               value: {{ .Values.interval | quote }}
+            - name: LAGEBILD_VERSIONSCHECK
+              value: {{ ternary "1" "0" .Values.versionCheck | quote }}
           ports:
             - name: http
               containerPort: 64411

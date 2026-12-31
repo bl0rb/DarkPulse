@@ -62,6 +62,10 @@ jobs:
             echo "::error::CHANGELOG.md has no section '## ${VERSION}'"
             exit 1
           fi
+          if [ "$(cat VERSION)" != "${VERSION%%-*}" ]; then
+            echo "::error::The file VERSION says $(cat VERSION), the tag says ${VERSION}"
+            exit 1
+          fi
           echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
           case "$VERSION" in
             *-*) echo "prerelease=true"  >> "$GITHUB_OUTPUT" ;;
@@ -132,6 +136,17 @@ jobs:
       - name: Start from the disk image
         run: macos/pruefen.sh dist/DarkPulse-*-macos.dmg
 
+      # Zuletzt, weil die Beglaubigung das DMG noch ändert. Geprüft wird mit dem Schlüssel aus der App: Passen beide nicht zusammen,
+      # könnte keine installierte App je wieder ein Update annehmen.
+      - name: Sign for in-app updates
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          swiftc -o "$RUNNER_TEMP/signieren" macos/signieren.swift
+          DMG=$(echo dist/DarkPulse-*-macos.dmg)
+          "$RUNNER_TEMP/signieren" "$DMG"
+          "$RUNNER_TEMP/signieren" pruefen "$DMG" "$(/usr/libexec/PlistBuddy -c 'Print UpdateKey' macos/Info.plist)"
+
       - name: Upload disk image
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -180,6 +195,12 @@ jobs:
           labels: |
             org.opencontainers.image.title=DarkPulse · Lagebild
             org.opencontainers.image.version=${{ needs.version.outputs.value }}
+
+      # Bei Vorabversionen weicht das Tag von der Datei ab.
+      - name: Set version
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+        run: echo "$VERSION" > VERSION
 
       - name: Build and push by digest
         id: build

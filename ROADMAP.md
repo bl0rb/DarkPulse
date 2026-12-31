@@ -1,5 +1,7 @@
 # Lagebild – Roadmap
 
+> Die Nummern 2.0 bis 2.6 stammen aus der früheren Zählung. Seit dem 31.12.2026 beginnt sie wieder bei 1.0, die erste Fassung danach ist 1.0.5.
+
 ## Personalisierte Threat Intelligence (2.1 bis 2.6)
 
 **Ziel** ist eine Antwort auf die Frage: Welche aktuellen Cyberbedrohungen betreffen uns tatsächlich, und was sollten wir heute dagegen unternehmen?
@@ -12,6 +14,14 @@
 - [x] **2.6 Feinschliff** – Leistung, Navigation, Prüfung, Dokumentation
 
 Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
+
+## Neue Oberfläche und persönliche Auswahl (1.0.5)
+
+- [x] **Designsystem** mit Graphite als Vorgabe, dazu Slate, Sage, Carbon und Paper
+- [x] **Seitenleiste** mit Favoriten, eigener Reihenfolge und Startseite
+- [x] **Einstellungen** an einem Ort, mit Suche
+- [x] **Module und Funktionen** je Person ein- und ausschaltbar, mit Arbeitsprofilen
+- [x] **Maßnahmen** als Liste oder Kanban-Board, mit Schnellerfassung, Detailansicht und Verknüpfung zur Quelle
 
 ### Mögliche nächste Schritte
 

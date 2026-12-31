@@ -40,14 +40,14 @@ function profileDraw(){
    h('input',{maxlength:1000,value:b.woerter.join(', '),placeholder:'Erkennungswörter, durch Komma getrennt','aria-label':'Erkennungswörter, durch Komma getrennt',data:{key:'woerter '+n},onchange:e=>{b.woerter=words(e.target.value);profileDraw()}}),weightField(b.name||'neue Branche',b.gewicht,v=>{b.gewicht=v;profileDraw()}),
    h('button',{type:'button','aria-label':'Entfernen: '+(b.name||'neue Branche'),onclick:()=>{d.eigene_branchen.splice(n,1);profileDraw()},text:'✕'}))),
   h('button',{type:'button',data:{key:'neue branche'},onclick:()=>{d.eigene_branchen.push({name:'',woerter:[],gewicht:75});profileDraw();$('prOwn').querySelector('[data-key="eigene '+(d.eigene_branchen.length-1)+'"]').focus()},text:'+ Eigene Branche'}))
- termRows(d);keepRow(i)
+ termRows(d)
  fill('prRegions',i.regions.map(([k,n])=>weightRow(n,T(n),d.regionen[k]??0,setWeight('regionen',k))))
- fill('prLands',Object.entries(d.laender).sort((a,b)=>b[1]-a[1]).map(([c,v])=>weightRow(country(c),raw(country(c)),v,setWeight('laender',c),'',{empty:'Entfernen'})),landPicker('Land hinzufügen',c=>{d.laender[c]=100;d.vorlage='';profileDraw()},c=>c in d.laender))
+ fill('prLands',Object.entries(d.laender).sort((a,b)=>b[1]-a[1]).map(([c,v])=>weightRow(country(c),raw(flagged(c)),v,setWeight('laender',c),'',{empty:'Entfernen'})),landPicker('Land hinzufügen',c=>{d.laender[c]=100;d.vorlage='';profileDraw()},c=>c in d.laender))
  fill('prGroups',d.gruppen.map((g,n)=>h('div',{cls:'ownBranch'},h('input',{maxlength:60,value:g.name,placeholder:'Name der Gruppe','aria-label':'Name der Gruppe',data:{key:'gruppe '+n},onchange:e=>{g.name=e.target.value;profileDraw()}}),
-   h('span',{cls:'chips'},g.laender.map(c=>h('button',{type:'button',cls:'chip','aria-label':'Entfernen: '+country(c),onclick:()=>{g.laender=g.laender.filter(x=>x!==c);profileDraw()}},raw(country(c)),' ✕')),landPicker('Land hinzufügen',c=>{g.laender.push(c);profileDraw()},c=>g.laender.includes(c))),
+   h('span',{cls:'chips'},g.laender.map(c=>h('button',{type:'button',cls:'chip','aria-label':'Entfernen: '+country(c),onclick:()=>{g.laender=g.laender.filter(x=>x!==c);profileDraw()}},raw(flagged(c)),' ✕')),landPicker('Land hinzufügen',c=>{g.laender.push(c);profileDraw()},c=>g.laender.includes(c))),
    weightField(g.name||'neue Gruppe',g.gewicht,v=>{g.gewicht=v;profileDraw()}),h('button',{type:'button','aria-label':'Entfernen: '+(g.name||'neue Gruppe'),onclick:()=>{d.gruppen.splice(n,1);profileDraw()},text:'✕'}))),
   h('button',{type:'button',data:{key:'neue gruppe'},onclick:()=>{d.gruppen.push({name:'',laender:[],gewicht:75});profileDraw();$('prGroups').querySelector('[data-key="gruppe '+(d.gruppen.length-1)+'"]').focus()},text:'+ Ländergruppe'}))
- fill('prOrigin',Object.entries(d.herkunft).map(([c,v])=>weightRow('Herkunft '+country(c),raw(country(c)),v,setWeight('herkunft',c),'',{empty:'Entfernen'})),landPicker('Herkunftsland hinzufügen',c=>{d.herkunft[c]=75;profileDraw()},c=>c in d.herkunft))
+ fill('prOrigin',Object.entries(d.herkunft).map(([c,v])=>weightRow('Herkunft '+country(c),raw(flagged(c)),v,setWeight('herkunft',c),'',{empty:'Entfernen'})),landPicker('Herkunftsland hinzufügen',c=>{d.herkunft[c]=75;profileDraw()},c=>c in d.herkunft))
  fill('prKinds',i.kinds.map(n=>weightRow(n,[SYMBOLS[n]?symbol(n,'small'):null,T(n)],d.arten[n]??0,setWeight('arten',n))))
  const area=(field,rows=3)=>h('label',null,i.lists[field],h('textarea',{rows,data:{key:field},placeholder:'Ein Eintrag je Zeile',onchange:e=>{org[field]=e.target.value.split('\n').map(x=>x.trim()).filter(Boolean);profileDraw()}},raw(org[field].join('\n'))))
  const pick=(field,label,list)=>{const el=h('select',{data:{key:field},onchange:e=>{org[field]=e.target.value;profileDraw()}},list.map(v=>option(v||'Keine Angabe',v)));el.value=org[field];return h('label',null,label,el)}
@@ -63,16 +63,18 @@ function termRows(d){
    h('button',{type:'button','aria-label':'Entfernen: '+(t.name||'neuer Name'),onclick:()=>{d.begriffe.splice(n,1);profileDraw()},text:'✕'}))),
   h('button',{type:'button',data:{key:'neuer begriff'},onclick:()=>{d.begriffe.push({name:'',auch:[],gewicht:100});profileDraw();$('prTerms').querySelector('[data-key="begriff '+(d.begriffe.length-1)+'"]').focus()},text:'+ Name oder Firma'}))
 }
+// Die Aufbewahrung steht in den Einstellungen unter „Datenquellen“.
+async function keepPage(){try{keepRow(await get('/profil'))}catch(e){fail(e)}}
 function keepRow(i){
  const el=h('select',{'aria-label':'Aufbewahrung',data:{key:'aufbewahrung'},onchange:()=>{
-  const days=+el.value,send=sure=>post('/archiv/dauer',{days,sure}).then(()=>{i.keep=days;keepRow(i)}).catch(e=>{$('prError').words=e.message;keepRow(i)})
+  const days=+el.value,send=sure=>post('/archiv/dauer',{days,sure}).then(()=>{i.keep=days;keepRow(i)}).catch(e=>{settingsSay(e.message,true);keepRow(i)})
   days<i.keep?(keepRow(i),window.sure('Aufbewahrung verkürzen?','Ältere Tageswerte und archivierte Vorfälle werden endgültig gelöscht.','Verkürzen und löschen',()=>send(true))):send(false)
  }},i.keeps.map(([v,text])=>option(text,v)))
  el.value=i.keep;fill('prKeep',el,i.since?h('small',{text:'Daten liegen seit '+date(i.since)+' vor.'}):null)
 }
 const words=text=>[...new Set(text.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean))]
 function landPicker(label,add,taken){
- const el=h('select',{'aria-label':label,data:{key:label},onchange:e=>{if(e.target.value)add(e.target.value)}},option('+ '+T(label),''),Object.keys(world).filter(c=>!taken(c)).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(c=>new Option(country(c),c)))
+ const el=h('select',{'aria-label':label,data:{key:label},onchange:e=>{if(e.target.value)add(e.target.value)}},option('+ '+T(label),''),Object.keys(world).filter(c=>!taken(c)).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(c=>new Option(countryChoice(c),c)))
  return el
 }
 // Die Watchlist wird sofort gespeichert, sie gehört nicht zum Profil und jeder darf sie pflegen.
@@ -82,7 +84,7 @@ function technologyRows(){
   const name=[w.vendor,w.product,w.version].filter(Boolean).join(' '),kind=h('select',{'aria-label':'Art: '+name,data:{key:'art '+w.id},onchange:e=>rate(w,{category:e.target.value})},P.info.technologies.map(t=>option(t||'Art wählen',t)))
   kind.value=w.category||''
   return h('div',{cls:'weightRow tech'},h('span',null,raw(name)),kind,weightField(name,w.weight,v=>rate(w,{weight:v}),{empty:'Keine Angabe (gilt als hoch)'}))
- }):[h('p',{cls:'caption',text:'Deine Watchlist ist leer.'}),h('a',{cls:'button',href:'#watchlist',text:'Produkte eintragen'})])
+ }):[h('p',{cls:'caption',text:'Deine Watchlist ist leer.'}),pageLink('watchlist','Produkte eintragen','button')])
 }
 const rulesTable=()=>{const r=P.info.rules;return [h('h3',{text:'Schwachstellen'}),table(['Merkmal','Höchstpunkte'],r.cve.map(([n,m])=>[n,num(m)])),h('h3',{text:'Vorfälle und Berichte'}),table(['Merkmal','Höchstpunkte'],r.case.map(([n,m])=>[n,num(m)])),
  h('ul',{cls:'points'},['Verwandte Merkmale zählen als Gruppe, darin gilt nur das stärkste. KEV, Zero-Day-Hinweis und EPSS ergeben zusammen höchstens die Punkte für Ausnutzung.','Behauptungen der Täter zählen 70 %, Berichte 90 %, Bestätigungen 100 %.','Ist Branche oder Land unbekannt, zählen 40 % der Punkte. Unbekannt gilt nie als ungefährlich.','Eigene Stufe: höchstens '+r.own+' Punkte aus eigenen Risiken, höchstens '+r.around+' aus dem Umfeld.','Der Wert ordnet nach Dringlichkeit. Er ist keine Eintrittswahrscheinlichkeit.'].map(text=>h('li',{text}))),h('p',{cls:'caption',text:'Fassung der Formel: '+r.formula})]}
@@ -95,7 +97,7 @@ function profilePreview(t){
  const say=v=>v==null?'–':T(stepOf(v)[0])+(P.info.steps.some(s=>s[1]===v)?'':' ('+v+')')
  const rows=(list,now,next,name)=>list.filter(k=>(now[k]??null)!==(next[k]??null)).map(k=>[name(k),say(now[k]),h('b',{text:say(next[k])})])
  const part=(title,list)=>list.length?[h('h3',{text:title}),table(['Merkmal','Bisher','Neu'],list)]:null,d=P.data,n=t.data,all=[part('Branchen',rows(P.info.branches.map(b=>b[0]),d.branchen,n.branchen,k=>T(k))),part('Regionen',rows(P.info.regions.map(r=>r[0]),d.regionen,n.regionen,k=>T(P.info.regions.find(r=>r[0]===k)[1]))),
-  part('Länder',rows([...new Set([...Object.keys(d.laender),...Object.keys(n.laender)])],d.laender,n.laender,country)),part('Angriffsarten',rows(P.info.kinds,d.arten,n.arten,k=>T(k)))]
+  part('Länder',rows([...new Set([...Object.keys(d.laender),...Object.keys(n.laender)])],d.laender,n.laender,flagged)),part('Angriffsarten',rows(P.info.kinds,d.arten,n.arten,k=>T(k)))]
  dialog(h('span',null,'Vorlage: ',T(t.name)),h('p',{cls:'caption',text:t.text}),all.some(Boolean)?all:h('p',{text:'Diese Gewichte gelten schon.'}),h('p',{cls:'caption',text:'Angaben zur Organisation, eigene Branchen, Ländergruppen und zugeschriebene Herkunft bleiben unverändert.'}),
   h('div',{cls:'flex'},h('button',{type:'button',cls:'primary',onclick:()=>{for(const k of ['branchen','laender','regionen','arten'])P.data[k]=copyOf(n[k]);P.data.vorlage=t.key==='standard'?'':t.key;closeDialog();profileDraw();$('prSave').focus()},text:'Ins Formular übernehmen'}),h('button',{type:'button',onclick:profileTemplates,text:'Zurück'})))
 }
@@ -135,7 +137,7 @@ function levelCourse(box,course){
  const path=key=>{let open=false;return days.map((d,i)=>{const v=by[d]?.[key];if(v==null){open=false;return ''}const s=(open?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);open=true;return s}).join('')}
  const marks=course.filter((c,i)=>i&&(c.profile!==course[i-1].profile||c.formula!==course[i-1].formula))
  // Ein Tabstopp für alle Punkte beider Reihen, die Pfeiltasten gehen sie nach Tagen durch.
- const points=course.flatMap(c=>[['world','Weltweite Stufe','var(--axis)'],['own','Eigene Stufe','var(--aqua)']].filter(([key])=>c[key]!=null).map(([key,name,color])=>{
+ const points=course.flatMap(c=>[['world','Weltweite Stufe','var(--axis)'],['own','Eigene Stufe','var(--accent)']].filter(([key])=>c[key]!=null).map(([key,name,color])=>{
   const text=T(name)+' '+c[key]+' · '+date(c.day)
   return [key,hover(svg('circle',{cx:x(days.indexOf(c.day)),cy:y(c[key]),r:4,fill:color,tabindex:-1,role:'img','aria-label':text}),text)]
  })),dots=key=>points.filter(p=>p[0]===key).map(p=>p[1])
@@ -145,9 +147,9 @@ function levelCourse(box,course){
   if(!to)return
   e.preventDefault();dot.setAttribute('tabindex',-1);to.setAttribute('tabindex',0);to.focus()
  }})
- fill(box,h('div',{cls:'legend'},h('span',null,h('i',{style:'background:var(--aqua)'}),'Eigene Stufe'),h('span',null,h('i',{style:'background:var(--axis)'}),'Weltweite Stufe')),
+ fill(box,h('div',{cls:'legend'},h('span',null,h('i',{style:'background:var(--accent)'}),'Eigene Stufe'),h('span',null,h('i',{style:'background:var(--axis)'}),'Weltweite Stufe')),
   svg('svg',{cls:'course',viewBox:`0 0 ${W} ${H}`,role:'group','aria-label':'Verlauf der Bedrohungsstufen'},[0,30,55,75,100].map(v=>[svg('path',{stroke:'var(--gridline)',d:`M40 ${y(v)}H${W-10}`}),svg('text',{x:32,y:y(v)+4,'text-anchor':'end'},v)]),
-   marks.map(c=>svg('path',{stroke:'var(--warning)','stroke-dasharray':'4 4',d:`M${x(days.indexOf(c.day))} 14V${H-24}`})),svg('path',{d:path('world'),fill:'none',stroke:'var(--axis)','stroke-width':2,'stroke-dasharray':'6 3'}),svg('path',{d:path('own'),fill:'none',stroke:'var(--aqua)','stroke-width':2.5}),dots('world'),dots('own'),
+   marks.map(c=>svg('path',{stroke:'var(--warning)','stroke-dasharray':'4 4',d:`M${x(days.indexOf(c.day))} 14V${H-24}`})),svg('path',{d:path('world'),fill:'none',stroke:'var(--axis)','stroke-width':2,'stroke-dasharray':'6 3'}),svg('path',{d:path('own'),fill:'none',stroke:'var(--accent)','stroke-width':2.5}),dots('world'),dots('own'),
    [...new Set([0,days.length-1])].map(i=>svg('text',{x:x(i),y:H-6,'text-anchor':days.length<2?'middle':i?'end':'start'},shortDate(days[i])))),
   marks.length?h('p',{cls:'caption',text:'Gestrichelt: Profil oder Formel geändert, die Werte davor und danach sind nicht direkt vergleichbar.'}):null,course.length<2?h('p',{cls:'caption',text:'Der Verlauf beginnt mit dem ersten Abruf in dieser Version.'}):null)
 }

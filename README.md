@@ -58,6 +58,18 @@ Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und au
 
 Alle drei enthalten dasselbe Programm. Ein Umzug ist jederzeit möglich, mit einer [Sicherung](#sichern) und dem Schlüssel der Datenbank.
 
+### Aktualisieren
+
+Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt, die macOS-App beim Start und alle sechs Stunden. Verwalter sehen dann oben auf der Seite einen Hinweis mit Links zu den Neuerungen und hierher. Welche Version läuft, steht ganz unten auf jeder Seite. Installiert wird nichts von selbst.
+
+| Weg | So geht es |
+| --- | --- |
+| **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
+| **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
+
+Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
+
 ## Start mit Docker
 
 ```bash
@@ -68,14 +80,14 @@ docker compose up -d
 
 Docker lädt das fertige Image aus dem [neuesten Release](https://github.com/bl0rb/DarkPulse/releases/latest), für Intel, AMD und ARM.
 
-Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). **Alles aktualisieren** oder ein Klick auf den Kreis neben der Überschrift startet einen Abruf sofort. Der Kreis zeigt je Bereich einen Ring und je Quelle ein Stück, Rot steht für einen Fehler.
+Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). Das Symbol **Alles aktualisieren** oben rechts startet einen Abruf sofort, der Ring darum zeigt den Fortschritt. Wie es um jede einzelne Quelle steht, zeigt **Einstellungen → Datenquellen**.
 
 | Aufgabe | Befehl |
 | --- | --- |
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
-| Neue Programmversion | `git pull`, dann `docker compose pull && docker compose up -d` |
-| Bestimmte Version | `LAGEBILD_VERSION=2.6.0 docker compose up -d` |
+| Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
+| Bestimmte Version | `LAGEBILD_VERSION=1.0.5 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -126,7 +138,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start mit Helm
 
 ```bash
-helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --namespace lagebild --create-namespace
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --create-namespace
 ```
 
 Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
@@ -162,7 +174,7 @@ Alle Einstellungen stehen mit Erklärung in [values.yaml](charts/darkpulse/value
 - **Mitteilungen** unter **DarkPulse → Mitteilungen einrichten …** einschalten, siehe [Mitteilungen](#mitteilungen).
 - **Sichern:** **Ablage → Daten sichern …** schreibt eine geprüfte, verschlüsselte Kopie. Den Schlüssel einmal getrennt davon sichern, **Ablage → Schlüssel im Finder zeigen** führt hin.
 - **Ablage:** Daten in `~/Library/Application Support/DarkPulse`, Schlüssel in `~/.lagebild/datenbank.key`, Protokoll in `~/Library/Logs/DarkPulse`. Wer die App löscht, behält alle drei.
-- **Neue Version:** App beenden und durch die neue ersetzen.
+- **Neue Version:** Die App meldet sich und aktualisiert sich auf Wunsch selbst, siehe [Aktualisieren](#aktualisieren). Sie nimmt nur Fassungen an, die mit dem Schlüssel des Projekts signiert sind. Die letzten drei Sicherungen vor einem Update liegen im Datenordner unter `Sicherungen`. **Von 2.6.0 (frühere Zählung) aus einmal von Hand:** App beenden und durch die neue aus dem DMG ersetzen, denn dort fehlte diese Funktion noch.
 - **Umzug von Docker oder Start.command:** App beenden, die Sicherung als `aktuell.sqlite` in den Datenordner legen, dort `aktuell.sqlite-wal` und `aktuell.sqlite-shm` löschen, falls vorhanden, und den zugehörigen Schlüssel an seinen Platz legen.
 - **Admin-Passwort vergessen:** App beenden und im Terminal ausführen:
 
@@ -184,10 +196,11 @@ Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Dock
 
 1. **Starten:** `docker compose up -d`, dann <http://127.0.0.1:64411> öffnen, das Admin-Konto anlegen und den ersten Abruf abwarten.
 2. **Eigene Produkte eintragen:** Unter **Watchlist** Hersteller, Produkt und Version angeben. Ohne Version bleibt jeder Treffer „nicht prüfbar“, bei Windows zählt die Buildnummer aus `winver`.
-3. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen. Die Auswahl gilt auch für die Startseite.
-4. **Risikoprofil wählen:** Unter **Unsere Daten → Risikoprofil** eine Vorlage ansehen und übernehmen, etwa „Banken und Finanzwesen“. Unter „Wichtige Namen und Firmen“ alles eintragen, was euch besonders betrifft, zum Beispiel HanseMerkur.
-5. **Startseite einrichten:** Auf der **Übersicht** eine Vorlage wählen oder mit **Bearbeiten** selbst zusammenstellen, siehe [Dashboards und Widgets](docs/DASHBOARD.md).
-6. **Auf Wunsch verbinden:** Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
+3. **Nur sehen, was du brauchst:** Unter **Einstellungen → Module und Funktionen** ein Arbeitsprofil wählen, etwa „Minimal“ oder „Security Operations“, und danach frei anpassen, siehe [Einstellungen](docs/EINSTELLUNGEN.md). Neue Konten beginnen mit „Standard“.
+4. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen, das Modul vorher bei Schritt 3 einschalten. Die Auswahl gilt auch für die Startseite.
+5. **Risikoprofil wählen:** Unter **Risikoprofil** eine Vorlage ansehen und übernehmen, etwa „Banken und Finanzwesen“. Unter „Wichtige Namen und Firmen“ alles eintragen, was euch besonders betrifft, zum Beispiel HanseMerkur.
+6. **Startseite einrichten:** Auf der **Übersicht** eine Vorlage wählen oder mit **Bearbeiten** selbst zusammenstellen, siehe [Dashboards und Widgets](docs/DASHBOARD.md).
+7. **Auf Wunsch verbinden** (unter **Einstellungen**): Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
 
 ### Was man wo findet
 
@@ -200,29 +213,34 @@ Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Dock
 | Sind wir betroffen? | **Watchlist**, mit Tenable auch **Eigene Systeme** |
 | Ist einer unserer Lieferanten betroffen, und wer noch? | **Lieferketten** |
 | Welche Schwachstellen und Meldungen gibt es zu einem Thema? | **Meldungen** oder das Suchfeld |
-| Welche Gruppen greifen welche Branchen an? | **Lage → Ransomware** und **Angreifergruppen** |
-| Was passiert in unserer Branche? | **Lage → Branchenradar** |
-| Wie hat sich unsere eigene Lage entwickelt? | **Lage → Verlauf** |
-| Was zählt für uns besonders? | **Unsere Daten → Risikoprofil** |
+| Welche Gruppen greifen welche Branchen an? | **Ransomware** und **Angreifergruppen** |
+| Was passiert in unserer Branche? | **Branchenradar** |
+| Wie hat sich unsere eigene Lage entwickelt? | **Verlauf** |
+| Was zählt für uns besonders? | **Risikoprofil** |
 | Wie entwickelt sich das über Jahre? | **Auswertung** |
+| Welche Quellen sind aktuell? Wo richte ich KI, Tenable und Personen ein? | **Einstellungen** |
+
+Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit dem Profil „Standard“, darin sind zum Beispiel Ransomware und Lieferketten noch aus.
 
 ### Gut zu wissen
 
 - `/` springt ins Suchfeld, auf jeder Seite.
 - Fast alles ist anklickbar: Karten, Länder, Säulen, Balken und die Karten im Kettenbild.
-- **Farbig hinterlegt** heißt neu. Beim Überfahren gilt der Eintrag als gelesen.
+- **Ein farbiger Strich links** heißt neu. Beim Überfahren gilt der Eintrag als gelesen.
 - **Unbestätigte Behauptung** heißt: Nur die Täter sagen das. Erst ein Medienbericht oder eine Bestätigung macht daraus einen belegten Vorfall.
-- **Design** wechselt zwischen sechs Varianten und schaltet Animationen ab. **Vollbild** ist für den Monitor im Büro.
+- Der Knopf oben links klappt die Leiste ein. **Vollbild** ist für den Monitor im Büro.
+- **Einstellungen → Erscheinungsbild** wechselt Farben, Dichte und App-Icon. Die Auswahl gilt auf allen deinen Geräten.
 
-![Dieselbe Startseite im Design Prism](docs/bilder/design-prism.jpg)
+![Dieselbe Startseite im hellen Design Paper](docs/bilder/design-paper.jpg)
 
 ## Funktionen
 
+- **Persönliche Auswahl:** Module und Unterfunktionen einzeln ein- und ausschalten, sechs Arbeitsprofile und eigene, Menü mit Favoriten, eigener Reihenfolge und Startseite, siehe [Einstellungen](docs/EINSTELLUNGEN.md)
 - **Dashboards:** eigene Startseiten aus über 50 Widgets, mit neun Vorlagen, getrennten Anordnungen für Desktop, Tablet und Handy, Export und Import, Vollbild mit automatischem Wechsel, siehe [Dashboards und Widgets](docs/DASHBOARD.md)
 - **Risikoprofil:** Gewichte für Branchen, Länder, Angriffsarten, eigene Technik sowie wichtige Namen und Firmen. Daraus entstehen eigene Bedrohungsstufe und Relevanz, siehe [Risikoprofil und Bewertung](docs/BEWERTUNG.md)
 - **Was betrifft uns wirklich?** Die wichtigsten eigenen Risiken mit Begründung, Betroffenem, Maßnahme und Quellen, zusammengefasst je Sachverhalt
 - **Hinweise:** Regeln mit UND und ODER, Ruhezeit, Tageszusammenfassung und Eskalation, auf Wunsch als [Mitteilung](#mitteilungen), per E-Mail, Teams oder Webhook
-- **Maßnahmen:** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf
+- **Maßnahmen:** aus Hinweisen, Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf. Als Liste mit wählbaren Spalten oder als Kanban-Board, siehe [Maßnahmen](#maßnahmen)
 - **Branchenradar, Angreifergruppen und Verlauf:** Entwicklungen über bis zu ein Jahr, soweit Daten vorliegen
 - **Persönliche Briefings und Berichte:** sechs Briefings und acht Berichtsvorlagen, als PDF oder JSON, dazu Tabellen für Excel
 - **Vorlage „Lage auf einen Blick“:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf, die Länder stehen auch als Liste neben der Karte. Die Kennzahlen gelten für die letzten 7 Tage mit heute, der Vergleich zur Vorwoche rechnet nur mit vollen Tagen (UTC). Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
@@ -235,9 +253,9 @@ Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Dock
 - **Watchlist:** Abgleich mit den eigenen Produkten und Versionen, dazu eine Suchliste mit rund 22.000 Herstellern
 - **Auswertung:** Statistik seit 1999, Heatmap, Hersteller-Ranking, Datenpannen und Zero-Day-Tracker mit Belegen
 - **KI:** optionale Zusammenfassungen über einen eigenen OpenAI-kompatiblen Endpunkt
-- **Design:** Icon, Farben und Formen in sechs Varianten: Flux, Eclipse, Strix (Voreinstellung), Signal, Prism und Klassisch. Die Auswahl gilt je Browser
+- **Design:** Graphite (Voreinstellung), Slate, Sage, Carbon und Paper, wahlweise nach der Einstellung des Geräts. Die sechs früheren Designs gibt es weiter. Akzentfarbe, Dichte und App-Icon sind getrennt wählbar
 - **PDF-Export:** Kurzfassung für die Geschäftsführung und technische Übersicht für die IT-Leitung
-- **Deutsch und Englisch:** Die Auswahl steht oben rechts und auf der Anmeldeseite. „Auto“ richtet sich nach dem Browser: Steht dort Deutsch vor Englisch, ist die Oberfläche deutsch, bei allen anderen Sprachen englisch. Auch die PDFs folgen der Auswahl. Schlagzeilen, Hinweise der Behörden und KI-Texte bleiben in ihrer Sprache
+- **Deutsch und Englisch:** Die Auswahl steht unter **Einstellungen → Allgemein** und auf der Anmeldeseite. „Auto“ richtet sich nach dem Browser: Steht dort Deutsch vor Englisch, ist die Oberfläche deutsch, bei allen anderen Sprachen englisch. Auch die PDFs folgen der Auswahl. Schlagzeilen, Hinweise der Behörden und KI-Texte bleiben in ihrer Sprache
 - **Vollbild:** Ansicht für den Büromonitor, aktualisiert die Anzeige jede Minute. Alle zwölf Stunden ist dort eine neue Anmeldung nötig
 
 ### Automatischer Abruf
@@ -248,7 +266,7 @@ Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft ange
 
 ### KI-Zusammenfassungen
 
-Auf der Seite **KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen und einschalten. Die Adresse ist die Basis der Schnittstelle, meist mit `/v1` am Ende. Läuft das Modell auf demselben Rechner wie der Container, lautet der Rechnername `host.docker.internal`, bei Ollama also `http://host.docker.internal:11434/v1`.
+Unter **Einstellungen → KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen und einschalten. Die Adresse ist die Basis der Schnittstelle, meist mit `/v1` am Ende. Läuft das Modell auf demselben Rechner wie der Container, lautet der Rechnername `host.docker.internal`, bei Ollama also `http://host.docker.internal:11434/v1`.
 
 - Nach jedem Abruf entsteht je Seite ein neuer Text, wenn sich deren Daten geändert haben. Das sind bis zu fünf Anfragen alle 15 Minuten.
 - Gesendet werden Zählwerte, Überschriften, Schwachstellen, bekannte Datenpannen und Ransomware-Statistiken aus öffentlichen Quellen. **Angaben aus der Watchlist gehen nur mit, wenn das ausdrücklich eingeschaltet ist.** Namen, die nur auf Leak-Seiten stehen, gehen nie mit.
@@ -258,16 +276,25 @@ Auf der Seite **KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen u
 
 ### Neues und Symbole
 
-Jede Kategorie hat ein eigenes Symbol, der Name steht immer daneben. Meldungen aus den letzten 24 Stunden sind farbig hinterlegt, bis du sie überfährst oder öffnest. Das merkt sich der Browser, „Alles gelesen“ räumt die ganze Liste auf.
+Jede Kategorie hat ein eigenes Symbol, der Name steht immer daneben. Meldungen aus den letzten 24 Stunden tragen links einen farbigen Strich, bis du sie überfährst oder öffnest. Das merkt sich der Browser, „Alles gelesen“ räumt die ganze Liste auf.
 
 ### Mitteilungen
 
-Unter **Hinweise → Mitteilungen auf diesem Gerät** lassen sich zwei Arten einzeln einschalten, in der macOS-App als Mitteilungen von macOS, sonst als die des Browsers:
+Unter **Einstellungen → Benachrichtigungen** lassen sich acht Arten einzeln einschalten, in der macOS-App als Mitteilungen von macOS, sonst als die des Browsers: Hinweise aus euren Regeln, wichtige Meldungen, kritische Schwachstellen, Watchlist-Treffer, Ransomware-Ereignisse, Lieferantenrisiken sowie überfällige und wieder anstehende eigene Maßnahmen.
 
-- **Neue Hinweise aus euren Regeln.**
-- **Neue wichtige Meldungen, auch ohne Regel.** Das sind die [wichtigen Meldungen](#wichtige-meldungen) der Startseite. Jeder Vorfall meldet sich einmal, weitere Berichte dazu nicht. Ein Klick öffnet Bewertung und Berichte. Kommen mehr als drei auf einmal, fasst Lagebild sie zusammen.
+- **Wichtige Meldungen** sind die [wichtigen Meldungen](#wichtige-meldungen) der Startseite. Jeder Vorfall meldet sich einmal, weitere Berichte dazu nicht. Ein Klick öffnet Bewertung und Berichte. Kommen mehr als drei auf einmal, fasst Lagebild sie zusammen.
 
 Sie kommen, solange Lagebild geöffnet und jemand angemeldet ist. Endet die Sitzung nach zwölf Stunden, sagt eine letzte Mitteilung Bescheid. Wer auch dann nichts verpassen will, richtet eine Regel mit E-Mail oder Teams ein.
+
+### Maßnahmen
+
+Eine Maßnahme hält fest, wer sich bis wann worum kümmert. DarkPulse behebt dabei nichts selbst, und „Behoben“ ist kein technischer Nachweis.
+
+- **Anlegen:** mit **+ Neue Maßnahme** oder direkt an Hinweis, CVE, Meldung oder Risiko. Titel, Quelle, Empfehlung und eine Priorität aus den vorliegenden Angaben sind dann schon eingetragen. Läuft dazu schon etwas, sagt Lagebild es vorher, und an der Quelle steht der Stand.
+- **Bearbeiten:** Ein Klick öffnet die Maßnahme rechts neben der Liste. Status und Person lassen sich auch gleich in der Zeile ändern. Vor dem Verwerfen ungespeicherter Eingaben fragt Lagebild nach.
+- **Ablauf:** Offen → In Bearbeitung → In Prüfung → Behoben. „Risiko akzeptiert“ verlangt eine Begründung, „Nicht betroffen“ bietet sie an. Beides steht im Verlauf.
+- **Meine Aufgaben** zeigt, was deinem Konto zugewiesen ist. Ein frei eingetragener gleicher Name zählt nicht.
+- **Kanban-Board:** unter **Einstellungen → Maßnahmen** einschalten. Karten lassen sich ziehen, mit dem Menü der Karte oder mit <kbd>Alt</kbd> und den Pfeiltasten verschieben.
 
 ### Volltextsuche
 
@@ -321,7 +348,7 @@ Bei Windows ist die Version der vollständige Build mit Revision, zum Beispiel `
 
 ### Admin-Konto
 
-Beim ersten Öffnen legst du Name und Passwort fest, mindestens 12 Zeichen. Das Passwort steht nur als Prüfwert (PBKDF2, 600.000 Runden) in der Datenbank und lässt sich unter **Zugang** ändern. Nach fünf Fehlversuchen verlangt Lagebild Pausen von bis zu 30 Sekunden. Browser, die schon einmal angemeldet waren, zählen getrennt, damit Fremde den Admin nicht ausbremsen. Eine Sitzung gilt zwölf Stunden.
+Beim ersten Öffnen legst du Name und Passwort fest, mindestens 12 Zeichen. Das Passwort steht nur als Prüfwert (PBKDF2, 600.000 Runden) in der Datenbank und lässt sich unter **Einstellungen → Benutzer und Sicherheit** ändern. Nach fünf Fehlversuchen verlangt Lagebild Pausen von bis zu 30 Sekunden. Browser, die schon einmal angemeldet waren, zählen getrennt, damit Fremde den Admin nicht ausbremsen. Eine Sitzung gilt zwölf Stunden.
 
 Ist Lagebild auch für andere Rechner erreichbar, verlangt die Einrichtung zusätzlich einen Code. Er steht im Protokoll: `docker compose logs lagebild`.
 
@@ -330,9 +357,9 @@ Ist Lagebild auch für andere Rechner erreichbar, verlangt die Einrichtung zusä
 Damit kommen weitere Personen hinein, aber nur eingeladene. Das Admin-Konto bleibt daneben immer gültig.
 
 1. Im [Microsoft Entra Admin Center](https://entra.microsoft.com/) unter **App-Registrierungen** eine Anwendung anlegen, nur für Konten in diesem Organisationsverzeichnis.
-2. Umleitungs-URI der Plattform **Web** eintragen. Lagebild zeigt sie unter **Zugang** an, lokal ist es `http://localhost:64411/login/antwort`. Ohne https erlaubt Microsoft nur `localhost`, nicht `127.0.0.1`.
+2. Umleitungs-URI der Plattform **Web** eintragen. Lagebild zeigt sie unter **Einstellungen → Benutzer und Sicherheit** an, lokal ist es `http://localhost:64411/login/antwort`. Ohne https erlaubt Microsoft nur `localhost`, nicht `127.0.0.1`.
 3. Unter **Zertifikate & Geheimnisse** ein Clientgeheimnis anlegen und den **Wert** kopieren. Das Ablaufdatum notieren: Danach kommt nur noch das Admin-Konto hinein, bis ein neues eingetragen ist.
-4. In Lagebild unter **Zugang** Mandanten-ID, Anwendungs-ID, Geheimnis und die eigene Mailadresse eintragen und sich anmelden. Erst wenn das gelingt, ist die Anmeldung mit Microsoft eingeschaltet.
+4. In Lagebild unter **Einstellungen → Benutzer und Sicherheit** Mandanten-ID, Anwendungs-ID, Geheimnis und die eigene Mailadresse eintragen und sich anmelden. Erst wenn das gelingt, ist die Anmeldung mit Microsoft eingeschaltet.
 5. Weitere Personen mit ihrer Mailadresse einladen. Lagebild verschickt keine Mails, sondern öffnet einen fertigen Text im eigenen Mailprogramm.
 
 | Rolle | Rechte |
@@ -344,7 +371,7 @@ Damit kommen weitere Personen hinein, aber nur eingeladene. Das Admin-Konto blei
 - Gäste aus anderen Organisationen müssen in eurem Entra als Gast angelegt sein. Ein Verwalter bestätigt sie nach der ersten Anmeldung einmal.
 - Einladungen gelten für den Mandanten, in dem sie ausgesprochen wurden. Wird Lagebild für einen anderen eingerichtet, beginnt die Liste neu.
 - Eine Sitzung gilt zwölf Stunden. Wer in Lagebild entfernt wird, ist sofort draußen. Wird nur das Konto in Entra gesperrt, endet der Zugang spätestens mit der laufenden Sitzung.
-- Ist die Anmeldung nicht mehr möglich, etwa wegen eines abgelaufenen Geheimnisses, trägt der Admin unter **Zugang** ein neues ein. Die Liste der Personen bleibt erhalten.
+- Ist die Anmeldung nicht mehr möglich, etwa wegen eines abgelaufenen Geheimnisses, trägt der Admin unter **Einstellungen → Benutzer und Sicherheit** ein neues ein. Die Liste der Personen bleibt erhalten.
 
 ### Zugriff von anderen Rechnern
 
@@ -372,7 +399,7 @@ Für den eigenen Server im Netz (Security Center, früher Tenable.sc, ab Version
 
 1. Im Security Center gibt ein Administrator einmalig API-Schlüssel frei (System → Configuration → Security).
 2. Ein eigenes Konto **in der Organisation** anlegen, das Ergebnisse sehen, aber nichts verwalten darf, und dafür API-Schlüssel erzeugen. Administrator-Konten gehören zu keiner Organisation und sehen keine Ergebnisse.
-3. In Lagebild unter **Tenable** Adresse und Schlüssel eintragen. Kennt der Rechner die ausstellende Stelle des Zertifikats nicht, zeigt Lagebild den SHA-256-Fingerabdruck. Diesen mit dem Zertifikat auf dem Server vergleichen und bestätigen. Vorher wird kein Schlüssel gesendet. Ändert sich das Zertifikat später, ist eine neue Bestätigung nötig.
+3. In Lagebild unter **Einstellungen → Integrationen** Adresse und Schlüssel eintragen. Kennt der Rechner die ausstellende Stelle des Zertifikats nicht, zeigt Lagebild den SHA-256-Fingerabdruck. Diesen mit dem Zertifikat auf dem Server vergleichen und bestätigen. Vorher wird kein Schlüssel gesendet. Ändert sich das Zertifikat später, ist eine neue Bestätigung nötig.
 
 | Dringlichkeit | Regel |
 | --- | --- |
@@ -459,7 +486,7 @@ Geprüft und nicht angebunden:
 | --- | --- |
 | EuRepoC | Letzter Datenauszug vom 4. März 2025, für ein 30-Tage-Lagebild zu alt |
 | Cloudflare Radar | Braucht einen eigenen API-Token |
-| KonBriefing, Shadowserver | Redaktionelle Übersicht und Dashboard ohne Schnittstelle für diesen Zweck, unter „Quellen“ verlinkt |
+| KonBriefing, Shadowserver | Redaktionelle Übersicht und Dashboard ohne Schnittstelle für diesen Zweck, unter **Einstellungen → Datenquellen** verlinkt |
 | CIRCL Vulnerability-Lookup, OSV | Überschneiden sich weitgehend mit NVD, CVE List und GitHub Advisories |
 | Debian Security Tracker | Sinnvoll für den Patch-Stand von Debian-Systemen, braucht aber einen Paketabgleich, den die Watchlist noch nicht kennt |
 
@@ -476,6 +503,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 - Für andere Rechner einen Reverse-Proxy mit https verwenden, siehe [Zugriff von anderen Rechnern](#zugriff-von-anderen-rechnern).
 - Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne zusätzliche Rechte.
 - Links auf Leak-Seiten, Magnet-Links und Screenshots werden beim Einlesen verworfen.
+- Der Versionscheck fragt zweimal täglich bei GitHub nach, die macOS-App beim Start und alle sechs Stunden. Er nennt nichts über die Installation.
 - Abrufe enthalten keine Angaben zu eigenen Produkten. Die Watchlist verlässt den Rechner nur, wenn du sie für einen KI-Endpunkt freigibst.
 - Benachrichtigungen nach außen sind aus, bis ein Verwalter einen Kanal einrichtet. Ohne die Freigabe „Einzelheiten mitsenden“ nennen sie nur Anzahl und Stufe. Was wohin geht, steht unter [Datenschutz](docs/TECHNIK.md#datenschutz).
 
@@ -488,6 +516,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 | `LAGEBILD_PUBLIC_HOST` | leer, nur mit Docker Compose | Zusätzlich freigegebener Name für den Zugriff über einen Reverse-Proxy |
 | `LAGEBILD_ALLOWED_HOSTS` | `127.0.0.1:Port,localhost:Port` | Freigegebene Hostnamen |
 | `LAGEBILD_INTERVAL` | `15` | Minuten zwischen zwei automatischen Abrufen, `0` schaltet sie ab |
+| `LAGEBILD_VERSIONSCHECK` | leer | `0` schaltet die Frage nach einer neueren Version ab |
 | `LAGEBILD_VERSION` | `latest`, nur mit Docker Compose | Version des Images |
 | `LAGEBILD_BROWSER` | `1`, im Container `0` | Browser beim Start öffnen |
 
@@ -500,13 +529,13 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.7.0 (Datum)` ergänzen, in `charts/darkpulse/Chart.yaml` beide Versionen anpassen, mergen, dann das Tag `v2.7.0` auf `main` setzen und hochladen. Abschnitte mit „(mit 2.7.0 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 1.0.6 (Datum)` ergänzen, in `VERSION`, `charts/darkpulse/Chart.yaml` und den beiden Helm-Befehlen hier die Version anpassen, mergen, dann das Tag `v1.0.6` auf `main` setzen und hochladen. Abschnitte mit „(mit 1.0.6 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
-Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
+Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), Funktionen und Designs [docs/EINSTELLUNGEN.md](docs/EINSTELLUNGEN.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 
-`tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` und das Register `widgets.json`.
+`tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` (Liste und Board), `aufgabe.js` (einzelne Maßnahme) und das Register `widgets.json`. `funktionen.py`, `funktionen.js` und `funktionen.json` regeln die persönliche Auswahl, `leiste.js` baut Kopf und Menü, `einstellungen.js` die Einstellungen.
 
-`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole und ihre Farben) und `theme.js`. Bewegung steckt in `animateIn` (app.js) und im Abschnitt „Bewegung“ von `style.css`. Sie lässt sich im Dialog „Design“ abschalten und entfällt, wenn das System weniger Bewegung wünscht. Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl. Ein weiteres Design braucht einen Eintrag in `THEMES`, einen Block `[data-theme=…]` in `style.css` und ein SVG in `icons/`, das auch in `STATIC` in `app.py` steht.
+`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole) und `theme.js` (Aussehen). Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl.
 
 ---
 

@@ -1,4 +1,4 @@
-"""Tests für Version 2.0: Parser, Watchlist, Vergleichsstand, Bedrohungsstufe, Bündelung, Webserver und PDF."""
+"""Tests für Parser, Watchlist, Vergleichsstand, Bedrohungsstufe, Bündelung, Webserver und PDF."""
 import base64
 import datetime as dt
 import gzip
@@ -28,6 +28,7 @@ import app
 import datenbank
 import deutsch
 import eigene
+import funktionen
 import entra
 import hersteller
 import ketten
@@ -118,6 +119,7 @@ class Element{
  setAttribute(k,v){this.attrs[k]=String(v)}
  getAttribute(k){return this.attrs[k]??null}
  removeAttribute(k){delete this.attrs[k]}
+ toggleAttribute(k,on){on?this.setAttribute(k,''):this.removeAttribute(k)}
  matches(all){return all.split(',').some(one=>{const found=[...one.trim().matchAll(parts)]
   return found.map(f=>f[0]).join('')===one.trim()&&found.every(([text,name,key,want,not])=>name?this.classList.contains(name):key?(v=>v!=null&&(want===undefined||v===want))(key.startsWith('data-')?this.dataset[camel(key)]:this.attrs[key]):not?!this.matches(not):this.tagName===text.toUpperCase())})}
  closest(s){for(let n=this;n;n=n.parentNode)if(n.matches(s))return n;return null}
@@ -128,30 +130,36 @@ class Element{
  setPointerCapture(){}
  getBoundingClientRect(){return {left:0,top:0,right:0,bottom:0,width:0,height:0}}
  showModal(){this.open=true}
+ show(){this.open=true}
+ scrollIntoView(){}
+ select(){}
  close(){this.open=false;dSeq++}
 }
 const ids={},stock={},timers=new Map(),define=(name,value)=>Object.defineProperty(globalThis,name,{value,configurable:true,writable:true})
 let timerCount=0,answer=()=>new Promise(()=>{})
 define('document',{body:new Element('body'),documentElement:new Element('html'),activeElement:null,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),createTextNode:t=>({data:String(t)}),addEventListener(){},querySelector:()=>new Element('div'),querySelectorAll:()=>[],
  getElementById:id=>ids[id]??=Object.assign(new Element('div'),{fixed:true,id})})
-define('localStorage',{getItem:k=>stock[k]??null,setItem:(k,v)=>{stock[k]=String(v)}});define('sessionStorage',localStorage);stock.sprache='de'
+define('localStorage',{getItem:k=>stock[k]??null,setItem:(k,v)=>{stock[k]=String(v)},removeItem:k=>{delete stock[k]}});define('sessionStorage',localStorage);stock.sprache='de'
 define('location',{hash:'',reload(){},replace(){}});define('CSS',{escape:t=>t});define('HTMLDialogElement',class{closedBy=''})
 define('Option',class extends Element{constructor(text,value){super('option');this.append(text);this.value=value}})
 define('matchMedia',()=>({matches:true}));define('IntersectionObserver',class{observe(){}});define('getComputedStyle',()=>({fontSize:'14px',columnGap:'10px',gridAutoRows:'20px'}))
 define('addEventListener',()=>{});define('removeEventListener',()=>{});define('innerWidth',1200);define('innerHeight',800);define('scrollY',0);define('requestAnimationFrame',()=>0);define('cancelAnimationFrame',()=>{})
 define('setTimeout',(run,ms)=>{timers.set(++timerCount,{run,ms});return timerCount});define('clearTimeout',id=>timers.delete(id));define('setInterval',()=>0);define('clearInterval',()=>{})
 define('fetch',async(path,options)=>{const {status=200,data={}}=await answer(path,options);return {ok:status<400,status,json:async()=>data}})
+define('Intl',Object.assign(Object.create(Intl),{DisplayNames:Intl.DisplayNames,RelativeTimeFormat:Intl.RelativeTimeFormat}))
 const rest=()=>new Promise(done=>setImmediate(done)) // Bis alles erledigt ist, was schon beantwortet wurde
 """
 
 
-def browser(script, **env):
+def browser(script, settings=None, facts=None, **env):
     """Führt script mit den echten Skripten der Seite aus und liefert, was es an show() übergibt. Ohne node wird der Test übersprungen."""
     if not shutil.which('node'):
         raise unittest.SkipTest('node fehlt')
-    files = [(app.ROOT / name).read_text(encoding='utf-8') for name in ('sprache.js', 'theme.js', 'symbole.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js', 'app.js')]
+    files = [(app.ROOT / name).read_text(encoding='utf-8') for name in re.findall(r'src="/(\w+\.js)"', (app.ROOT / 'index.html').read_text(encoding='utf-8')) if name != 'englisch.js']
     # Der eigene Block hält Namen im Test und in den Skripten auseinander.
-    code = '\n'.join(['(async()=>{', BROWSER, *files, 'const show=v=>{require("fs").writeSync(1,JSON.stringify(v));process.exit()}', '{', script, '}})()'])
+    # Ohne Angabe ist alles an, was es gibt. facts sagt, was eingerichtet und erlaubt ist.
+    start = dict(register=funktionen.REGISTER, data=funktionen.full(settings or funktionen.clean({})), verfuegbar=dict(dict(tenable=True, ki=True, ki_persoenlich=True, verwalter=True), **facts or {}), person=dict(id='0' * 16, name='Test', mail='', admin=(facts or {}).get('verwalter', True), lokal=True), stand='')
+    code = '\n'.join(['(async()=>{', BROWSER, "document.getElementById('start').textContent=" + json.dumps(json.dumps(start)), *files, 'const show=v=>{require("fs").writeSync(1,JSON.stringify(v));process.exit()}', '{', script, '}})()'])
     done = subprocess.run(['node', '-'], input=code, capture_output=True, encoding='utf-8', env=dict(os.environ, **env))
     if done.returncode or not done.stdout:
         raise AssertionError(done.stderr[-3000:] or 'show() wurde nicht erreicht')
@@ -1585,8 +1593,10 @@ class SearchTest(Base):
         self.assertEqual(set(named.values()) - shapes, set())
         used = {t for t, _ in app.TOPICS} | {app.ANALYSIS} | set(analysis.SECTORS) | {s[0] for s in ketten.SECTORS} | {ketten.OTHER, 'kritisch', 'hoch', 'mittel', 'niedrig'}
         self.assertEqual(used - set(named), set())
-        pages = re.search(r'PAGE_SYMBOLS=\{(.*?)\}', text)[1]
-        self.assertEqual(set(re.findall(r'(\w+):', pages)), set(re.findall(r'href="#(\w+)"', (app.ROOT / 'index.html').read_text(encoding='utf-8').split('</header>')[0])))
+        register = [f['symbol'] for part in ('funktionen', 'seiten', 'profile') for f in funktionen.REGISTER[part].values() if 'symbol' in f]
+        settings = re.findall(r"^ \w+:\['[^']+','(\w+)'", (app.ROOT / 'einstellungen.js').read_text(encoding='utf-8'), re.M) + re.findall(r"icon:'(\w+)'", (app.ROOT / 'einstellungen.js').read_text(encoding='utf-8'))
+        self.assertGreater(len(settings), 20)
+        self.assertEqual(set(register + settings) - shapes, set())
 
     def test_finding(self):
         self.build(('cve', 'A', '2025-01-02', {}, 'CVE-2025-1 Exchange', 'Ein Fehler in Krankenhausinformationssystemen erlaubt remote code execution'),
@@ -3538,7 +3548,7 @@ class LoginTest(Web):
     def test_everything_needs_a_session(self):
         self.local_only_page = self.call('GET', '/')[1].decode()
         session = self.admin()
-        public = {'/style.css', '/theme.js', '/login.js', '/sprache.js', '/englisch.js', '/login', '/login/antwort', '/health'}
+        public = {'/style.css', '/designs.css', '/theme.js', '/login.js', '/sprache.js', '/englisch.js', '/login', '/login/antwort', '/health'}
         for path in (*app.STATIC, *app.API, '/people', '/briefing.pdf', '/login.json', '/unbekannt'):
             code, body, _ = self.call('GET', path)
             if path in public or path.startswith('/icons/'):
@@ -3841,7 +3851,7 @@ class AccountTest(Web):
         self.fresh()
         page = self.call('GET', '/', Cookie='')[1].decode()
         self.assertTrue('Admin-Konto anlegen' in page and 'current-password' not in page and 'Einrichtungscode' not in page and '/login"' not in page and '<!--' not in page)
-        for path in (*app.API, '/app.js', '/symbole.js', '/world.json', '/people', '/briefing.pdf'):
+        for path in (*app.API, *app.BY_PERSON, '/app.js', '/symbole.js', '/world.json', '/people', '/briefing.pdf'):
             self.assertEqual(self.call('GET', path, Cookie=self.local)[0], 401, path)
         good = dict(name='  Matze  W ', password='ein langes Passwort')
         for change in (dict(password='zu kurz'), dict(password='aaaaaaaaaaaaaaaa'), dict(password='x' * 201), dict(password=None), dict(name=''), dict(name='a\nb' * 40), dict(name='Matze Matze W', password='matze matze w')):
@@ -4353,6 +4363,22 @@ class PageTest(unittest.TestCase):
         self.assertEqual(found, [True, 10, 'BUTTON', '01Land USA10', 'Vorfälle nach Land', True, False, 'true', True, 'Keine Länder in dieser Auswahl.'])
 
 
+class FlagTest(unittest.TestCase):
+    def test_codes(self):
+        codes = {code: data[5] for code, data in app.WORLD.items()}
+        self.assertEqual([c for c, two in codes.items() if not re.fullmatch('[A-Z]{2}', two)], ['CYN', 'SOL'], 'Nordzypern und Somaliland haben keinen Ländercode')
+        self.assertEqual(len(set(codes.values())), len(codes)-1)
+        self.assertEqual([codes[c] for c in ('DEU', 'AUT', 'CHE', 'CHN', 'UKR', 'KOS')], ['DE', 'AT', 'CH', 'CN', 'UA', 'XK'])
+
+    def test_flags(self):
+        """In Listen steht die Flagge vor dem Namen, in Auswahlfeldern dahinter. Ohne Ländercode bleibt der Name allein. Malta fehlt auf der Karte und kommt zweistellig an."""
+        found = browser("""
+         world=%s
+         ranking('x',{DEU:3,SOL:1},'',()=>{})
+         show([...$('x').children.map(b=>b.textContent),flagged('MLT'),flagged('MT'),countryChoice('CHE'),countryChoice('CYN'),country('DEU')])""" % json.dumps({c: app.WORLD[c] for c in ('DEU', 'CHE', 'SOL', 'CYN')}))
+        self.assertEqual(found, ['01\U0001f1e9\U0001f1ea\u00a0Deutschland3', '02Somaliland1', 'MLT', '\U0001f1f2\U0001f1f9\u00a0Malta', 'Schweiz \U0001f1e8\U0001f1ed', 'Türkische Republik Nordzypern', 'Deutschland'])
+
+
 class LanguageTest(unittest.TestCase):
     # Namen und technische Wörter, die im Englischen gleich bleiben oder nie auf der Seite stehen
     SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News', 'Microsoft Teams'}
@@ -4370,9 +4396,10 @@ class LanguageTest(unittest.TestCase):
             page = re.sub(r'<select class="langSelect".*?</select>', '', page, flags=re.S)
             self.assertEqual(self.missing(html.unescape(a or b) for a, b in re.findall(r'>([^<]+)<|(?:placeholder|aria-label|title|alt)="([^"]+)"', page)), [], name)
         self.assertEqual(self.missing(t for w in tafeln.WIDGETS.values() for t in (w['name'], w['text'], w['gruppe'])), [], 'widgets.json')
+        self.assertEqual(self.missing([*(f[k] for part in ('funktionen', 'profile') for f in funktionen.REGISTER[part].values() for k in ('name', 'text', 'gruppe') if k in f), *funktionen.REGISTER['bereiche'].values(), *funktionen.REGISTER['bedingungen'].values(), *(p['name'] for p in funktionen.PAGES.values())]), [], 'funktionen.json')
         self.assertEqual(self.missing(t for name, text, _ in tafeln.TEMPLATES.values() for t in (name, text)), [], 'Vorlagen')
         self.assertEqual(self.missing([*profil.BRANCH_NAMES, *profil.KINDS, *profil.STEPS, *(t[k] for t in profil.templates() for k in ('name', 'text')), *(v[0] for v in regeln.FIELDS.values()), *(t['name'] for t in regeln.templates()), *(n for f in regeln.FIELDS.values() if f[1] == 'wahl' for n in f[2].values())]), [], 'Auswahllisten')
-        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js'):
+        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js', 'aufgabe.js', 'funktionen.js', 'leiste.js', 'einstellungen.js', 'theme.js'):
             lines = [l for l in (app.ROOT / name).read_text(encoding='utf-8').split('\n') if not l.lstrip().startswith('//') and "mailto:" not in l]
             code = re.sub(r'const SUGGEST=\{.*?\n\}', '', '\n'.join(lines), flags=re.S)
             # Nur Texte mit Leerzeichen oder Umlaut, einzelne Wörter sind im Programm oft Schlüssel.

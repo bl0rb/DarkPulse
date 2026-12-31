@@ -35,7 +35,7 @@ const chart=(ctx,d,series,unit)=>{
  return box
 }
 const cveLine=r=>entry(raw(r.title||r.name||r.description||r.id),()=>showCve(r.id),[r.id,' · CVSS '+cvss(r.score),' · EPSS '+percent(r.epss),' · '+date(r.added||r.pub)],r.added?tag(r.ransom?'Ransomware':'Ausgenutzt',r.ransom?'purple':'red'):null,WATCH[r.watch]?tag(...WATCH[r.watch]):null,relevanceTag(r.relevance),nameTags(r.relevance?.names))
-const caseLine=i=>entry(raw(i.victim),()=>showIncident(i),[i.groups.join(', '),i.sector==='Unbekannt'?'':i.sector,i.country?country(i.country):'',date(i.day)].filter(Boolean).join(' · '),tag(...STATUS[i.status]),relevanceTag(i.relevance),nameTags(i.relevance?.names))
+const caseLine=i=>entry(raw(i.victim),()=>showIncident(i),[i.groups.join(', '),i.sector==='Unbekannt'?'':i.sector,i.country?flagged(i.country):'',date(i.day)].filter(Boolean).join(' · '),tag(...STATUS[i.status]),relevanceTag(i.relevance),nameTags(i.relevance?.names))
 async function cveView(ctx,filter,index,label,sort){
  const d=await cvesOf(ctx.o,filter,sort),total=index<0?d.total:d.counts[index]
  if(ctx.tiny)return big(total,label,total?'betroffen':'gut')
@@ -44,7 +44,7 @@ async function cveView(ctx,filter,index,label,sort){
 // Teile, die es auf der Seite nur einmal gibt, wandern aus dem Vorrat in ihr Widget und zurück.
 const single=id=>()=>{const el=$(id);el.hidden=false;return el}
 const VIEWS={
- lage:({d,tiny})=>tiny?big(d.threat.score==null?'?':d.threat.score,'Stufe '+d.threat.level):[gauge(d.threat,true),h('a',{href:'#briefing',cls:'button',text:'Begründung ansehen'})],
+ lage:({d,tiny})=>tiny?big(d.threat.score==null?'?':d.threat.score,'Stufe '+d.threat.level):[gauge(d.threat,true),pageLink('briefing','Begründung ansehen','button')],
  eigenestufe:({d,tiny})=>tiny?big(d.mine.score==null?'?':d.mine.score,'Stufe '+d.mine.level):ownGauge(d.mine),
  stufenverlauf:({d,after})=>{const box=h('div');if(!d.mine.course.length)return none('Der Verlauf beginnt mit dem ersten Abruf in dieser Version.');after(()=>levelCourse(box,d.mine.course));return box},
  betroffenheit:({d})=>{const o=d.own;return [tag(['? ','● ','▲ ','■ '][o.step]+T(o.level),OWN_TONES[o.step]),h('ul',{cls:'points'},o.parts.map(p=>h('li',{text:p})))]},
@@ -59,7 +59,7 @@ const VIEWS={
  wichtig:({d,o})=>d.top.length?h('div',{cls:'list'},h('div',{cls:'topRows'},d.top.slice(0,o.anzahl).map(topRow)),h('button',{type:'button',cls:'linkish',onclick:showRules,text:'So wird bewertet'})):none('In den letzten 30 Tagen gibt es keine Meldung mit hoher Wichtigkeit.'),
  ticker:({d,after})=>{const view=h('div',{cls:'tickerView'});after(()=>ticker(view,d.ticker));return h('div',{cls:'ticker'},view)},
  meldungen:async({o})=>{const d=await newsOf(o);return d.rows.length?[note(plural(d.total,'Bericht','Berichte')),lines(d.rows.slice(0,o.anzahl).map(r=>entry(raw(r.title),()=>showArticle(r),[raw(r.source),' · '+date(r.day)],tag(r.topic,'plain'),relevanceTag(r.relevance),nameTags(r.relevance?.names))))]:none('Keine Berichte in dieser Auswahl.')},
- laender:async({o})=>{const d=await newsOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[country(c),n])),note('In Überschriften genannt, kein Nachweis des Angriffsorts.')]},
+ laender:async({o})=>{const d=await newsOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[flagged(c),n])),note('In Überschriften genannt, kein Nachweis des Angriffsorts.')]},
  branchen:async({o})=>{const d=await newsOf(o);return barBox(Object.entries(d.sectors).filter(([,n])=>n).slice(0,o.anzahl))},
  verlauf:async ctx=>{const d=await newsOf(ctx.o);return chart(ctx,d,days=>[{name:'Berichte',color:'var(--s1)',values:days.map(x=>d.daily[x]||0)}],'Berichte')},
  pannen:({d,o})=>d.breaches.length?lines(d.breaches.slice(0,o.anzahl).map(b=>[link(raw(b.title),b.url),h('small',{text:plural(b.accounts,'Konto','Konten')+' · aufgenommen '+date(b.added)}),b.names?.length?h('span',{cls:'tags'},nameTags(b.names)):null])):none('Keine Datenpannen im Zeitraum.'),
@@ -71,24 +71,24 @@ const VIEWS={
  hersteller:({d,o})=>barBox(d.vendors.slice(0,o.anzahl).map(v=>[v.vendor,v.count,v.kev?num(v.kev)+' ausgenutzt':'']),{pick:v=>openList('critical',{},v)}),
  updates:({d,o})=>{const list=d.briefing?.updates||[];return list.length?h('div',{cls:'tiles'},list.slice(0,o.anzahl).map(u=>tile({key:'heute '+u.id,sign:'updates',title:cveButton(u.id,u.title),tags:u.hosts?tag('Auf '+plural(u.hosts,'eigenem System','eigenen Systemen'),'red'):null,foot:[h('b',{text:u.advice}),link('Quelle',u.url)]},note(u.id+' · '+u.why)))):none('Heute gibt es nichts Dringendes.')},
  vorfaelle:async({o,tiny})=>{const d=await casesOf(o);return tiny?big(d.total,'Vorfälle'):d.rows.length?[note(plural(d.total,'Vorfall','Vorfälle')),lines(d.rows.slice(0,o.anzahl).map(caseLine))]:none('Keine Vorfälle in dieser Auswahl.')},
- gruppen:async({o})=>{const d=await casesOf(o);return barBox(d.groups.slice(0,o.anzahl),{pick:n=>groupOpen(n)})},
+ gruppen:async({o})=>{const d=await casesOf(o);return barBox(d.groups.slice(0,o.anzahl),{pick:groupPick()})},
  opferbranchen:async({o})=>{const d=await casesOf(o);return barBox(d.sectors.slice(0,o.anzahl))},
- opferlaender:async({o})=>{const d=await casesOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[country(c),n])),note(num(d.total-d.located)+' Vorfälle ohne bekanntes Land')]},
+ opferlaender:async({o})=>{const d=await casesOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[flagged(c),n])),note(num(d.total-d.located)+' Vorfälle ohne bekanntes Land')]},
  ransomverlauf:async ctx=>{const d=await casesOf(ctx.o);return chart(ctx,d,days=>[{name:'mit Bericht oder Bestätigung',short:'belegt',color:'var(--s1)',values:days.map(x=>d.daily_reported[x]||0)},{name:'unbestätigt',color:'var(--axis)',values:days.map(x=>(d.daily[x]||0)-(d.daily_reported[x]||0))}],'Vorfälle')},
- belege:async({o,tiny})=>{const d=await casesOf(o),n=k=>d.statuses[k]||0;return tiny?big(d.total-n('behauptet'),'belegte Vorfälle'):[big(d.total,d.total===1?'Vorfall':'Vorfälle'),shares([['bestätigt',n('bestaetigt'),'#ff6b66'],['berichtet',n('berichtet'),'#6fb1ff'],['nur behauptet',n('behauptet'),'#ffb84d']])]},
- watchlist:({d,o})=>d.watch.length?lines([...d.watch].sort((a,b)=>b.confirmed-a.confirmed||b.possible-a.possible).slice(0,o.anzahl).map(w=>[h('b',null,raw([w.vendor,w.product,w.version].filter(Boolean).join(' '))),h('small',{text:num(w.confirmed)+' bestätigt, '+num(w.possible)+' möglich'}),unchecked(w)?h('span',{cls:'tags'},tag('Version fehlt','orange')):null])):[none('Deine Watchlist ist leer.'),h('a',{cls:'button',href:'#watchlist',text:'Produkte eintragen'})],
+ belege:async({o,tiny})=>{const d=await casesOf(o),n=k=>d.statuses[k]||0;return tiny?big(d.total-n('behauptet'),'belegte Vorfälle'):[big(d.total,d.total===1?'Vorfall':'Vorfälle'),shares([['bestätigt',n('bestaetigt'),'var(--critical)'],['berichtet',n('berichtet'),'var(--info)'],['nur behauptet',n('behauptet'),'var(--serious)']])]},
+ watchlist:({d,o})=>d.watch.length?lines([...d.watch].sort((a,b)=>b.confirmed-a.confirmed||b.possible-a.possible).slice(0,o.anzahl).map(w=>[h('b',null,raw([w.vendor,w.product,w.version].filter(Boolean).join(' '))),h('small',{text:num(w.confirmed)+' bestätigt, '+num(w.possible)+' möglich'}),unchecked(w)?h('span',{cls:'tags'},tag('Version fehlt','orange')):null])):[none('Deine Watchlist ist leer.'),pageLink('watchlist','Produkte eintragen','button')],
  produkte:({d})=>h('div',{cls:'metrics'},metricCards(d)),
  tenable:({d})=>!d.tenable.active?none('Tenable ist nicht verbunden.'):!d.scan.ok?none(d.scan.error?'Abgleich mit Tenable gescheitert: '+d.scan.error:'Der erste Abgleich mit Tenable läuft noch.'):[h('div',{cls:'figures'},scanCounts(d.scan).map(([name,n])=>h('div',null,h('strong',{text:num(n)}),h('span',{text:name})))),scanGap(d.scan)?h('p',{cls:'errorText',text:scanGap(d.scan)}):null,note('Stand '+stamp(d.scan.ok))],
  systeme:({d,o})=>!d.tenable.active?none('Tenable ist nicht verbunden.'):d.scan.top.length?lines(d.scan.top.slice(0,o.anzahl).map(s=>entry(raw(s.name||s.ip),()=>showSystem(s.id),raw(s.worst.cve+' · '+s.worst.title),tag(...URGENCY[s.level])))):none(scanGap(d.scan)||'Keine Systeme mit ausgenutzten oder aktuellen schweren Schwachstellen gemeldet.'),
- eigene:async({o})=>{const d=await shared('/eigene',{kurz:1});return d.total?ownSummary(d,o.anzahl):[none('Noch keine eigenen Lieferanten hinterlegt.'),h('a',{cls:'button',href:'#lieferketten',text:'Liste öffnen'})]},
+ eigene:async({o})=>{const d=await shared('/eigene',{kurz:1});return d.total?ownSummary(d,o.anzahl):[none('Noch keine eigenen Lieferanten hinterlegt.'),pageLink('lieferketten','Liste öffnen','button')]},
  gefaehrdet:async({o})=>{const d=await shared('/supply',{part:'firms',country:C.country,sector:C.sector}),list=d.alerts.filter(a=>a.part==='firms').sort((a,b)=>weight(b)-weight(a));return list.length?lines(list.slice(0,o.anzahl).map(a=>entry(raw(a.name),()=>toChain('firms',a.key,a.name),plural(a.current,'laufender Auftraggeber','laufende Auftraggeber')+' · '+date(a.alerts[0].day),warned(a.warned)))):none('Kein Lieferant wurde in den letzten 30 Tagen als Opfer genannt.')},
  ki:({d,o})=>{const t=d.ai.texts[o.teil];return !d.ai.active?none('Die KI ist ausgeschaltet. Alle anderen Widgets arbeiten ohne sie.'):t?[tag('KI-generiert','purple'),t.text.split('\n').map(p=>h('p',null,raw(p))),note('Zeitraum: '+AI_SCOPE[o.teil]+' · erzeugt '+stamp(t.created)+' · kann Fehler enthalten')]:none(d.ai.running?'Der Text wird gerade erzeugt …':'Noch kein Text vorhanden.')},
- leitung:({d})=>{const b=d.briefing;return b?[h('p',{cls:'leadText'},h('b',{text:'Stufe '+b.threat.level+'. '}),b.threat.reason),ownPart(b.own),h('ul',{cls:'points'},b.points.slice(0,4).map(p=>h('li',null,p.text,p.url?[' ',link(p.source,p.url)]:null))),h('a',{cls:'button',href:'/briefing.pdf?kind=leitung'+(EN?'&lang=en':''),text:'PDF für die Leitung'})]:none('Das Briefing entsteht mit der ersten Aktualisierung.')},
- quellen:({d,tiny})=>{const bad=d.fetches.filter(f=>f.error||!f.ok);return tiny?big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'):[big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'),bad.length?lines(bad.map(f=>[h('b',{text:nameOf(f.source)}),h('small',{text:f.error||'Noch nicht abgerufen'})])):null,h('a',{href:'#quellen',text:'Alle Quellen'})]},
+ leitung:({d})=>{const b=d.briefing;return b?[h('p',{cls:'leadText'},h('b',{text:'Stufe '+b.threat.level+'. '}),b.threat.reason),ownPart(b.own),h('ul',{cls:'points'},b.points.slice(0,4).map(p=>h('li',null,p.text,p.url?[' ',link(p.source,p.url)]:null))),isFeatureEnabled('reports.pdf')?h('a',{cls:'button',href:'/briefing.pdf?kind=leitung'+(EN?'&lang=en':''),text:'PDF für die Leitung'}):null]:none('Das Briefing entsteht mit der ersten Aktualisierung.')},
+ quellen:({d,tiny})=>{const bad=d.fetches.filter(f=>f.error||!f.ok);return tiny?big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'):[big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'),bad.length?lines(bad.map(f=>[h('b',{text:nameOf(f.source)}),h('small',{text:f.error||'Noch nicht abgerufen'})])):null,pageLink('einstellungen/datenquellen','Alle Quellen')]},
  // Uhrzeit und Tag in örtlicher Zeit. Schwedisch schreibt den Tag wie die Daten, etwa 2026-12-30.
  stand:({d})=>{const ok=d.fetches.map(f=>f.ok).filter(Boolean).sort().at(-1);return big(ok?new Date(ok).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'}):'–',ok?'letzter Abruf am '+date(new Date(ok).toLocaleDateString('sv')):'Noch kein erfolgreicher Abruf')},
  notiz:({o})=>o.text?o.text.split('\n').map(p=>h('p',null,raw(p))):none('Noch leer. Der Text lässt sich in den Einstellungen des Widgets eintragen.'),
- links:({o})=>o.links.length?h('div',{cls:'shortcuts'},o.links.map(l=>l.url[0]==='#'?h('a',{cls:'button',href:l.url},raw(l.name)):h('a',{cls:'button',href:l.url,target:'_blank',rel:'noopener noreferrer'},raw(l.name),' ↗'))):none('Noch leer. Verweise lassen sich in den Einstellungen des Widgets eintragen.')
+ links:({o})=>o.links.length?h('div',{cls:'shortcuts'},o.links.filter(l=>l.url[0]!=='#'||pageEnabled(l.url.slice(1))).map(l=>l.url[0]==='#'?h('a',{cls:'button',href:l.url},raw(l.name)):h('a',{cls:'button',href:l.url,target:'_blank',rel:'noopener noreferrer'},raw(l.name),' ↗'))):none('Noch leer. Verweise lassen sich in den Einstellungen des Widgets eintragen.')
 }
 
 // --- Aufbau der Seite -----------------------------------------------------
@@ -99,19 +99,30 @@ function openBoards(){
 }
 function takeBoards(d){
  Object.assign(B,{templates:d.templates,start:d.start,wechsel:d.wechsel,takt:d.takt,wahl:d.wahl,names:d.namen})
- // Ohne eigenes Dashboard gilt die Standardvorlage. Gespeichert wird sie erst mit der ersten Änderung.
- B.rows=d.rows.length?d.rows:[{id:null,name:T(d.templates[0].name),data:copyOf(d.templates[0].data)}]
+ B.rows=d.rows;if(!d.rows.length)takeTemplate()
  if(!B.rows.some(r=>r.id===B.id))B.id=(B.rows.find(r=>r.id===d.start)||B.rows[0]).id
+}
+// Ohne eigenes Dashboard gilt die Vorlage des Arbeitsprofils. Gespeichert wird sie erst mit der ersten Änderung.
+function takeTemplate(){
+ const base=B.templates.find(t=>t.key===REG.profile[SET.profil]?.vorlage)||B.templates[0]
+ B.vorlage=base.key;B.rows=[{id:null,name:T(base.name),data:copyOf(base.data)}]
 }
 async function boardPage(d){
  try{await openBoards()}catch(e){return fail(e)}
+ // Das Arbeitsprofil hat gewechselt, und noch ist nichts Eigenes daran geändert.
+ if(B.rows[0].id===null&&!B.rows[0].offen&&!storing&&B.vorlage!==(REG.profile[SET.profil]?.vorlage||B.templates[0].key)){takeTemplate();B.undo=[];clearBoxes()}
  if(B.seen!==d){B.seen=d;pool=new Map()}
  if(page!=='uebersicht')return
- loadAttacks();jumps(d);hotSuppliers()
+ // Nur laden, was auf diesem Dashboard auch steht.
+ const arts=new Set(visible(boardNow().data.widgets).map(w=>w.art))
+ if(arts.has('angriffe'))loadAttacks()
+ if(arts.has('kennzahlen'))jumps(d)
+ if(arts.has('lieferkette')||arts.has('kennzahlen'))hotSuppliers()
  drawBoard()
 }
-// Ohne eingerichtete KI belegt ihr Widget keinen Platz. Beim Bearbeiten ist es zu sehen.
-const visible=widgets=>widgets.filter(w=>B.edit||w.art!=='ki'||state.ai.active)
+// Widgets ausgeschalteter oder nicht eingerichteter Funktionen belegen keinen Platz und fragen nichts ab. Gespeichert bleiben sie samt Platz und Einstellungen.
+const widgetWorks=art=>(WIDGETS[art].braucht||[]).every(isFeatureEnabled)
+const visible=widgets=>widgets.filter(w=>widgetWorks(w.art))
 function drawBoard(){
  // Ein Neuaufbau nähme dem gezogenen Widget den Zeiger weg. Er folgt nach dem Loslassen.
  if(B.dragging)return
@@ -125,8 +136,10 @@ function drawBoard(){
  drawBar(row)
  // Was nur einmal vorhanden ist, zuerst in Sicherheit bringen.
  for(const [id,box] of boxes)if(!widgets.some(w=>w.id===id&&w.art===box.art)){rescue(box);box.el.remove();boxes.delete(id)}
- $('boardEmpty').hidden=row.data.widgets.length>0
+ const asleep=row.data.widgets.length-widgets.length
+ $('boardEmpty').hidden=widgets.length>0;$('boardEmpty').words=asleep&&!widgets.length?'Alle Widgets dieses Dashboards gehören zu ausgeschalteten Funktionen.':'Dieses Dashboard ist leer. Unter „Bearbeiten“ lassen sich Widgets hinzufügen.'
  const spots=shownSpots(widgets,B.grid)
+ if(asleep&&!B.edit)fillGaps(spots,GRIDS[B.grid])
  // Die Reihenfolge im Dokument folgt der Anordnung, damit Tastatur und Vorleseprogramm sie so lesen.
  for(const s of [...spots].sort((a,b)=>a.y-b.y||a.x-b.x)){
   const w=widgets.find(w=>w.id===s.id)
@@ -188,7 +201,7 @@ function maximize(id){
 const say=text=>{$('boardSay').words=text}
 function grab(e,w,mode){
  const row=boardNow(),board=$('board')
- const begun=dragWidget(e,{board,widgets:row.data.widgets,grid:B.grid,id:w.id,mode,show:spots=>spots.forEach(s=>placeOn(boxes.get(s.id).el,s)),
+ const begun=dragWidget(e,{board,widgets:visible(row.data.widgets),grid:B.grid,id:w.id,mode,show:spots=>spots.forEach(s=>placeOn(boxes.get(s.id).el,s)),
   done:spots=>(B.dragging=false,spots)?alter(data=>keepSpots(data.widgets,B.grid,spots)):drawBoard()})
  if(begun)B.dragging=true
 }
@@ -196,7 +209,7 @@ function nudge(e,w){
  const [x,y]={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]||[]
  if(x===undefined)return
  e.preventDefault()
- const spots=shifted(boardNow().data.widgets,B.grid,w.id,e.shiftKey?{w:x,h:y}:{x,y,keys:true})
+ const spots=shifted(visible(boardNow().data.widgets),B.grid,w.id,e.shiftKey?{w:x,h:y}:{x,y,keys:true})
  if(!spots)return say('Weiter geht es nicht.')
  alter(data=>keepSpots(data.widgets,B.grid,spots))
  const s=spots.find(s=>s.id===w.id)
@@ -249,9 +262,11 @@ async function settled(){
  if(waiting||storing||boardNow().offen)await save()
  if(boardNow().offen)throw Error('Die letzte Änderung ist noch nicht gespeichert. Bitte gleich noch einmal versuchen')
 }
+// Die gemerkten Schritte gehören zum bisherigen Dashboard. Blieben sie, überschriebe „Rückgängig“ das neue.
+function useBoard(id){B.id=id;B.undo=[];$('boardSaved').words='';clearBoxes()}
 async function openBoard(id){
  await settled()
- B.id=id;B.undo=[];$('boardSaved').words='';clearBoxes();drawBoard()
+ useBoard(id);drawBoard()
 }
 function setEdit(on){B.edit=on;if(!boardNow().offen)$('boardSaved').words='';drawBoard();$('boardBar').querySelector('[data-key=bearbeiten]')?.focus({preventScroll:true})}
 async function act(work){try{await work()}catch(e){$('boardSaved').words=e.message}}
@@ -272,8 +287,18 @@ function widgetMenu(w){
   ['Entfernen',()=>{alter(data=>{data.widgets=data.widgets.filter(x=>x.id!==w.id)});say('Widget entfernt. Mit „Rückgängig“ kommt es zurück.');if(!B.edit)setEdit(true)},locked]]
 }
 // Ein Menü für alles: öffnet neben seinem Knopf, Pfeiltasten wechseln den Eintrag.
+// Ein Druck außerhalb schließt ein Menü schon vor dem Klick. Ohne diese Notiz ginge es beim zweiten Klick auf seinen Knopf sofort wieder auf.
+let menuWas=null
+for(const kind of ['pointerdown','keydown'])addEventListener(kind,()=>{menuWas=document.querySelector('.popmenu:popover-open')?.by||null},true)
+function menuShut(box,button){
+ const was=menuWas===button;menuWas=null;box.by=button
+ if(was&&box.matches(':popover-open'))box.hidePopover()
+ return was
+}
 function menu(button,items){
- const box=$('boardMenu')
+ const box=$('boardMenu'),host=$('detail').open?$('detail'):document.body
+ if(menuShut(box,button))return
+ if(box.parentNode!==host)host.append(box) // Sonst läge das Menü hinter einem offenen Fenster.
  fill(box,items.map(([text,run,off])=>h('button',{type:'button',role:'menuitem',disabled:!!off,onclick:()=>{box.hidePopover();button.isConnected&&button.focus({preventScroll:true});run()},text})))
  box.onkeydown=e=>{
   const all=[...box.querySelectorAll('button:not(:disabled)')],at=all.indexOf(document.activeElement),to={ArrowDown:at+1,ArrowUp:at-1,Home:0,End:-1}[e.key]
@@ -292,9 +317,10 @@ function drawBar(row){
  const locked=row.data.gesperrt
  // Die Überschrift nennt das gezeigte Dashboard.
  $('pageTitle').textContent=row.name
- fill('boardBar',h('select',{'aria-label':'Dashboard wählen',data:{key:'wahl'},onchange:e=>act(()=>openBoard(+e.target.value||null))},B.rows.map(r=>{const o=new Option((r.id===B.start?'★ ':'')+r.name,r.id??'');o.selected=r===row;return o})),
+ const asleep=row.data.widgets.filter(w=>!widgetWorks(w.art)).length
+ fill('boardBar',h('select',{'aria-label':'Dashboard wählen',data:{key:'wahl'},onchange:e=>act(()=>openBoard(+e.target.value||null).catch(x=>{drawBar(boardNow());throw x}))},B.rows.map(r=>{const o=new Option((r.id===B.start?'★ ':'')+r.name,r.id??'');o.selected=r===row;return o})),
   h('button',{type:'button',data:{key:'bearbeiten'},'aria-pressed':String(B.edit),disabled:locked,title:locked?'Dieses Dashboard ist gesperrt':null,onclick:()=>setEdit(!B.edit),text:B.edit?'Fertig':'Bearbeiten'}),
-  B.edit?[h('button',{type:'button',cls:'primary',data:{key:'katalog'},onclick:catalog,text:'+ Widget'}),h('button',{type:'button',data:{key:'zurueck'},disabled:!B.undo.length,onclick:undo,text:'↶ Rückgängig'})]:null,
+  B.edit?[h('button',{type:'button',cls:'primary',data:{key:'katalog'},onclick:catalog,text:'+ Widget'}),h('button',{type:'button',data:{key:'zurueck'},disabled:!B.undo.length,onclick:undo,text:'↶ Rückgängig'}),asleep?h('small',null,T(plural(asleep,'Widget ist ausgeblendet','Widgets sind ausgeblendet'))+' ',h('a',{href:'#einstellungen/module',text:'Funktionen einschalten'})):null]:null,
   h('button',{type:'button',data:{key:'neu'},onclick:gallery,text:'Vorlagen'}),
   h('button',{type:'button',data:{key:'wand'},onclick:()=>wall(true),text:'Dashboard im Vollbild'}),
   h('button',{type:'button',data:{key:'mehr'},'aria-haspopup':'menu','aria-label':'Dashboard verwalten',title:'Dashboard verwalten',onclick:e=>menu(e.currentTarget,boardMenu(boardNow())),text:'⋯'}))
@@ -341,6 +367,28 @@ function ask(title,value,word,run){
  formDialog(title,h('form',{cls:'aiForm',onsubmit:e=>{e.preventDefault();const name=input.value.trim();if(!name)return;closeDialog();act(()=>run(name))}},h('label',null,'Name',input),h('div',null,h('button',{type:'submit',cls:'primary',text:word}))))
  input.focus();input.select()
 }
+// Skizze für den Katalog: zeigt, wie ein Widget seinen Inhalt darstellt, ohne echte Daten. low = blass, hot = Akzentfarbe, line = nur Linie
+const SKETCHES=(()=>{
+ const bar=(x,y,w,h,cls,rx=Math.min(h/2,3))=>svg('rect',{cls,x,y,width:w,height:h,rx}),dot=(cx,cy,r,cls)=>svg('circle',{cls,cx,cy,r}),path=(d,cls)=>svg('path',{cls,d})
+ const words=(x,y,...widths)=>widths.map((w,i)=>bar(x,y+i*11,w,4,i?'low':''))
+ return {
+  liste:()=>[104,132,88].map((w,i)=>[dot(17,17+i*19,3,'hot'),bar(28,15+i*19,w,4),bar(196,14+i*19,28,6,'low')]),
+  balken:()=>[1,.68,.45,.26].map((part,i)=>[bar(16,14+i*13,44,4),bar(72,14+i*13,152,4,'low'),bar(72,14+i*13,152*part,4,'hot')]),
+  saeulen:()=>[14,22,18,30,24,12,20,34,28,40,26,32,44,36].map((n,i)=>bar(17+i*15,60-n,9,n,i===12?'hot':'low',2)),
+  linie:()=>[path('M16 60H224','line low'),path('M16 46C44 44 56 34 84 36S128 48 152 34 196 22 224 26','line low'),path('M16 54C40 52 58 42 84 44S130 30 152 24 200 18 224 12','line hot'),dot(224,12,3,'hot')],
+  tacho:()=>[path('M34 56A28 28 0 0 1 90 56','line thick low'),path('M34 56A28 28 0 0 1 72 30.200','line thick hot'),bar(52,50,20,6),words(118,24,76,96,60)],
+  karte:()=>[svg('svg',{x:12,y:4,width:216,height:64,viewBox:'0 0 1080 440'},Object.values(world).map(c=>path(c[4],'low'))),[[74,28],[122,24],[130,30],[172,34]].map(([x,y],i)=>dot(x,y,i===1?4:2.5,'hot'))],
+  karten:()=>[0,1,2].map(i=>[svg('rect',{cls:'line low',x:16+i*71,y:13,width:66,height:46,rx:5}),bar(24+i*71,22,18,7,i?'':'hot'),words(24+i*71,37,44,32)]),
+  netz:()=>[path('M50 18C86 18 86 36 120 36M50 54C86 54 86 36 120 36M120 36C156 36 156 14 190 14M120 36H190M120 36C156 36 156 58 190 58','line low'),dot(50,18,5),dot(50,54,5),dot(120,36,8,'hot'),[14,36,58].map(y=>dot(190,y,5))],
+  anteile:()=>[svg('text',{x:16,y:49,text:'42'}),bar(76,22,62,8,'hot'),bar(140,22,38,8),bar(180,22,44,8,'low'),[76,130,184].map((x,i)=>[dot(x+3,47,3,['hot','','low'][i]),bar(x+10,45,28,4,'low')])],
+  zahl:()=>[svg('text',{x:16,y:49,text:'42'}),words(76,28,84,120)],
+  uhr:()=>[svg('circle',{cls:'line low',cx:48,cy:36,r:21}),path('M48 23V36L57 42','line hot'),words(92,30,72,104)],
+  text:()=>[bar(16,13,64,5,'hot'),[200,184,206,122].map((w,i)=>bar(16,26+i*10,w,4,'low'))],
+  band:()=>[svg('rect',{cls:'line low',x:16,y:24,width:208,height:24,rx:5}),[28,100,172].map((x,i)=>[dot(x,36,3,'hot'),bar(x+8,34,i===2?34:44,4)])],
+  knoepfe:()=>[0,1,2,3].map(i=>[svg('rect',{cls:'line low',x:16+i%2*107,y:14+(i>>1)*24,width:101,height:19,rx:5}),bar(28+i%2*107,21.5+(i>>1)*24,[52,40,34,58][i],4,i?'':'hot')])
+ }
+})()
+const sketch=kind=>svg('svg',{cls:'sketch',viewBox:'0 0 240 72','aria-hidden':'true'},SKETCHES[kind]())
 // Vorschau als kleiner Grundriss
 const plan=(widgets,grid='gross')=>svg('svg',{cls:'plan',viewBox:'0 0 120 '+Math.max(40,...widgets.map(w=>(w.platz[grid].y+w.platz[grid].h)*3)),'aria-hidden':'true'},widgets.map(({platz:{[grid]:p}})=>svg('rect',{x:p.x*10+.6,y:p.y*3+.6,width:p.w*10-1.2,height:p.h*3-1.2,rx:1})))
 function gallery(){
@@ -353,18 +401,19 @@ function catalog(){
  const input=h('input',{type:'search',placeholder:'Widget suchen …','aria-label':'Widget suchen',autocomplete:'off'}),group=h('select',{'aria-label':'Kategorie'},option('Alle Kategorien',''),GROUPS.map(g=>option(g,g))),box=h('div'),count=h('p',{cls:'caption',role:'status'})
  const draw=()=>{
   const words=input.value.toLowerCase().split(/\s+/).filter(Boolean),used=new Set(boardNow().data.widgets.map(w=>w.art))
-  const found=Object.entries(WIDGETS).filter(([,w])=>(!group.value||w.gruppe===group.value)&&words.every(x=>[w.name,w.text,w.gruppe].map(t=>t+' '+T(t)).join(' ').toLowerCase().includes(x)))
-  count.words=plural(found.length,'Widget','Widgets')
+  const found=Object.entries(WIDGETS).filter(([art,w])=>widgetWorks(art)&&(!group.value||w.gruppe===group.value)&&words.every(x=>[w.name,w.text,w.gruppe].map(t=>t+' '+T(t)).join(' ').toLowerCase().includes(x)))
+  const off=Object.keys(WIDGETS).filter(art=>!widgetWorks(art)).length
+  count.words=plural(found.length,'Widget','Widgets')+(off?' · '+num(off)+' weitere gehören zu ausgeschalteten Funktionen':'')
   fill(box,GROUPS.map(g=>[g,found.filter(([,w])=>w.gruppe===g)]).filter(([,list])=>list.length).map(([g,list])=>[h('h3',{text:g}),h('div',{cls:'tiles'},list.map(([art,w])=>{
    const taken=w.einmalig&&used.has(art),fields=Object.keys(w.felder)
    return tile({title:[shape(w.symbol),' ',w.name],foot:h('button',{type:'button',disabled:taken,'aria-label':'Hinzufügen: '+w.name,onclick:()=>{closeDialog();addWidget(art)},text:taken?'Schon vorhanden':'Hinzufügen'})},
-    svg('svg',{cls:'plan small',viewBox:'0 0 120 30',preserveAspectRatio:'none','aria-hidden':'true'},svg('rect',{cls:'ground',x:.6,y:.6,width:118.8,height:28.8,rx:1}),svg('rect',{x:.6,y:.6,width:w.vorgabe[0]*10-1.2,height:Math.min(28.8,w.vorgabe[1]*2.4),rx:1})),
+    sketch(w.bild),
     h('p',{text:w.text}),h('p',{cls:'caption'},'Einstellbar: ',fields.length?fields.map((f,i)=>[i?', ':'',T(FIELD[f])]):'Titel und Größe'))
   }))]))
   if(!found.length)fill(box,none('Kein Widget passt zu dieser Suche.'))
  }
  input.oninput=group.onchange=draw
- formDialog('Widget hinzufügen',h('div',{cls:'tools'},input,group),count,box);draw();input.focus()
+ dialog('Widget hinzufügen',h('div',{cls:'tools'},input,group),count,box);draw();input.focus()
 }
 function settings(w){
  const field={},rows=[]
@@ -378,7 +427,7 @@ function settings(w){
   else if(name==='suche'){input=h('input',{maxlength:100,value});field[name]=()=>input.value}
   else{
    const list=name==='land'?['',...Object.keys(world).sort((a,b)=>country(a).localeCompare(country(b),LANG))]:B.wahl[name]
-   input=h('select',null,list.map(v=>name==='land'&&v?new Option(country(v),v):option(name==='land'?'Alle Länder':CHOICE[name](v),v)));input.value=value;field[name]=()=>input.value
+   input=h('select',null,list.map(v=>name==='land'&&v?new Option(countryChoice(v),v):option(name==='land'?'Alle Länder':CHOICE[name](v),v)));input.value=value;field[name]=()=>input.value
   }
   rows.push(h('label',{cls:name==='text'?'wide':''},FIELD[name],input))
  }
@@ -391,7 +440,7 @@ function settings(w){
  }},h('label',null,'Eigener Titel',title),rows,error,h('div',{cls:'flex'},h('button',{type:'submit',cls:'primary',text:'Übernehmen'}),h('button',{type:'button',onclick:closeDialog,text:'Abbrechen'}))))
 }
 // Dieselben Seiten wie PAGES in tafeln.py. Die Suche ist kein Ziel.
-const linkPages=()=>Object.keys(PAGES).filter(p=>p!=='suche')
+const linkPages=()=>Object.keys(PAGES).filter(p=>p!=='suche'&&pageEnabled(p))
 function linkEditor(list,give){
  const rows=copyOf(list),box=h('div')
  give(()=>rows.filter(r=>r.name||r.url).map(r=>({name:r.name.trim(),url:r.url.trim()})))
@@ -437,7 +486,7 @@ $('wallClose').onclick=()=>wall(false)
 document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&B.wall)wall(false)})
 addEventListener('keydown',e=>{
  if($('detail').open||$('boardMenu').matches(':popover-open'))return
- if(e.key==='Escape'&&B.max){e.preventDefault();maximize('')}
+ if(e.key==='Escape'&&B.max&&!TK.task&&!e.defaultPrevented){e.preventDefault();maximize('')}
  else if(e.key==='Escape'&&B.wall&&!document.fullscreenElement)wall(false)
  else if(B.edit&&page==='uebersicht'&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.target.closest?.('input,textarea')){e.preventDefault();undo()}
 })

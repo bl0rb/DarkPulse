@@ -1,6 +1,7 @@
 # Nur Programmdateien gelangen ins Image, nie die lokale Datenbank mit der Watchlist.
 *
 !app.py
+!VERSION
 !datenbank.py
 !konto.py
 !requirements.txt
@@ -12,6 +13,7 @@
 !eigene.py
 !pdf.py
 !massnahmen.py
+!funktionen.py
 !berichte.py
 !regeln.py
 !melden.py
@@ -21,6 +23,7 @@
 !app.js
 !symbole.js
 !style.css
+!designs.css
 !theme.js
 !icons
 !ki.py
@@ -41,6 +44,11 @@
 !hinweise.js
 !verlauf.js
 !massnahmen.js
+!aufgabe.js
+!funktionen.json
+!funktionen.js
+!leiste.js
+!einstellungen.js
 !raster.js
 !world.json
 !hersteller.json.gz

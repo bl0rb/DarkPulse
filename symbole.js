@@ -47,9 +47,23 @@ const SHAPES={
  heim:{f:'M5.500 9.500 12 4l6.500 5.500V20h-13z',s:'M3 11.500 12 4l9 7.500M5.500 9.500V20h13V9.500M10 20v-6h4v6'},
  plus:{f:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',s:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8v8M8 12h8'},
  buch:{f:'M12 6v15c-3-2-6-2-9-1V5c3-1 6-1 9 1z',s:'M12 6v15c-3-2-6-2-9-1V5c3-1 6-1 9 1zM12 6c3-2 6-2 9-1v15c-3-1-6-1-9 1'},
- tacho:{f:'M4 17a8 8 0 0 1 16 0z',s:'M3.500 18a8.500 8.500 0 1 1 17 0M12 17l4-5.500M12 16a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM6 13h.01M12 9.500V9'}
+ tacho:{f:'M4 17a8 8 0 0 1 16 0z',s:'M3.500 18a8.500 8.500 0 1 1 17 0M12 17l4-5.500M12 16a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM6 13h.01M12 9.500V9'},
+ suche:{f:'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13z',s:'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20 20'},
+ menue:{f:'M4 6h16v12H4z',s:'M4 6.500h16M4 12h16M4 17.500h16'},
+ glocke:{f:'M6 16V10.500a6 6 0 0 1 12 0V16z',s:'M6 16.500V10.500a6 6 0 0 1 12 0v6M4 16.500h16M10 19.500a2 2 0 0 0 4 0'},
+ vollbild:{f:'M4 4h16v16H4z',s:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'},
+ erneuern:{f:'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',s:'M19 12a7 7 0 1 1-2.200-5.100M19.500 3.500v4.500H15'},
+ zahnrad:{f:'M12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z',s:'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2.800v2.700M12 18.500v2.700M5.500 5.500l1.900 1.900M16.600 16.600l1.900 1.900M2.800 12h2.700M18.500 12h2.700M5.500 18.500l1.900-1.900M16.600 7.400l1.900-1.900M12 5.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13z'},
+ pinsel:{f:'M12 3a9 9 0 0 0 0 18z',s:'M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2 0-1.500-1-1.700-1-3 0-1 .800-1.500 2-1.500h2.500c2 0 3.500-1.300 3.500-3.500 0-4.500-4-8-9-8zM7.500 12h.01M9.500 7.800h.01M14.500 7.300h.01'},
+ hinaus:{f:'M4 4h9v16H4z',s:'M13 7V4H4v16h9v-3M9.500 12H20M16.500 8.500 20 12l-3.500 3.500'},
+ liste:{f:'M8 5h12v3H8z',s:'M4 6.500h.01M4 12h.01M4 17.500h.01M8 6.500h12M8 12h12M8 17.500h12'},
+ spalten:{f:'M4 4h4.500v16H4z',s:'M4 4h4.500v15H4zM9.800 4h4.500v10H9.800zM15.500 4H20v12.500h-4.500z'},
+ griff:{f:'M9 5h6v14H9z',s:'M9.500 6h.01M9.500 12h.01M9.500 18h.01M14.500 6h.01M14.500 12h.01M14.500 18h.01'},
+ bote:{f:'M4 6h16v12H4z',s:'M4 6h16v12H4zM4 7l8 6 8-6'},
+ stecker:{f:'M7 9h10v4a5 5 0 0 1-10 0z',s:'M7 9h10v4a5 5 0 0 1-10 0zM9.500 9V4M14.500 9V4M12 18v3.500'}
 }
-const VIOLET='#a98bff',CYAN='#3fd0e6',RED='#ff6b66',AMBER='#ffb84d',PINK='#ff8ac6',BLUE='#6fb1ff',GREEN='#4fdca4',GREY='var(--muted)'
+// Die Töne stehen je Design in style.css und designs.css.
+const VIOLET='var(--t-violet)',CYAN='var(--t-cyan)',RED='var(--t-red)',AMBER='var(--t-amber)',PINK='var(--t-pink)',BLUE='var(--t-blue)',GREEN='var(--t-green)',GREY='var(--muted)'
 // Kategorie -> [Symbol, Farbe]. Der Name steht immer auch als Text daneben, die Farbe trägt nie allein die Aussage.
 const SYMBOLS={
  Ransomware:['schloss',VIOLET],Datenabfluss:['abfluss',CYAN],Angriff:['angriff',RED],Ausnutzung:['kaefer',AMBER],Kampagne:['haken',PINK],Analyse:['lupe',BLUE],
@@ -61,6 +75,5 @@ const SYMBOLS={
  kritisch:['flamme',RED],hoch:['sirene',AMBER],mittel:['sirene',BLUE],niedrig:['sirene',GREY],'ohne Stufe':['sirene',GREY],
  critical:['flamme',RED],kev:['auge',AMBER],updates:['update',GREEN],new:['funke',CYAN]
 }
-const PAGE_SYMBOLS={uebersicht:'tacho',risikoprofil:'schild',radar:'raster',massnahmen:'haken',gruppen:'maske',verlauf:'verlauf',hinweise:'sirene',briefing:'urkunde',meldungen:'zeitung',ransomware:'schloss',auswertung:'saeulen',lieferketten:'netz',watchlist:'auge',tenable:'server',ki:'funke',quellen:'sender',zugang:'schluessel'}
 const HEAD_SYMBOLS=[[/lieferanten/i,'netz'],[/handeln/i,'blitz'],[/watchlist|treffer|einträge/i,'auge'],[/briefing/i,'urkunde'],[/neu/i,'funke'],[/karte|weltweit|länder|nach land|maptitle/i,'globus'],[/verlauf|seit 1999|je tag|charttitle/i,'verlauf'],[/branche/i,'raster'],[/gruppen/i,'maske'],[/hersteller/i,'wuerfel'],[/datenpannen/i,'leck'],[/zero-day|ausgenutzt/i,'kaefer'],
  [/opfer|vorfälle/i,'angriff'],[/wer beliefert/i,'netz'],[/meldungen|berichte|thema/i,'zeitung'],[/hinzufügen|einladen/i,'plus'],[/system|cves/i,'server'],[/person/i,'person'],[/anmeldung/i,'schluessel'],[/quelle/i,'sender'],[/endpunkt|gesendet/i,'funke'],[/liest|abdeckung|dringlichkeit/i,'buch']]

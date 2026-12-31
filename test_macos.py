@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import app
+import sprache
 from test_lagebild import browser
 
 
@@ -93,6 +94,10 @@ class FilesTest(unittest.TestCase):
         newest = re.search(r'^## (\S+)', (app.ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'), re.M)[1]
         chart = (app.ROOT / 'charts' / 'darkpulse' / 'Chart.yaml').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^(?:version|appVersion): "?([^"\n]+)', chart, re.M), [newest, newest])
+        self.assertEqual(app.VERSION, newest.partition('-')[0], 'Bei einer Vorabversion trägt die Datei die fertige, wie in release.yml')
+        # Ohne Angabe nähme Helm die höchste Nummer in der Registry, etwa 2.6.0 aus der früheren Zählung.
+        commands = re.findall(r'helm (?:install|upgrade) \S+ oci://\S+(?: --version (\S+))?', (app.ROOT / 'README.md').read_text(encoding='utf-8'))
+        self.assertEqual(commands, [newest, newest])
 
     def test_every_program_file_is_shipped(self):
         """Image und macOS-App nehmen genau die Dateien aus .dockerignore. Fehlt dort eine, startet das Programm nur im Projektordner."""
@@ -119,6 +124,88 @@ define('Notification',class{static permission='granted';constructor(title,{body,
 """
 
 
+class VersionTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.object(app, 'DB', Path(folder.name) / 'test.sqlite'), mock.patch.object(app.datenbank, 'KEY', Path(folder.name) / 'test.key'), mock.patch.dict(app.status, interval=15),
+                      mock.patch.object(app, 'VERSION', '2.7.0'), mock.patch.dict(os.environ, LAGEBILD_VERSIONSCHECK='1')):
+            patch.start()
+            self.addCleanup(patch.stop)
+        app.init()
+
+    def check(self, answer, **env):
+        with mock.patch.object(app, 'fetch', side_effect=answer if isinstance(answer, Exception) else lambda *a, **k: answer) as fetch, mock.patch('builtins.print'), mock.patch.dict(os.environ, env):
+            app.version_check()
+        return fetch.call_count
+
+    def again(self):
+        with app.database() as db:
+            db.execute("DELETE FROM meta WHERE key='version_checked'")
+
+    def test_order(self):
+        order = ['2.6.9', '2.7.0-rc.1', '2.7.0', '2.10.0', '10.0.0']
+        self.assertEqual(sorted(reversed(order), key=app.version_key), order)
+        for text in ('', None, '2.7', '2.7.0.1', 'v2.7.0"><b>', '２.7.0', '2.7.0-', 'latest'):
+            self.assertIsNone(app.version_key(text), text)
+
+    def test_newer_version_is_shown(self):
+        self.assertEqual(app.version_state(), dict(now='2.7.0', new='', notes='', guide=''))
+        self.assertEqual(self.check(b'{"tag_name":"v2.10.0","html_url":"https://boese.example/"}'), 1)
+        state = app.version_state()
+        self.assertEqual((state['new'], state['notes']), ('2.10.0', 'https://github.com/bl0rb/DarkPulse/releases/tag/v2.10.0'))
+        with mock.patch.object(app, 'VERSION', '2.10.0'):  # Nach dem Update ist der Hinweis weg, auch ohne neue Abfrage.
+            self.assertEqual(app.version_state()['new'], '')
+
+    def test_asked_twice_a_day(self):
+        self.assertEqual([self.check(b'{"tag_name":"v2.7.0"}') for _ in range(3)], [1, 0, 0])
+        with app.database() as db:
+            app.set_meta(db, 'version_checked', app.now(-app.VERSION_PACE - 1))
+        self.assertEqual(self.check(app.FetchError('Keine Verbindung')), 1)
+        self.assertEqual(self.check(b'{"tag_name":"v2.8.0"}'), 0, 'Auch nach einem Fehler gilt die Pause')
+
+    def test_bad_answers_change_nothing(self):
+        self.check(b'{"tag_name":"v2.8.0"}')
+        for answer in (b'', b'[]', b'{}', b'{"tag_name":5}', b'{"tag_name":"v9.9.9 <script>"}', b'{"tag_name":"v2.6.0"}'):
+            self.again()
+            self.assertEqual(self.check(answer), 1)
+        self.assertEqual(app.version_state()['new'], '', 'Eine ältere Antwort nimmt den Hinweis zurück')
+
+    def test_switched_off(self):
+        self.assertEqual(self.check(b'{"tag_name":"v2.8.0"}', LAGEBILD_VERSIONSCHECK='0'), 0)
+        with mock.patch.dict(app.status, interval=0):
+            self.assertEqual(self.check(b'{"tag_name":"v2.8.0"}'), 0)
+        # Was noch gespeichert ist, etwa nach einem Umzug in die macOS-App, erscheint dann auch nicht mehr.
+        self.check(b'{"tag_name":"v2.8.0"}')
+        self.assertEqual(app.version_state()['new'], '2.8.0')
+        with mock.patch.dict(os.environ, LAGEBILD_VERSIONSCHECK='0'):
+            self.assertEqual(app.version_state()['new'], '')
+
+    def test_only_admins_see_the_hint(self):
+        self.check(b'{"tag_name":"v2.8.0"}')
+        base = dict(scan=dict(error=None), ai=dict(error='', errors={}, url='', model=''), tenable=dict(error=None))
+        seen = {}
+        for role in (app.ADMIN, 'mitglied'):
+            try:
+                seen[role] = app.for_person(json.loads(json.dumps(base)), False, dict(role=role, name='x', mail='', owner='x', local=False))['version']
+            except KeyError as exc:
+                self.fail('Testdaten unvollständig: {}'.format(exc))
+        self.assertEqual((seen[app.ADMIN]['new'], seen['mitglied']['new'], seen['mitglied']['now']), ('2.8.0', '', '2.7.0'))
+
+    def test_hint_can_be_hidden_per_version(self):
+        found = browser("""
+        const v=n=>({now:'2.7.0',new:n,notes:'https://github.com/x',guide:'https://github.com/y'}),seen=[]
+        versionLine(v(''));seen.push($('update').hidden)
+        versionLine(v('2.8.0'));seen.push($('update').hidden,$('update').textContent)
+        $('update').querySelector('button').onclick();seen.push($('update').hidden)
+        versionLine(v('2.8.0'));seen.push($('update').hidden);versionLine(v('2.9.0'));seen.push($('update').hidden,$('version').textContent)
+        show(seen)""")
+        self.assertEqual([found[0], found[1], found[3], found[4], found[5], found[6]], [True, False, True, True, False, ' · Version 2.7.0'])
+        self.assertTrue(found[2].startswith('Version 2.8.0 ist da, hier läuft 2.7.0.'), found[2])
+        for text in ('Version 2.8.0 ist da, hier läuft 2.7.0.', 'Was ist neu?', 'So aktualisieren', 'Ausblenden'):
+            self.assertNotEqual(sprache.english(text), text)
+
+
 class NoteTest(unittest.TestCase):
     def test_only_new_incidents_are_told(self):
         found = browser(NEWS + """
@@ -135,7 +222,7 @@ class NoteTest(unittest.TestCase):
         show([first,single,sent])
         """)
         self.assertEqual(found[:2], [0, 1])
-        self.assertEqual(found[2], [['Lagebild · Wichtige Meldung', 'DE c', 'lagebild c'], ['Lagebild', '4 neue wichtige Meldungen', 'lagebild meldungen']])
+        self.assertEqual(found[2], [['DarkPulse · Wichtige Meldung', 'DE c', 'lagebild c'], ['DarkPulse', '4 neue wichtige Meldungen', 'lagebild meldungen']])
 
     def test_silent_until_switched_on(self):
         found = browser(NEWS + """
@@ -183,8 +270,8 @@ class NoteTest(unittest.TestCase):
         define('Notification',class{static permission='granted';static async requestPermission(){return 'granted'};constructor(){throw TypeError('Illegal constructor')}})
         let loads=0;location.reload=()=>{loads++};stock.meldungBrowser='an';answer=async()=>({status:401})
         await Promise.allSettled([get('/data')])
-        bindAlerts();const box=$('hwNews');box.checked=true;await box.onchange({target:box})
-        show([loads,box.checked,stock.meldungBrowser,$('hwState').textContent.length>0])
+        page='einstellungen';const on=await switchNote('hwNews',true)
+        show([loads,on,stock.meldungBrowser,$('peSay').textContent.length>0])
         """)
         self.assertEqual(found, [1, False, '', True])
 
@@ -193,7 +280,7 @@ class NoteTest(unittest.TestCase):
         alertBadge({open:3,last:0});tellApp({own:levelLine('Eigene Stufe',{level:'Hoch',score:62}),world:levelLine('Weltweit',{level:'Erhöht',score:null})})
         show(told)
         """)
-        self.assertEqual(found, dict(signedIn=True, open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
+        self.assertEqual(found, dict(signedIn=True, hell=False, system=False, open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
 
 
 if __name__ == '__main__':

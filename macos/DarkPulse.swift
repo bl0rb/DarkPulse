@@ -11,7 +11,9 @@ let german = Locale.preferredLanguages.first { $0.hasPrefix("de") || $0.hasPrefi
 func t(_ de: String, _ en: String) -> String { german ? de : en }
 
 let resources = Bundle.main.resourceURL!
-let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/DarkPulse")
+// Ein eigener Datenordner, etwa zum Ausprobieren, bekommt auch ein eigenes Protokoll.
+let logs = ProcessInfo.processInfo.environment["LAGEBILD_DATA"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/DarkPulse")
 let logFile = logs.appendingPathComponent("lagebild.log")
 
 /// Aufruf von start.py mit dem mitgelieferten Python. Nichts aus der Umgebung des Nutzers soll hineinspielen, außer LAGEBILD_… selbst.
@@ -107,6 +109,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     private var signingIn = false, quitting = false, backingUp = false, hideAfterFullScreen = false
     private var saving: [ObjectIdentifier: (part: URL, target: URL)] = [:]
     private var activity: NSObjectProtocol?
+    private let updater = Updater()
+    private var update: Version?, staged: URL?, updating = false, asking = false, progressPanel: NSPanel?, installation: Task<Void, Never>?
 
     // MARK: Start und Ende
 
@@ -124,6 +128,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         item.menu?.delegate = self
         startServer()
         showWindow()
+        // Kurz nach dem Start und dann alle sechs Stunden. Der Zeitgeber läuft auch nach dem Ruhezustand weiter.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { self.lookForUpdate() }
+        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.lookForUpdate() }
     }
 
     private func startServer() {
@@ -160,13 +167,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             switch alert.runModal() {
             case .alertFirstButtonReturn: return startServer()
             case .alertSecondButtonReturn: showLog()
-            default: return NSApp.terminate(nil)
+            default: return NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)  // Warum nicht direkt, steht bei quitForUpdate.
             }
         }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let server, server.running, !quitting else { return .terminateNow }
+        guard !quitting else { return .terminateNow }
+        guard let server, server.running else {
+            if staged == nil { return .terminateNow }
+            quitting = true
+            DispatchQueue.main.async { self.finishQuitting(sender) }
+            return .terminateLater
+        }
         unsaved { [weak self] open in
             guard let self else { return }
             if open || backingUp {
@@ -176,12 +189,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                 alert.informativeText = t("Beim Beenden geht das verloren.", "This will be lost when you quit.")
                 alert.addButton(withTitle: t("Zurück", "Go back"))
                 alert.addButton(withTitle: t("Trotzdem beenden", "Quit anyway"))
-                if alert.runModal() == .alertFirstButtonReturn { return sender.reply(toApplicationShouldTerminate: false) }
+                if alert.runModal() == .alertFirstButtonReturn {
+                    if let staged { Updater.discard(staged) }
+                    staged = nil
+                    return sender.reply(toApplicationShouldTerminate: false)
+                }
             }
             quitting = true
-            server.stop { sender.reply(toApplicationShouldTerminate: true) }
+            server.stop { self.finishQuitting(sender) }
         }
         return .terminateLater
+    }
+
+    /// Der Server ist beendet, die Datenbank also in Ruhe. Liegt ein Update bereit, kommt es jetzt an seinen Platz.
+    private func finishQuitting(_ sender: NSApplication) {
+        guard let staged else { return sender.reply(toApplicationShouldTerminate: true) }
+        self.staged = nil
+        do {
+            try Updater.replace(with: staged)
+            try? Updater.reopen()
+            sender.reply(toApplicationShouldTerminate: true)
+        } catch {
+            Updater.discard(staged)
+            quitting = false
+            sender.reply(toApplicationShouldTerminate: false)
+            startServer()
+            tell(t("Das Update ließ sich nicht einsetzen", "The update could not be installed"), error.localizedDescription)
+        }
     }
 
     /// Fragt die Seite wie ein Browser vor dem Schließen. Sie speichert Dashboards dabei selbst, deshalb nach einer Sekunde noch einmal.
@@ -218,7 +252,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.pageZoom = UserDefaults.standard.object(forKey: "zoom") as? Double ?? 1
-        web.underPageBackgroundColor = .black
 
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
@@ -233,7 +266,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 380, height: 480)
         window.collectionBehavior = .fullScreenPrimary
-        window.appearance = NSAppearance(named: .darkAqua)  // Die Oberfläche ist in jedem Design dunkel.
+        dress(light: UserDefaults.standard.bool(forKey: "hell"), system: UserDefaults.standard.bool(forKey: "system"))  // Wie zuletzt, bis sich die Seite meldet.
         let content = window.contentView!
         for view in [web!, starting!] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -301,7 +334,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let bar = NSMenu()
         bar.addItem(menu("DarkPulse", [
             entry(t("Über DarkPulse", "About DarkPulse"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-            entry(t("Mitteilungen einrichten …", "Set Up Notifications …"), #selector(openAlerts)), .separator(),
+            entry(t("Nach Updates suchen …", "Check for Updates …"), #selector(askForUpdate)),
+            entry(t("Automatisch nach Updates suchen", "Check for Updates Automatically"), #selector(toggleUpdates)),
+            entry(t("Mitteilungen einrichten …", "Set Up Notifications …"), #selector(openNotes)), .separator(),
             entry(t("DarkPulse ausblenden", "Hide DarkPulse"), #selector(NSApplication.hide(_:)), "h"),
             entry(t("Andere ausblenden", "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             entry(t("Alle einblenden", "Show All"), #selector(NSApplication.unhideAllApplications(_:))), .separator(),
@@ -350,6 +385,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             menu.addItem(.separator())
             menu.addItem(entry(status["alerts"] as? String ?? t("Hinweise", "Alerts"), #selector(openAlerts)))
         }
+        if let update { menu.addItem(entry(t("Version \(update.text) installieren …", "Install Version \(update.text) …"), #selector(askForUpdate))) }
         menu.addItem(.separator())
         menu.addItem(entry(t("Lagebild öffnen", "Open Lagebild"), #selector(showWindow)))
         menu.addItem(entry(t("Alle Quellen aktualisieren", "Update All Sources"), #selector(refresh)))
@@ -358,8 +394,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         menu.addItem(entry(t("DarkPulse beenden", "Quit DarkPulse"), #selector(NSApplication.terminate(_:))))
     }
 
+    /// Titelleiste und Hintergrund passen zum gewählten Design. Nur „Paper“ ist hell. Beim Design „System“ bleibt das Fenster ohne eigene Vorgabe,
+    /// denn die Seite liest daraus, ob macOS gerade hell oder dunkel ist.
+    private func dress(light: Bool, system: Bool) {
+        window.appearance = system ? nil : NSAppearance(named: light ? .aqua : .darkAqua)
+        web.underPageBackgroundColor = light ? NSColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1) : NSColor(red: 0.067, green: 0.075, blue: 0.082, alpha: 1)
+    }
+
     func take(_ status: [String: Any]) {
         self.status = status
+        if let light = status["hell"] as? Bool {
+            let system = status["system"] as? Bool == true, kept = UserDefaults.standard
+            if light != kept.bool(forKey: "hell") || system != kept.bool(forKey: "system") {
+                kept.set(light, forKey: "hell")
+                kept.set(system, forKey: "system")
+                dress(light: light, system: system)
+            }
+        }
         showStatus()
     }
 
@@ -373,12 +424,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     @objc func validateMenuItem(_ entry: NSMenuItem) -> Bool {
         switch entry.action {
         case #selector(refresh): return status["signedIn"] as? Bool == true && status["busy"] as? Bool != true
-        case #selector(openInBrowser), #selector(reloadPage), #selector(backUp): return home != nil
+        case #selector(askForUpdate): return !updating && !asking
+        case #selector(toggleUpdates): entry.state = updatesOn ? .on : .off; return true
+        case #selector(openInBrowser), #selector(reloadPage): return home != nil
+        case #selector(backUp): return home != nil && !updating && !backingUp
         default: return true
         }
     }
 
     @objc func openAlerts() { go("hinweise") }
+    @objc func openNotes() { go("einstellungen/mitteilungen") }
     @objc func openOverview() { go("uebersicht") }
     @objc func refresh() { web.evaluateJavaScript("document.getElementById('refresh')?.click()") }
     @objc func openInBrowser() { if let home { NSWorkspace.shared.open(home) } }
@@ -427,15 +482,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
 
     private func run(_ arguments: [String], _ done: @escaping (Bool, String) -> Void) {
-        let process = lagebild(arguments), output = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = output
-        do { try process.run() } catch { return done(false, error.localizedDescription) }
-        DispatchQueue.global().async {
-            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            process.waitUntilExit()
-            DispatchQueue.main.async { done(process.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        Task { @MainActor in
+            do {
+                let (status, text) = try await Updater.finish(lagebild(arguments))
+                done(status == 0, text)
+            } catch { done(false, error.localizedDescription) }
         }
     }
 
@@ -564,6 +615,143 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     }
 }
 
+// MARK: - Updates
+
+extension App {
+    var updatesOn: Bool { UserDefaults.standard.object(forKey: "updates") as? Bool ?? true }
+
+    @objc func toggleUpdates() {
+        UserDefaults.standard.set(!updatesOn, forKey: "updates")
+        if updatesOn { lookForUpdate() } else { update = nil }
+    }
+
+    /// Still im Hintergrund. Eine neue Version steht dann im Menü und meldet sich einmal. Installiert wird nie von selbst.
+    func lookForUpdate() {
+        guard updatesOn, !updating else { return }
+        Task { @MainActor in
+            guard let found = try? await updater.latest() else { return }
+            update = found
+            guard UserDefaults.standard.string(forKey: "gemeldeteVersion") != found.text else { return }
+            UserDefaults.standard.set(found.text, forKey: "gemeldeteVersion")
+            notify(["title": t("DarkPulse \(found.text) ist da", "DarkPulse \(found.text) is available"), "body": t("Zum Installieren anklicken.", "Click to install."), "tag": "update"])
+        }
+    }
+
+    @objc func askForUpdate() {
+        // Schon während der Frage gesperrt, sonst stünden nach zwei Klicks zwei Angebote hintereinander.
+        guard !updating, !asking else { return }
+        asking = true
+        showWindow()
+        Task { @MainActor in
+            do {
+                guard let found = try await updater.latest() else {
+                    asking = false
+                    update = nil
+                    return tell(t("DarkPulse ist aktuell", "DarkPulse is up to date"), "Version \(Updater.installed.text)")
+                }
+                update = found
+                offer(found)
+            } catch {
+                asking = false
+                tell(t("Die Suche nach Updates ist gescheitert", "Checking for updates failed"), error.localizedDescription)
+            }
+        }
+    }
+
+    private func offer(_ version: Version) {
+        let alert = NSAlert()
+        alert.messageText = t("DarkPulse \(version.text) ist da", "DarkPulse \(version.text) is available")
+        alert.informativeText = t("Installiert ist \(Updater.installed.text). DarkPulse sichert zuerst die Datenbank, ersetzt dann die App und startet neu. Deine Daten bleiben erhalten.",
+                                  "Version \(Updater.installed.text) is installed. DarkPulse backs up the database first, then replaces the app and restarts. Your data is kept.")
+        alert.addButton(withTitle: t("Installieren und neu starten", "Install and Restart"))
+        alert.addButton(withTitle: t("Später", "Later"))
+        alert.addButton(withTitle: t("Was ist neu?", "What Is New?"))
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            self?.asking = false
+            if answer == .alertFirstButtonReturn { self?.install(version) }
+            if answer == .alertThirdButtonReturn { NSWorkspace.shared.open(Updater.notes(version)) }
+        }
+    }
+
+    private func install(_ version: Version) {
+        guard !updating, !backingUp else { return }
+        updating = true
+        let bar = showProgress(version)
+        installation = Task { @MainActor in
+            var ready: URL?
+            do {
+                let new = try await updater.prepare(version) { part in
+                    bar.isIndeterminate = part >= 1  // Danach folgt die Prüfung, ohne messbaren Fortschritt.
+                    bar.doubleValue = part
+                    if part >= 1 { bar.startAnimation(nil) }
+                }
+                ready = new
+                try await saveBefore(version)
+                try Task.checkCancellation()
+                hideProgress()
+                updating = false
+                if quitting { return Updater.discard(new) }  // Jemand hat inzwischen beendet, das geht vor.
+                staged = new
+                quitForUpdate()
+            } catch {
+                hideProgress()
+                updating = false
+                if let ready { Updater.discard(ready) }
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                tell(t("Das Update ist gescheitert", "The update failed"), error.localizedDescription + "\n\n" + t("Es wurde nichts verändert.", "Nothing was changed."))
+            }
+        }
+    }
+
+    /// macOS überhört „terminate“, solange ein Blatt am Fenster hängt, auch während es noch wegklappt. Deshalb warten, bis keines mehr da ist.
+    /// „perform“ statt der Hauptwarteschlange, weil „terminate“ auf Antworten wartet, die über genau diese kommen.
+    @objc private func quitForUpdate() {
+        if window.attachedSheet == nil { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) } else { perform(#selector(quitForUpdate), with: nil, afterDelay: 0.1) }
+    }
+
+    /// Eine neue Fassung kann die Datenbank umbauen. Die letzten drei Sicherungen dieser Art bleiben liegen.
+    private func saveBefore(_ version: Version) async throws {
+        let folder = path("LAGEBILD_DATA", "Library/Application Support/DarkPulse").appendingPathComponent("Sicherungen"), files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd-HHmmss"
+        let target = folder.appendingPathComponent("vor-update-\(stamp.string(from: Date())).sqlite")
+        let (ok, text) = await withCheckedContinuation { done in run(["sicherung", target.path]) { done.resume(returning: ($0, $1)) } }
+        if !ok { throw UpdateError("Die Datenbank ließ sich vorher nicht sichern. \(text)", "The database could not be backed up first. \(text)") }
+        let old = try files.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("vor-update-") && $0.hasSuffix(".sqlite") }.sorted().dropLast(3)
+        for name in old { try? files.removeItem(at: folder.appendingPathComponent(name)) }
+    }
+
+    private func showProgress(_ version: Version) -> NSProgressIndicator {
+        let bar = NSProgressIndicator(), label = NSTextField(labelWithString: t("DarkPulse \(version.text) wird geladen und geprüft …", "Downloading and verifying DarkPulse \(version.text) …"))
+        bar.isIndeterminate = false
+        bar.maxValue = 1
+        bar.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        let cancel = NSButton(title: t("Abbrechen", "Cancel"), target: self, action: #selector(cancelUpdate))
+        let stack = NSStackView(views: [label, bar, cancel])
+        stack.orientation = .vertical
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 370, height: 120), styleMask: [.titled], backing: .buffered, defer: true)
+        panel.contentView = stack
+        panel.preventsApplicationTerminationWhenModal = false  // Sonst ließe sich der Mac währenddessen nicht abmelden.
+        window.beginSheet(panel)
+        progressPanel = panel
+        return bar
+    }
+
+    private func hideProgress() {
+        if let panel = progressPanel { window.endSheet(panel) }
+        progressPanel = nil
+    }
+
+    @objc private func cancelUpdate() {
+        installation?.cancel()
+        updater.cancel()
+    }
+}
+
 // MARK: - Mitteilungen
 
 extension App: UNUserNotificationCenterDelegate {
@@ -583,6 +771,7 @@ extension App: UNUserNotificationCenterDelegate {
         let tag = response.notification.request.identifier
         DispatchQueue.main.async {
             self.showWindow()
+            if tag == "update" { self.askForUpdate(); return done() }
             // Die Seite weiß, was zu dieser Mitteilung gehört. Als Argument übergeben, damit Text aus dem Netz nie als Programm läuft.
             if self.isHome(self.web.url) { self.web.callAsyncJavaScript("Notification.clicked?.(tag)", arguments: ["tag": tag], in: nil, in: .page) }
             done()

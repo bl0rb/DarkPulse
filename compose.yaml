@@ -15,6 +15,8 @@ services:
       LAGEBILD_ALLOWED_HOSTS: "127.0.0.1:${LAGEBILD_PORT:-64411},localhost:${LAGEBILD_PORT:-64411},${LAGEBILD_PUBLIC_HOST:-}"
       # Minuten zwischen zwei automatischen Abrufen, 0 schaltet sie ab.
       LAGEBILD_INTERVAL: "${LAGEBILD_INTERVAL:-15}"
+      # 0 schaltet die Frage nach einer neueren Version ab.
+      LAGEBILD_VERSIONSCHECK: "${LAGEBILD_VERSIONSCHECK:-1}"
     extra_hosts:
       # Damit ein KI-Modell auf diesem Rechner erreichbar ist.
       - "host.docker.internal:host-gateway"

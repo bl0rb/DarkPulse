@@ -25,6 +25,9 @@ extraHosts: []
 # Minuten zwischen zwei automatischen Abrufen, mindestens 15. 0 schaltet sie ab.
 interval: 15
 
+# Zweimal täglich bei GitHub nach einer neueren Version fragen. Verwalter sehen dann einen Hinweis, installiert wird nichts.
+versionCheck: true
+
 # Beide Volumes bleiben bei „helm uninstall“ erhalten. Die Datenbank ist eine SQLite-Datei: Netzlaufwerke wie NFS sind
 # dafür ungeeignet, weil Sperren dort nicht verlässlich sind.
 persistence:

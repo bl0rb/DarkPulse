@@ -11,10 +11,15 @@ Beim Start ergänzt Lagebild fehlende Tabellen und Spalten selbst. Bestehende Ta
 | 2.3 | `archive`, `archive_refs`, `rules`, `reported`, `alerts`, `deliveries` |
 | 2.4 | `actors`, `risk_log` |
 | 2.5 | `tasks`, `task_log` |
+| 1.0.5 | `preferences` für persönliche Einstellungen. In `tasks` kommen die Felder `person` und `empfehlung` im gespeicherten JSON dazu, die Tabelle bleibt gleich |
 
-Zurück auf 2.0.1 geht es mit derselben Datenbank: Die ältere Fassung ignoriert die neuen Tabellen und Spalten.
+**Persönliche Einstellungen:** Beim ersten Start mit dieser Tabelle bekommt jedes vorhandene Konto einen Eintrag ohne Arbeitsprofil und behält damit alles, was es kannte. Der Merker `preferences_since` in `meta` sorgt dafür, dass das nur einmal geschieht. Spätere Konten haben keinen Eintrag und beginnen mit dem Profil „Standard“. Die bisherige Wahl des Designs stand nur im Browser und wandert beim ersten Öffnen ins Konto.
 
-**Wachstum:** Tageswerte, Archiv und beendete Risiken löscht Lagebild nach der eingestellten Aufbewahrung (Vorgabe 13 Monate, unter **Risikoprofil**). Hinweise bleiben 90 Tage, vom Risikoprofil die letzten 50 Fassungen. Maßnahmen bleiben, bis ein Verwalter sie löscht.
+Die Nummern 2.1 bis 2.5 stammen aus der früheren Zählung, alle Schritte sind in 1.0.5 enthalten. Eine ältere Fassung kann dieselbe Datenbank weiter öffnen, sie ignoriert die neuen Tabellen und Spalten. Eine Ausnahme sind Maßnahmen: Speichert eine Fassung vor 1.0.5 eine Maßnahme, gehen die Zuordnung zum Konto und die Handlungsempfehlung verloren, der Name bleibt stehen. Maßnahmen aus Hinweisen kann sie nicht speichern. Wer zurückwechselt, spielt deshalb besser die Sicherung von vor dem Update ein.
+
+**Versionsnummern dürfen nur steigen.** App und Server bieten nur Neueres an, und der Release-Ablauf hält die höchste Nummer für die neueste.
+
+**Wachstum:** Tageswerte, Archiv und beendete Risiken löscht Lagebild nach der eingestellten Aufbewahrung (Vorgabe 13 Monate, unter **Einstellungen → Datenquellen**). Hinweise bleiben 90 Tage, vom Risikoprofil die letzten 50 Fassungen. Maßnahmen bleiben, bis ein Verwalter sie löscht.
 
 ## Schnittstellen
 
@@ -37,10 +42,21 @@ Alle Aufrufe brauchen eine Sitzung, Änderungen zusätzlich eine passende `Origi
 | `GET /hinweise`, `POST /hinweise/erledigt` | Hinweise und Regeln lesen, bestätigen |
 | `POST /regeln/speichern`, `/regeln/loeschen`, `/regeln/probe` (V) | Regeln, Probelauf ohne Versand |
 | `POST /melden`, `/melden/test` (V) | Kanäle einrichten und testen |
-| `GET /massnahmen`, `POST /massnahmen/speichern`, `/massnahmen/kommentar`, `/massnahmen/loeschen` (V) | Maßnahmen |
+| `GET /einstellungen` | Eigene Einstellungen, verfügbare Funktionen und Angaben zum Konto |
+| `POST /einstellungen/speichern`, `/einstellungen/profil`, `/einstellungen/zuruecksetzen` | Nur geänderte Felder speichern, Arbeitsprofile anwenden und verwalten, einen Bereich zurücksetzen. Alles gilt nur für das angemeldete Konto |
+| `GET /massnahmen` | Liste. Filter `status`, `prioritaet`, `frist`, `zustaendig` (`ich`, `niemand`, `k:Kennung`, `n:Name`), `herkunft`, `bezug`, `q`, dazu `sort`, `ab=1`, `anzahl`, `page`. `ansicht=board` liefert die Spalten des Boards, `id` eine Maßnahme mit Verlauf |
+| `GET /massnahmen/bezuege` | Zu jeder Verknüpfung die vorhandenen Maßnahmen, für alle Quellen in einer Antwort |
+| `POST /massnahmen/speichern` | Anlegen oder, mit `id` und `changed`, nur die mitgeschickten Felder ändern. Antwort 409, wenn sie inzwischen geändert wurde oder es zum selben Sachverhalt schon eine offene gibt (dann mit `vorhanden`, `doppelt: true` legt trotzdem an) |
+| `POST /massnahmen/kommentar`, `/massnahmen/loeschen` (V) | Kommentieren, löschen |
 | `GET /briefings?art=…` | Persönliche Briefings |
 | `GET /bericht.pdf`, `/bericht.json` | Berichte: `art`, `tage`, `teile`, `lang=en` |
 | `GET /tabelle.csv?art=…` | `massnahmen`, `risiken`, `lieferanten` oder `verlauf` |
+
+## Seite und Einstellungen
+
+- **Kein Aufblitzen:** Der Server trägt Design und Einstellungen des angemeldeten Kontos schon in die ausgelieferte Seite ein, die Einstellungen als reinen Datenblock (`<script type="application/json">`), den die Inhaltsrichtlinie nicht als Programm zulässt.
+- **Kennung statt Adresse:** Die Oberfläche kennt Personen nur über eine abgeleitete Kennung, nie über die Objekt-ID von Microsoft. Zuweisbar sind alle aktiven Konten, sichtbar ist ihr Name.
+- **Personenwechsel:** Gehört die ausgelieferte Seite einem anderen Konto als zuletzt, leert `theme.js` den Speicher des Browsers, bevor ein anderes Skript läuft.
 
 ## Benachrichtigungen
 
@@ -54,21 +70,23 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Fehler:** Drei Versuche im Abstand von zehn Minuten, danach steht der Fehler beim Hinweis. Lehnt der Mailserver nur einzelne Empfänger ab, gilt die Nachricht als „teilweise gesendet“, und es gibt keinen neuen Versuch.
 - **Webhook:** JSON mit `source`, `sent`, `subject` und `alerts`. Mit Geheimnis trägt die Anfrage `X-Lagebild-Signature: sha256=…`, den HMAC-SHA-256 über den Inhalt.
 - **Teams:** Adresse eines Workflows „Beim Empfang einer Teams-Webhookanforderung“. Gesendet wird eine Adaptive Card.
-- **Mitteilungen auf dem Gerät:** nur solange Lagebild in einem Tab oder in der macOS-App geöffnet und jemand angemeldet ist. Einen Dienst im Hintergrund gibt es nicht. Welche wichtigen Meldungen schon bekannt sind, merkt sich der Browser anhand der Adressen ihrer Berichte, höchstens 300. Was älter als zwei Tage ist, meldet sich nicht mehr.
+- **Mitteilungen auf dem Gerät:** nur solange Lagebild in einem Tab oder in der macOS-App geöffnet und jemand angemeldet ist. Einen Dienst im Hintergrund gibt es nicht. Welche wichtigen Meldungen schon bekannt sind, merkt sich der Browser anhand der Adressen ihrer Berichte, höchstens 300. Was älter als zwei Tage ist, meldet sich nicht mehr. Bei den übrigen Arten zählt der erste Stand nach dem Einschalten als bekannt, gemerkt werden höchstens 600 Einträge je Art. Für ausgeschaltete Arten fragt die Seite nichts ab.
 
 ## macOS-App
 
 | Teil | Aufgabe |
 | --- | --- |
 | `macos/DarkPulse.swift` | Fenster (WebKit), Menüs, Symbol in der Menüleiste, Mitteilungen, Sichern und Herunterladen |
+| `macos/Update.swift`, `macos/signieren.swift` | Suche nach Updates, Prüfung und Austausch; Signatur im Release-Ablauf |
 | `macos/start.py` | legt Datenordner und Port fest und startet `app.py` |
 | `macos/bauen.sh` | baut App und DMG für Apple-Chips und Intel, mit den Programmdateien aus `.dockerignore` |
 | `macos/pruefen.sh` | prüft ein fertiges DMG: Signatur, Start, Antwort, Sicherung, Ende |
 
 - **Server und Fenster** sind zwei Prozesse. Der Server hängt an der Standardeingabe und endet mit der App, auch wenn sie abstürzt. Endet der Server von selbst, zeigt die App den Grund und bietet einen Neustart an.
 - **Python 3.15 und SQLCipher** kommen fertig aus dem Netz, beide mit fester Prüfsumme. `curl` ist das von macOS. Bei einer neuen Python-Version stehen Version, Stand und beide Prüfsummen oben in `bauen.sh`.
-- **Seite und App:** Die Seite meldet Stufen, offene Hinweise und Abruf über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an, nicht von einer Anmeldeseite. Fremde Links öffnet sie im Browser, nur die Anmeldung bei Microsoft bleibt im Fenster.
-- **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht. Die App aktualisiert sich nicht selbst.
+- **Seite und App:** Die Seite meldet Stufen, offene Hinweise, Abruf und ob das Design hell ist über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an, nicht von einer Anmeldeseite. Fremde Links öffnet sie im Browser, nur die Anmeldung bei Microsoft bleibt im Fenster.
+- **Update:** Die App lädt DMG und Signatur (Ed25519) vom Release auf GitHub. Vertraut wird allein der Signatur, der öffentliche Schlüssel steht als `UpdateKey` in der `Info.plist`. Danach prüft sie Kennung, Version (nur neuere), verlangtes macOS, die Signatur des Pakets und ob das neue Python startet. Erst dann sichert sie die Datenbank, beendet den Server und ersetzt sich in einem Schritt. Scheitert etwas, bleibt die alte Fassung.
+- **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht.
 
 ## Helm-Chart
 
@@ -103,5 +121,5 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Wichtige Namen:** Lagebild sucht nicht eigens nach ihnen im Netz. Eine solche Abfrage würde verraten, wer euch wichtig ist.
 - **Angreifergruppen:** Angriffstechniken (etwa nach MITRE ATT&CK) nennen die angebundenen Quellen nicht. Aliasnamen lassen sich nur von Hand zuordnen.
 - **Datenpannen:** Lagebild meldet, wenn ein wichtiger Name im Katalog von Have I Been Pwned steht. Es prüft keine einzelnen Mailadressen.
-- **E-Mail und Teams** sind nur mit nachgestellten Gegenstellen geprüft. Der Testknopf unter **Hinweise** zeigt, ob es bei euch klappt.
+- **E-Mail und Teams** sind nur mit nachgestellten Gegenstellen geprüft. Der Testknopf unter **Einstellungen → Integrationen** zeigt, ob es bei euch klappt.
 - **Regulatorik:** Die Vorlagen zu DORA, NIS2 und ISO 27001 sind Arbeitshilfen und belegen keine Konformität.
