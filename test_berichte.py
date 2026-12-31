@@ -211,6 +211,37 @@ class TaskPageTest(unittest.TestCase):
          globalThis.innerWidth=1300;await taskOpen(1);look();innerWidth=900;taskCover();look();innerWidth=390;taskCover();look();closeTask(true);look();show(seen)""")
         self.assertEqual(found, [[False, False, False], [True, False, False], [True, True, True], [False, False, False]])
 
+    def test_typing_a_date_keeps_the_field(self):
+        """Beim Tippen meldet das Feld Zwischenstände. Würde es dabei ersetzt, landete die Frist im Jahr 0002."""
+        found = self.page("""
+         let due='';const box=duePick('',v=>{due=v}),field=()=>box.querySelector('input'),first=field(),type=(v,ok)=>{first.value=v;first.checkValidity=()=>ok;first.onchange({target:first})}
+         type('0002-03-15',false);const seen=[due];type('2027-03-15',true);seen.push(due,field()===first,first.getAttribute('min'))
+         box.querySelectorAll('button')[0].onclick();show([...seen,due===inDays(0),field()===first,first.value===due,box.querySelectorAll('button').map(b=>b.getAttribute('aria-pressed'))])""")
+        self.assertEqual(found, ['', '2027-03-15', True, '2000-01-01', True, True, True, ['true', 'false', 'false', 'false', 'false']])
+
+    def test_decision_form_stays_after_an_error(self):
+        found = self.page("""
+         await taskOpen(1);taskStep('akzeptiert');const form=()=>$('taskFoot').querySelector('form');refuse={status:503,data:{error:'Datenbank belegt'}};form().querySelector('textarea').value='Lange Begründung';form().onsubmit(event);await rest()
+         const before=form();setDraft({wiedervorlage:'2027-01-02'});show([before===form(),before.textContent.includes('Datenbank belegt')])""")
+        self.assertEqual(found, [True, True])
+
+    def test_late_answer_unlocks_the_other_task(self):
+        found = self.page("""
+         await taskOpen(1);const wait=taskStep('arbeit');await taskOpen(1);const same=asked.filter(p=>p.includes('id=1')).length;await taskOpen(2);await wait;await rest()
+         show([same,TK.task.id,$('taskFoot').querySelectorAll('button').map(b=>!!b.disabled).at(-1)])""")
+        self.assertEqual(found, [1, 2, False])
+
+    def test_comment_is_not_sent_twice_after_a_conflict(self):
+        found = self.page("""
+         await taskOpen(1);setDraft({titel:'Meins'});TK.comment='Einmal gemeint';const real=answer
+         answer=(path,o)=>path==='/massnahmen/speichern'?{status:409,data:{error:'Inzwischen geändert'}}:real(path,o);const ok=await saveAll()
+         show([ok,TK.comment,$('taskMain').querySelector('[data-key="kommentar"]').value,TK.draft.titel,$('taskFoot').textContent.includes('Inzwischen geändert')])""")
+        self.assertEqual(found, [False, '', '', 'Meins', True])
+
+    def test_lost_connection_is_named_in_german(self):
+        found = self.page("await taskOpen(1);setDraft({titel:'Neu'});answer=()=>Promise.reject(new TypeError('Failed to fetch'));await taskSave();show([$('taskFoot').textContent.includes('Keine Verbindung zum lokalen Server'),$('taskFoot').textContent.includes('Failed'),TK.draft.titel])")
+        self.assertEqual(found, [True, False, 'Neu'])
+
     def test_reason_survives_errors_and_typing(self):
         found = self.page("""
          await taskOpen(1);setDraft({wiedervorlage:'2027-06-30'});taskStep('akzeptiert');const form=()=>$('taskFoot').querySelector('form'),area=()=>form().querySelector('textarea')

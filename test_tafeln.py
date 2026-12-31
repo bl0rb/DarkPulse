@@ -123,7 +123,7 @@ class BoardPageTest(unittest.TestCase):
          await save();after.push(posts,!!boardNow().offen,widgetOf('w1').titel)
          await openBoard(2);after.push(B.id)
          show(after)""")
-        self.assertEqual(found, [False, True, 'Nicht gespeichert. Failed to fetch', True, 2, False, '', 2])
+        self.assertEqual(found, [False, True, 'Nicht gespeichert. Keine Verbindung zum lokalen Server', True, 2, False, '', 2])
 
     def test_rejection_stays_visible_after_editing(self):
         found = self.run_page("""

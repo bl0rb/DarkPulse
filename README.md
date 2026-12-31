@@ -65,7 +65,7 @@ Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt,
 | Weg | So geht es |
 | --- | --- |
 | **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
-| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --namespace lagebild --reset-then-reuse-values` |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
 | **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
 
 Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
@@ -80,7 +80,7 @@ docker compose up -d
 
 Docker lädt das fertige Image aus dem [neuesten Release](https://github.com/bl0rb/DarkPulse/releases/latest), für Intel, AMD und ARM.
 
-Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). **Alles aktualisieren** oder ein Klick auf den Kreis neben der Überschrift startet einen Abruf sofort. Der Kreis zeigt je Bereich einen Ring und je Quelle ein Stück, Rot steht für einen Fehler.
+Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). Das Symbol **Alles aktualisieren** oben rechts startet einen Abruf sofort, der Ring darum zeigt den Fortschritt. Wie es um jede einzelne Quelle steht, zeigt **Einstellungen → Datenquellen**.
 
 | Aufgabe | Befehl |
 | --- | --- |
@@ -138,7 +138,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start mit Helm
 
 ```bash
-helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --namespace lagebild --create-namespace
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --create-namespace
 ```
 
 Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
@@ -196,9 +196,9 @@ Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Dock
 
 1. **Starten:** `docker compose up -d`, dann <http://127.0.0.1:64411> öffnen, das Admin-Konto anlegen und den ersten Abruf abwarten.
 2. **Eigene Produkte eintragen:** Unter **Watchlist** Hersteller, Produkt und Version angeben. Ohne Version bleibt jeder Treffer „nicht prüfbar“, bei Windows zählt die Buildnummer aus `winver`.
-3. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen. Die Auswahl gilt auch für die Startseite.
-4. **Risikoprofil wählen:** Unter **Risikoprofil** eine Vorlage ansehen und übernehmen, etwa „Banken und Finanzwesen“. Unter „Wichtige Namen und Firmen“ alles eintragen, was euch besonders betrifft, zum Beispiel HanseMerkur.
-5. **Nur sehen, was du brauchst:** Unter **Einstellungen → Module und Funktionen** ein Arbeitsprofil wählen, etwa „Minimal“ oder „Security Operations“, und danach frei anpassen, siehe [Einstellungen](docs/EINSTELLUNGEN.md).
+3. **Nur sehen, was du brauchst:** Unter **Einstellungen → Module und Funktionen** ein Arbeitsprofil wählen, etwa „Minimal“ oder „Security Operations“, und danach frei anpassen, siehe [Einstellungen](docs/EINSTELLUNGEN.md). Neue Konten beginnen mit „Standard“.
+4. **Branche wählen:** Unter **Lieferketten** Branche und Land einstellen, das Modul vorher bei Schritt 3 einschalten. Die Auswahl gilt auch für die Startseite.
+5. **Risikoprofil wählen:** Unter **Risikoprofil** eine Vorlage ansehen und übernehmen, etwa „Banken und Finanzwesen“. Unter „Wichtige Namen und Firmen“ alles eintragen, was euch besonders betrifft, zum Beispiel HanseMerkur.
 6. **Startseite einrichten:** Auf der **Übersicht** eine Vorlage wählen oder mit **Bearbeiten** selbst zusammenstellen, siehe [Dashboards und Widgets](docs/DASHBOARD.md).
 7. **Auf Wunsch verbinden** (unter **Einstellungen**): Tenable Security Center für die eigenen Systeme, ein KI-Modell für Zusammenfassungen, Microsoft Entra ID, damit sich weitere Personen anmelden können.
 
@@ -529,7 +529,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 1.0.6 (Datum)` ergänzen, in `VERSION` und `charts/darkpulse/Chart.yaml` die Version anpassen, mergen, dann das Tag `v1.0.6` auf `main` setzen und hochladen. Abschnitte mit „(mit 1.0.6 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 1.0.6 (Datum)` ergänzen, in `VERSION`, `charts/darkpulse/Chart.yaml` und den beiden Helm-Befehlen hier die Version anpassen, mergen, dann das Tag `v1.0.6` auf `main` setzen und hochladen. Abschnitte mit „(mit 1.0.6 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), Funktionen und Designs [docs/EINSTELLUNGEN.md](docs/EINSTELLUNGEN.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 

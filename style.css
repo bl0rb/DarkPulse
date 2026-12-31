@@ -352,6 +352,7 @@ main{width:100%;max-width:150rem;min-width:0;margin-inline:auto;padding:1.429rem
  [data-menue=offen] #side{translate:0 0;visibility:visible;transition:translate var(--slide)}[data-menue=offen] #sideVeil{display:block;position:fixed;inset:0;z-index:45;background:var(--veil)}[data-menue=offen] body{overflow:hidden}
  h1{font-size:1.5rem}
 }
+@media(max-width:26em){:root[data-dichte=gross] .brand span{display:none}} /* Sonst liegen die Knöpfe auf dem Namen. Das Symbol genügt hier. */
 /* Abgeschaltete Funktion unter ihrer Adresse aufgerufen */
 .pageTools{margin-bottom:.857rem}
 .offPage{max-width:44rem;margin:4vh auto;padding:2rem;text-align:center}.offPage>.icon{width:2.286rem;height:2.286rem;color:var(--hint)}.offPage h2{font-size:1.286rem;margin:.857rem 0 .429rem}.offPage .flex{justify-content:center;margin-top:1.143rem}

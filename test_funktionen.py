@@ -537,6 +537,44 @@ class PageTest(unittest.TestCase):
          SET.navigation.favoriten=['briefing'];SET.navigation.aus=['briefing'];drawSide();show([...seen,$('sideNav').textContent.includes('Favoriten')])""", dict(funktionen=dict.fromkeys(('news', 'cves', 'advisories', 'ransomware', 'threatActors', 'sectorRadar'), False)))
         self.assertEqual(found, [['arbeit', 'umgebung', 'analyse'], ['umgebung', 'lage', 'arbeit', 'analyse'], ['umgebung', 'arbeit', 'analyse'], False])
 
+    def test_order_of_favourites_keeps_switched_off_ones(self):
+        found = self.page("""
+         const sent=[];page='einstellungen';answer=(path,o)=>{if(o)sent.push(JSON.parse(o.body).navigation.favoriten);return new Promise(()=>{})};const box=h('div',null,E_DRAW.navigation())
+         const move=box.querySelectorAll('button').filter(b=>/runter/.test(b.dataset.key||'')&&/watchlist/.test(b.dataset.key))[0];move.onclick();await rest();show(sent[0])""", dict(navigation=dict(favoriten=['briefing', 'watchlist', 'hinweise'])), dict(funktionen=dict(briefing=False)))
+        self.assertEqual(found, ['briefing', 'hinweise', 'watchlist'])
+
+    def test_old_look_moves_to_the_account(self):
+        found = self.page("""
+         const flux={thema:'flux',icon:'flux'},still={bewegung:'aus'}
+         show([movedLook({...flux,...still},{}),movedLook(still,{}),movedLook({...flux,...still},{thema:'slate'}),movedLook({...flux,...still},{thema:'slate',bewegung:'dezent'}),movedLook({},{})])""")
+        self.assertEqual(found, [dict(thema='flux', icon='flux', bewegung='aus'), dict(bewegung='aus'), dict(bewegung='aus'), {}, {}])
+
+    def test_failure_within_a_series_stays_visible(self):
+        found = self.page("""
+         page='einstellungen';location.hash='#einstellungen';let n=0;answer=()=>++n===2?{status:500,data:{error:'Testfehler'}}:{data:{data:SET,verfuegbar:FACTS,person:ME,stand:'x'}}
+         const all=['kompakt','gross','standard'].map(d=>changeSettings('aussehen',{dichte:d}));await Promise.all(all);await rest();const seen=[$('peSay').textContent]
+         await changeSettings('aussehen',{dichte:'gross'});await rest();show([...seen,$('peSay').textContent])""")
+        self.assertEqual(found, ['Nicht gespeichert. Testfehler.', 'Gespeichert'])
+
+    def test_late_default_dashboard_is_drawn(self):
+        found = self.page(self.BOARD+"""
+         let drawn=0;drawBoard=()=>{drawn++};B.rows.push({...copyOf(B.rows[0]),id:2,name:'y'});answer=()=>({data:{}});page='uebersicht';await startBoard('2');const seen=[drawn]
+         page='einstellungen';await startBoard('1');show([...seen,drawn])""")
+        self.assertEqual(found, [1, 1])
+
+    def test_failed_switch_shows_the_real_dashboard(self):
+        found = self.page(self.BOARD+"""
+         B.rows.push({...copyOf(B.rows[0]),id:2,name:'y'});B.rows[0].offen=true;answer=()=>Promise.reject(new TypeError('x'));drawBar(boardNow());const select=$('boardBar').querySelector('select')
+         select.onchange({target:{value:'2'}});for(let i=0;i<5;i++)await rest();show([B.id,$('boardBar').querySelector('select')!==select,$('boardSaved').textContent.includes('noch nicht gespeichert')])""")
+        self.assertEqual(found, [1, True, True])
+
+    def test_sign_out_leaves_the_mark_for_the_next_person(self):
+        """„person“ bleibt stehen, damit theme.js beim nächsten Konto alles Übrige löscht. Suche und Aussehen verschwinden sofort."""
+        found = self.page("""
+         const kept={suche:'Geheim',aussehen:'{}',person:'a',gelesen:'x',sprache:'de'},gone=[];Object.assign(stock,kept);let cleared=0
+         sessionStorage={...localStorage,clear:()=>{cleared++}};location.assign=()=>{};answer=()=>({data:{}});await signOut();show([cleared,'aussehen' in stock,stock.person])""".replace('sessionStorage=', "globalThis.sessionStorage="))
+        self.assertEqual(found, [1, False, 'a'])
+
     def test_notifications_do_not_depend_on_modules(self):
         found = self.page("""
          const told=[];define('window',globalThis);define('focus',()=>{});define('Notification',class{static permission='granted';constructor(title,{body}){told.push([title,body])}})

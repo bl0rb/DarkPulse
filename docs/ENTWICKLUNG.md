@@ -103,13 +103,13 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 - [x] Prüfung in vier Bereichen mit Gegenprüfung: 31 bestätigte Funde, alle behoben, die auf dem Server mit Regressionstests
 - [x] Prüfung des ganzen Programms: 73 weitere Funde, alle nach Freigabe der offenen Entscheidungen mit Regressionstests behoben
 - [x] Auslieferung auf drei Wegen: Docker, Helm-Chart und macOS-App, dazu Mitteilungen bei neuen wichtigen Meldungen
-- [x] Neue Oberfläche, persönliche Auswahl und Maßnahmen, geprüft in fünf Bereichen mit Gegenprüfung: 38 bestätigte Funde, alle behoben, einer davon (Rückwechsel auf eine ältere Fassung) nur in [TECHNIK.md](TECHNIK.md) beschrieben
+- [x] Neue Oberfläche, persönliche Auswahl und Maßnahmen, geprüft in fünf Bereichen mit Gegenprüfung: 38 bestätigte Funde, alle behoben, einer davon (Rückwechsel auf eine ältere Fassung) nur in [TECHNIK.md](TECHNIK.md) beschrieben. Vor dem Release noch einmal in vier Bereichen, darunter das Update echter Datenbanken aus 2.0.1 und 2.6.0: 16 weitere Funde, alle behoben
 
 ## Letzter Prüfstand (31.12.2026)
 
 Mit der neuen Oberfläche geprüft:
 
-- 627 Tests bestanden unter Python 3.9 und 3.15 (dort sind 92 übersprungen, vor allem Browser-Tests, weil im Image kein Node liegt)
+- 638 Tests bestanden unter Python 3.9 und 3.15 (dort sind 92 übersprungen, vor allem Browser-Tests, weil im Image kein Node liegt)
 - `node --check` für alle JavaScript-Dateien, einzeln und zusammengefügt
 - Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet, erster Abruf der öffentlichen Quellen in eine leere Datenbank
 - Helm-Chart: `helm lint --strict` und Vorlage mit Ingress

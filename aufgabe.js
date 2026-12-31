@@ -31,18 +31,21 @@ function personSelect(t,set,{key='',label}={}){
  draw();return box
 }
 
+// Beim Tippen gilt schon die erste Ziffer des Jahres als Datum, etwa im Jahr 0002. „min“ hält solche Zwischenstände draußen.
 // Safari und die macOS-App zeigen in einem leeren Datumsfeld den heutigen Tag. „leer“ blendet ihn aus, sonst sähe eine fehlende Frist wie gesetzt aus.
 function dayInput(value,set,more={}){
- const mark=()=>el.classList.toggle('leer',!el.value),el=h('input',{type:'date',value,...more,oninput:()=>mark(),onchange:e=>{mark();if(e.target.checkValidity())set(e.target.value)}})
+ const mark=()=>el.classList.toggle('leer',!el.value),el=h('input',{type:'date',min:'2000-01-01',value,...more,oninput:()=>mark(),onchange:e=>{mark();if(e.target.checkValidity())set(e.target.value)}})
  mark();return el
 }
 
 // --- Schnellerfassung -----------------------------------------------------
 const DUE_PICKS=[['Heute',0],['Morgen',1],['In 3 Tagen',3],['In 7 Tagen',7]]
 function duePick(value,set){
- const box=h('div',{cls:'duePick',role:'group','aria-label':'Fälligkeit'}),draw=()=>fill(box,DUE_PICKS.map(([name,n])=>h('button',{type:'button',data:{key:'frist'+n},'aria-pressed':String(value===inDays(n)),onclick:()=>pick(inDays(n)),text:name})),h('button',{type:'button',data:{key:'ohne frist'},'aria-pressed':String(!value),onclick:()=>pick(''),text:'Keine Frist'}),dayInput(value,v=>pick(v),{'aria-label':'Anderes Datum'}))
- const pick=v=>{value=v;set(v);draw()}
- draw();return box
+ // Das Datumsfeld bleibt stehen. Neu gezeichnet verlöre es mitten im Tippen den Fokus und die Eingabe.
+ const input=dayInput(value,v=>pick(v),{'aria-label':'Anderes Datum'})
+ const buttons=[...DUE_PICKS.map(([name,n])=>[name,'frist'+n,()=>inDays(n)]),['Keine Frist','ohne frist',()=>'']].map(([name,key,day])=>[h('button',{type:'button',data:{key},onclick:()=>{input.value=day();input.classList.toggle('leer',!input.value);pick(day())},text:name}),day])
+ const mark=()=>{for(const [button,day] of buttons)button.setAttribute('aria-pressed',String(value===day()))},pick=v=>{value=v;set(v);mark()}
+ mark();return h('div',{cls:'duePick',role:'group','aria-label':'Fälligkeit'},buttons.map(b=>b[0]),input)
 }
 // Im Formular führt eine CVE nach außen. Ihre Ansicht ersetzte sonst das Formular samt allem, was schon eingetragen ist.
 const linkRow=(b,drop,form)=>h('li',null,tag(T_ORIGIN[b.art],'plain'),b.art==='cve'&&isFeatureEnabled('cves')&&!form&&inPanel()?cveButton(b.ref,b.ref+(b.titel&&b.titel!==b.ref?': '+b.titel:'')):link(raw(b.titel),b.url),drop?h('button',{type:'button',cls:'iconButton quiet','aria-label':'Verknüpfung entfernen: '+b.titel,onclick:drop,text:'✕'}):null)
@@ -107,8 +110,8 @@ function setDraft(change){
 // decide: gleich nach der Begründung für „akzeptiert“ oder „nicht betroffen“ fragen
 async function taskOpen(id,{decide='',keep=false}={}){
  if(taskDirty()&&TK.task.id!==id)return askLeave(()=>taskOpen(id,{decide}))
- // Schon offen und bearbeitet: nichts neu laden, sonst wären die Eingaben weg.
- if(taskDirty()&&!keep){if(decide)taskStep(decide);else $('taskTitle')?.focus({preventScroll:true});return}
+ // Schon offen und bearbeitet: nichts neu laden, sonst wären die Eingaben weg. Läuft gerade ein Speichern, lädt es danach selbst neu.
+ if((taskDirty()||TK.saving&&TK.task?.id===id)&&!keep){if(decide)taskStep(decide);else $('taskTitle')?.focus({preventScroll:true});return}
  const token=++TK.seq,known=dSeq,fresh=TK.task?.id!==id
  if(fresh)TK.opener=document.activeElement?.dataset?.key||''
  try{
@@ -205,24 +208,31 @@ async function taskSave(change={}){
    Object.assign(TK,{ask:null},change.status?{decide:'',why:undefined}:null)
    // Wer inzwischen etwas anderes öffnet, soll dort auch ankommen.
    if(seq===TK.seq)await taskOpen(t.id,{keep:true});else if($('taskMain'))taskParts()
-  }
+  }else taskFoot() // Die Knöpfe der inzwischen geöffneten Maßnahme waren solange gesperrt.
   taskChanged();return true
- }catch(e){TK.saving=false;if(same()){TK.error=e;TK.ask=null;taskFoot()}else toast('Nicht gespeichert. '+e.message+'.',{bad:true});return false}
+ }catch(e){TK.saving=false;if(same()){TK.error=e;TK.ask=null;taskFoot()}else{taskFoot();toast('Nicht gespeichert. '+e.message+'.',{bad:true})}return false}
 }
 // „Speichern“ in der Rückfrage meint alles, auch einen angefangenen Kommentar.
 async function saveAll(){
  const {id}=TK.task,text=TK.comment?.trim()
- if(text)try{await post('/massnahmen/kommentar',{id,text});TK.comment=''}catch(e){TK.error=e;TK.ask=null;taskFoot();return false}
+ if(text){
+  try{await post('/massnahmen/kommentar',{id,text});TK.comment=''}catch(e){TK.error=e;TK.ask=null;taskFoot();return false}
+  // Scheitert danach das Speichern, darf der Kommentar nicht mehr wie ungesendet im Feld stehen.
+  try{const t=await get('/massnahmen',{id});if(TK.task?.id===id)TK.task.log=t.log}catch(e){console.error(e)}
+  if(TK.task?.id===id&&$('taskMain'))taskParts()
+ }
  return !draftDirty()||taskSave()
 }
 const taskStep=status=>{if(status==='akzeptiert'||status==='nicht'){TK.decide=status;TK.error=null;taskFoot();$('taskFoot')?.querySelector('textarea')?.focus();return}return taskSave({status})}
 // „Risiko akzeptiert“ verlangt eine Begründung, „Nicht betroffen“ bietet sie an. Beides steht danach im Verlauf.
 function decideForm(){
  // Tippen an anderer Stelle zeichnet den Fuß neu. Das Formular und sein Text bleiben dabei stehen.
- if($('taskFoot').querySelector('form[data-decide="'+TK.decide+'"]')&&!TK.error&&!TK.saving)return
+ const now=[TK.decide,TK.error,!!TK.saving],have=$('taskFoot').querySelector('form[data-decide]')?.drawn
+ if(have&&now.every((v,i)=>v===have[i]))return
  const accept=TK.decide==='akzeptiert',again=accept&&isFeatureEnabled('tasks.reminders'),why=h('textarea',{rows:3,maxlength:2000,required:accept,minlength:accept?10:null,data:{key:'warum'},'aria-label':'Begründung',placeholder:accept?'Warum ist das vertretbar? Mindestens zehn Zeichen.':'Warum betrifft es euch nicht?',oninput:e=>{TK.why=e.target.value}}),day=dayInput(valueOf('wiedervorlage'),v=>setDraft({wiedervorlage:v}),{data:{key:'wieder'},'aria-label':'Wiedervorlage'});why.value=TK.why??valueOf('begruendung')
  fill('taskFoot',h('form',{cls:'aiForm',data:{decide:TK.decide},style:'flex:1;margin:0',onsubmit:e=>{e.preventDefault();taskSave({status:TK.decide,begruendung:why.value})}},h('b',{cls:'wide',text:accept?'Risiko akzeptieren':'Als nicht betroffen markieren'}),h('label',{cls:'wide'},T(accept?'Begründung':'Begründung (freiwillig)'),why),
   again?h('label',null,T('Wieder prüfen am'),day):null,taskError(),h('div',{cls:'flex'},h('button',{type:'submit',cls:'primary',disabled:TK.saving,text:'Entscheidung speichern'}),h('button',{type:'button',onclick:()=>{Object.assign(TK,{decide:'',why:undefined,error:null});taskFoot()},text:'Abbrechen'}))))
+ $('taskFoot').querySelector('form').drawn=now
 }
 // Aus der offenen Maßnahme heraus fragt ihr Fuß nach, ohne ein zweites Fenster. Aus einer Liste heraus ein Dialog.
 function taskDelete(t){

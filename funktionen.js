@@ -67,18 +67,19 @@ function applyFeatureSettings(next){
  const was=sight;sight=sightNow()
  if(page&&(sight!==was||page==='einstellungen'))route()
 }
-let sending=Promise.resolve(),pending=0
+let sending=Promise.resolve(),pending=0,trouble='' // trouble: Fehler in einer noch laufenden Folge, das letzte „Gespeichert“ soll ihn nicht überdecken
 // Ein Speichern nach dem anderen, in der Reihenfolge der Klicks. Scheitert eines, gilt wieder der letzte gesicherte Stand.
 function sendSettings(path,body){
  pending++;settingsSay('Wird gespeichert …')
  const run=sending.then(()=>post('/einstellungen/'+path,body)).then(d=>{
   pending--;kept=duplicate(d.data);SETMARK=d.stand
-  if(!pending){applyFeatureSettings({...d,data:d.data});settingsSay('Gespeichert')}
+  if(!pending){applyFeatureSettings({...d,data:d.data});trouble?settingsSay(trouble,true):settingsSay('Gespeichert');trouble=''}
   return d
  },e=>{
   pending--;SET=duplicate(kept);applyLook(SET.aussehen||{});applyFeatureSettings()
   const reason=e instanceof TypeError?'Keine Verbindung zum lokalen Server':e.message
-  settingsSay('Nicht gespeichert. '+reason+'.',true);throw Error(reason)
+  trouble='Nicht gespeichert. '+reason+'.';settingsSay(trouble,true);if(!pending)trouble=''
+  throw Error(reason)
  })
  sending=run.catch(()=>{})
  return run

@@ -155,8 +155,10 @@ function tiles(id,list,first=99){
 // Mehrere Abfragen zugleich melden das nur einmal.
 let leaving=false
 function signedOut(){if(!leaving){leaving=true;tellExpired()}location.reload()}
+// Ohne Verbindung meldet der Browser nur „Failed to fetch“. Der Typ des Fehlers bleibt, daran erkennen ihn andere Stellen.
+const reach=(path,options)=>fetch(path,options).catch(()=>{throw new TypeError('Keine Verbindung zum lokalen Server')})
 async function get(path,params){
- const res=await fetch(path+(params?'?'+new URLSearchParams(params):''))
+ const res=await reach(path+(params?'?'+new URLSearchParams(params):''))
  const data=await res.json().catch(()=>({}))
  if(res.status===401)signedOut()
  if(!res.ok)throw Error(data.error||'Serverfehler '+res.status)
@@ -164,7 +166,7 @@ async function get(path,params){
  return data
 }
 async function post(path,data={}){
- const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const res=await reach(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
  const body=await res.json().catch(()=>({}))
  if(res.status===401)signedOut()
  if(!res.ok)throw Object.assign(Error(body.error||'Serverfehler '+res.status),{status:res.status,data:body})
@@ -374,7 +376,7 @@ const PAGE_IDS=Object.keys(PAGES).filter(p=>!Object.hasOwn(MOVED,p))
 function offPage(p){
  const keys=pageFeatures(p),key=keys.find(isFeatureAvailable),home=homePage(),blocked=!key&&whyIdle(keys[0])
  fill('page-aus',h('article',{cls:'panel offPage'},shape(REG.seiten[p]?.symbol||'lupe'),h('h2',{text:'„'+T(PAGES[p])+'“ ist ausgeschaltet'}),
-  h('p',{text:key?'Du hast diese Funktion in deinen Einstellungen ausgeschaltet. Die Daten sind noch da.':blocked}),
+  h('p',{text:key?'Diese Funktion ist in deinen Einstellungen ausgeschaltet. Die Daten sind noch da.':blocked}),
   h('div',{cls:'flex'},key?h('button',{type:'button',cls:'primary',onclick:()=>setFeatureEnabled(key,true),text:'Wieder einschalten'}):FACTS.verwalter&&p==='tenable'?h('a',{cls:'button primary',href:'#einstellungen/integrationen',text:'Einrichten'}):null,h('a',{cls:'button',href:'#'+home,text:'Zur Startseite'}),h('a',{cls:'button',href:'#einstellungen/module',text:'Module und Funktionen'}))))
 }
 
@@ -864,7 +866,7 @@ function options(id,all,values,names=false){
 }
 function drawTrend(){
  if(!current||!isFeatureEnabled('charts'))return
- const unit=filter===4?'Artikel':filter===5?'Hinweise':'CVEs'
+ const unit=filter===4?'Artikel':filter===5?'Sicherheitshinweise':'CVEs'
  $('chartTitle').words=LABELS[filter]+' im Zeitverlauf'
  $('legend').words=num(current.total)+' '+unit+' · '+(filter===4?'Veröffentlichung':filter===5?'letzte Aktualisierung':'Veröffentlichung oder KEV-Aufnahme')+(current.day?' · zweiter Klick auf den Tag hebt die Auswahl auf':' · Klick auf einen Tag zeigt nur diesen')
  trend('trend',{...current,color:COLORS[filter],unit,pick:range.toggle})
@@ -1881,5 +1883,8 @@ translatePage()
 markFeatures();applyLook();bindSide();tellTheme()
 lightDevice.addEventListener?.('change',()=>tellTheme())
 // Was bisher nur in diesem Browser gewählt war, gehört ab jetzt zum Konto.
-if(OWNER&&oldLook.thema&&!parsed(given).thema)setLook(oldLook)
+// Design samt Icon und Bewegung einzeln: Wer nur die Animationen abgeschaltet hatte, behält das. Was das Konto schon kennt, bleibt.
+const movedLook=({bewegung,...design},own)=>({...(design.thema&&!own.thema?design:{}),...(bewegung&&!own.bewegung?{bewegung}:{})})
+const moved=movedLook(oldLook,parsed(given))
+if(OWNER&&Object.keys(moved).length)setLook(moved)
 init()

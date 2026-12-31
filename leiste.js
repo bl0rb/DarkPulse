@@ -61,8 +61,8 @@ function profileMenu(){
  box.querySelector('a')?.focus()
 }
 async function signOut(){
- // Nichts Persönliches bleibt auf der Anmeldeseite stehen. Die nächste Person bekommt ohnehin ihre eigenen Einstellungen vom Server.
- try{await post('/login/ende');for(const key of ['aussehen','person'])localStorage.removeItem(key);location.assign('/')}catch(e){fail(e)}
+ // Suche und Aussehen verschwinden sofort. „person“ bleibt stehen: Daran erkennt theme.js, dass sich jemand anderes anmeldet, und löscht dann alles Übrige.
+ try{await post('/login/ende');sessionStorage.clear();localStorage.removeItem('aussehen');location.assign('/')}catch(e){fail(e)}
 }
 // Pfeiltasten in jedem Menü
 function menuKeys(box){

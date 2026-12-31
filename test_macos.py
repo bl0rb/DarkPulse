@@ -95,6 +95,9 @@ class FilesTest(unittest.TestCase):
         chart = (app.ROOT / 'charts' / 'darkpulse' / 'Chart.yaml').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^(?:version|appVersion): "?([^"\n]+)', chart, re.M), [newest, newest])
         self.assertEqual(app.VERSION, newest.partition('-')[0], 'Bei einer Vorabversion trägt die Datei die fertige, wie in release.yml')
+        # Ohne Angabe nähme Helm die höchste Nummer in der Registry, etwa 2.6.0 aus der früheren Zählung.
+        commands = re.findall(r'helm (?:install|upgrade) \S+ oci://\S+(?: --version (\S+))?', (app.ROOT / 'README.md').read_text(encoding='utf-8'))
+        self.assertEqual(commands, [newest, newest])
 
     def test_every_program_file_is_shipped(self):
         """Image und macOS-App nehmen genau die Dateien aus .dockerignore. Fehlt dort eine, startet das Programm nur im Projektordner."""

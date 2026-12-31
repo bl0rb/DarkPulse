@@ -318,7 +318,7 @@ function drawBar(row){
  // Die Überschrift nennt das gezeigte Dashboard.
  $('pageTitle').textContent=row.name
  const asleep=row.data.widgets.filter(w=>!widgetWorks(w.art)).length
- fill('boardBar',h('select',{'aria-label':'Dashboard wählen',data:{key:'wahl'},onchange:e=>act(()=>openBoard(+e.target.value||null))},B.rows.map(r=>{const o=new Option((r.id===B.start?'★ ':'')+r.name,r.id??'');o.selected=r===row;return o})),
+ fill('boardBar',h('select',{'aria-label':'Dashboard wählen',data:{key:'wahl'},onchange:e=>act(()=>openBoard(+e.target.value||null).catch(x=>{drawBar(boardNow());throw x}))},B.rows.map(r=>{const o=new Option((r.id===B.start?'★ ':'')+r.name,r.id??'');o.selected=r===row;return o})),
   h('button',{type:'button',data:{key:'bearbeiten'},'aria-pressed':String(B.edit),disabled:locked,title:locked?'Dieses Dashboard ist gesperrt':null,onclick:()=>setEdit(!B.edit),text:B.edit?'Fertig':'Bearbeiten'}),
   B.edit?[h('button',{type:'button',cls:'primary',data:{key:'katalog'},onclick:catalog,text:'+ Widget'}),h('button',{type:'button',data:{key:'zurueck'},disabled:!B.undo.length,onclick:undo,text:'↶ Rückgängig'}),asleep?h('small',null,T(plural(asleep,'Widget ist ausgeblendet','Widgets sind ausgeblendet'))+' ',h('a',{href:'#einstellungen/module',text:'Funktionen einschalten'})):null]:null,
   h('button',{type:'button',data:{key:'neu'},onclick:gallery,text:'Vorlagen'}),
