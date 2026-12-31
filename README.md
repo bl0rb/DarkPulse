@@ -75,7 +75,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | `git pull`, dann `docker compose pull && docker compose up -d` |
-| Bestimmte Version | `LAGEBILD_VERSION=2.0.1 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=2.6.0 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -500,7 +500,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.7.0 (Datum)` ergänzen, in `charts/darkpulse/Chart.yaml` beide Versionen anpassen, mergen, dann das Tag `v2.7.0` auf `main` setzen und hochladen. Abschnitte mit „(mit 2.7.0 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 

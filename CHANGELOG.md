@@ -1,6 +1,10 @@
 # Änderungen
 
-## 2.6.0 (noch nicht veröffentlicht)
+## 2.6.0 (31.12.2026)
+
+Enthält auch die Versionen 2.1.0 bis 2.5.0, die nicht einzeln erschienen sind: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Angreifergruppen, Maßnahmen und Berichte.
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Der erste Abruf danach lädt die NVD-Daten der letzten 30 Tage einmal neu. Es gibt mehr mögliche Treffer als bisher, und die eigene Bedrohungsstufe kann sich gegenüber Vorabständen einmal verschieben.
 
 - **Drei Wege zum Start:** neben Docker jetzt auch ein [Helm-Chart](README.md#start-mit-helm) für Kubernetes und eine [macOS-App](README.md#start-als-macos-app) mit eigenem Fenster und Symbol in der Menüleiste, für Apple-Chips und Intel.
 - **Mitteilungen** bei neuen wichtigen Meldungen, auch ohne eigene Regel, in der macOS-App und im Browser. Läuft die Anmeldung ab, sagt eine letzte Mitteilung Bescheid.
@@ -23,19 +27,19 @@ Nach einer Prüfung des ganzen Programms behoben:
 - **Oberfläche:** Ein Rechtsklick auf den Griff eines Widgets blockiert das Dashboard nicht mehr. Angefangene Eingaben überstehen eine Aktualisierung. Der Vergleich zur Vorwoche zählt nur volle Tage.
 - **Sicherheit:** Unter dem öffentlichen Namen nimmt der Server Änderungen nur über https an. Mitglieder sehen auch im PDF keine Fehlertexte von Tenable. Verschleiert geschriebene Rechnernamen gelten nicht mehr als eigenes Netz. Der Webserver begrenzt Verbindungen und Wartezeit.
 
-## 2.5.0 (noch nicht veröffentlicht)
+## 2.5.0 (mit 2.6.0 erschienen)
 
 - **Maßnahmen** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf. Ein akzeptiertes Risiko braucht eine Begründung.
 - **Sechs persönliche Briefings** aus den eigenen Daten, nach festen Regeln und ohne KI. Zusammenfassen darf sie nur ein Modell im eigenen Netz.
 - **Berichtsvorlagen** für Geschäftsführung, CISO, IT-Leitung, Informationssicherheit, DORA, NIS2, ISO 27001 und die eigene Branche, als PDF und JSON, dazu Tabellen für Excel.
 
-## 2.4.0 (noch nicht veröffentlicht)
+## 2.4.0 (mit 2.6.0 erschienen)
 
 - **Angreifergruppen:** Profil je Gruppe mit Aktivität, Branchen, Ländern, Belegstatus und eigener Relevanz. Gruppen lassen sich beobachten.
 - **Verlauf:** eigene und weltweite Stufe je Tag, Dauer offener Risiken, Vergleich zweier Stichtage. „Behoben“ steht nur dort, wo die Daten es belegen.
 - **Abhängigkeiten:** wie stark ihr an einem Lieferanten hängt, Konzerne mit mehreren Lieferanten und auslaufende Verträge.
 
-## 2.3.0 (noch nicht veröffentlicht)
+## 2.3.0 (mit 2.6.0 erschienen)
 
 - **Persönliche Relevanz** von 0 bis 100 an jeder Schwachstelle, Meldung und jedem Vorfall, mit Begründung, Filter und Sortierung. CVSS und EPSS bleiben getrennt sichtbar.
 - **Wichtige Namen und Firmen:** frei eintragen, was euch besonders betrifft. Treffer steigen nach oben und tragen den Namen als Markierung.
@@ -43,12 +47,12 @@ Nach einer Prüfung des ganzen Programms behoben:
 - **Branchenradar** für 7 bis 365 Tage, soweit Daten vorliegen.
 - **Hinweise** nach eigenen Regeln mit UND und ODER, Ruhezeit und Eskalation, auf Wunsch per Browser, E-Mail, Teams oder Webhook.
 
-## 2.2.0 (noch nicht veröffentlicht)
+## 2.2.0 (mit 2.6.0 erschienen)
 
 - **Risikoprofil** mit Gewichten für Branchen, Länder, Angriffsarten und eigene Technik, dazu zehn Vorlagen, die sich vor dem Übernehmen ansehen lassen.
 - **Eigene Bedrohungsstufe** neben der weltweiten, mit offengelegter Berechnung, Veränderung und Datenlücken.
 
-## 2.1.0 (noch nicht veröffentlicht)
+## 2.1.0 (mit 2.6.0 erschienen)
 
 - **Eigene Dashboards:** Widgets verschieben, vergrößern und einstellen, mit Maus, Finger oder Tastatur. Die bisherige Startseite ist die Standardvorlage.
 - **Neun Vorlagen** von Executive bis Wallboard, Export und Import, Vollbild mit automatischem Wechsel.

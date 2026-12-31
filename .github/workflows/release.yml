@@ -50,7 +50,14 @@ jobs:
             exit 1
           fi
           # Der Abschnitt reicht von „## 1.2.3“ bis zur nächsten Überschrift derselben Ebene.
-          awk -v version="$VERSION" '/^## / {found = ($2 == version); next} found' CHANGELOG.md > notes.md
+          # Versionen mit dem Zusatz „(mit 1.2.3 erschienen)“ kommen mit eigener Überschrift dazu.
+          awk -v version="$VERSION" '/^## / {
+            joined = index($0, "(mit " version " erschienen)"); found = joined || $2 == version
+            if (joined) print "## " $2
+            next
+          } found' CHANGELOG.md > section.md
+          # Verweise auf Dateien gelten im Repository, auf der Seite des Releases brauchen sie die ganze Adresse.
+          sed -E "s#\]\(([A-Za-z0-9_./-]+(\#[^)]*)?)\)#](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/\1)#g" section.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::CHANGELOG.md has no section '## ${VERSION}'"
             exit 1

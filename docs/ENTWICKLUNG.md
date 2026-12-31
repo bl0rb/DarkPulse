@@ -76,17 +76,18 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 
 ## Letzter Prüfstand (31.12.2026)
 
-- 528 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
+- 529 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
 - `node --check` für alle JavaScript-Dateien
 - Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet
 - Browser: alle neuen Seiten, 53 Widgets, 9 Vorlagen, Desktop, Tablet, Handy, Großbild, Deutsch und Englisch, mit einer Testkopie und erfundenen Einträgen
 - Helm-Chart in k3s 1.37: Installation, Update mit Ingress, Deinstallation mit erhaltenen Daten, Schlüssel aus einem Secret
 - macOS-App auf Apple-Chip mit macOS 27: Start, Anmeldung, Menüleiste, Mitteilungen, PDF, Sichern, Vollbild, Beenden, Absturz von App und Server
-- Nicht geprüft: macOS-App auf Intel und älteren Systemen, Beglaubigung durch Apple, Anmeldung mit Microsoft im Fenster der App, Ingress mit echtem Controller, Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, sechs Designs einzeln, Vorleseprogramme, eine Datenbank mit monatelanger Historie
+- GitHub: alle Prüfungen bestanden, darunter das Chart in einem kind-Cluster und der Start der App auf einem Mac mit Intel-Prozessor
+- Nicht geprüft: macOS-App auf Systemen vor macOS 26, Fenster und Menüs auf Intel, Beglaubigung durch Apple, Anmeldung mit Microsoft im Fenster der App, Ingress mit echtem Controller, Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, sechs Designs einzeln, Vorleseprogramme, eine Datenbank mit monatelanger Historie
 
 ## Nächste Schritte
 
-1. Durchsicht und Freigabe, dann Commit und Pull Request
+1. Pull Request mergen, Tag `v2.6.0` setzen. Danach das Helm-Paket auf GitHub einmal öffentlich stellen
 2. Vor dem Update Datenbank und Schlüssel sichern
 3. E-Mail und Teams mit dem Testknopf unter „Hinweise“ erproben
 4. Angriffstechniken je Gruppe (MITRE ATT&CK), falls gewünscht

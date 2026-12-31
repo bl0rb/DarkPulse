@@ -89,6 +89,11 @@ class StartTest(unittest.TestCase):
 
 
 class FilesTest(unittest.TestCase):
+    def test_versions_match(self):
+        newest = re.search(r'^## (\S+)', (app.ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'), re.M)[1]
+        chart = (app.ROOT / 'charts' / 'darkpulse' / 'Chart.yaml').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'^(?:version|appVersion): "?([^"\n]+)', chart, re.M), [newest, newest])
+
     def test_every_program_file_is_shipped(self):
         """Image und macOS-App nehmen genau die Dateien aus .dockerignore. Fehlt dort eine, startet das Programm nur im Projektordner."""
         shipped = {line[1:] for line in (app.ROOT / '.dockerignore').read_text(encoding='utf-8').split('\n') if line.startswith('!')}
