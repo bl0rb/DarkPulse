@@ -35,7 +35,7 @@ const chart=(ctx,d,series,unit)=>{
  return box
 }
 const cveLine=r=>entry(raw(r.title||r.name||r.description||r.id),()=>showCve(r.id),[r.id,' · CVSS '+cvss(r.score),' · EPSS '+percent(r.epss),' · '+date(r.added||r.pub)],r.added?tag(r.ransom?'Ransomware':'Ausgenutzt',r.ransom?'purple':'red'):null,WATCH[r.watch]?tag(...WATCH[r.watch]):null,relevanceTag(r.relevance),nameTags(r.relevance?.names))
-const caseLine=i=>entry(raw(i.victim),()=>showIncident(i),[i.groups.join(', '),i.sector==='Unbekannt'?'':i.sector,i.country?country(i.country):'',date(i.day)].filter(Boolean).join(' · '),tag(...STATUS[i.status]),relevanceTag(i.relevance),nameTags(i.relevance?.names))
+const caseLine=i=>entry(raw(i.victim),()=>showIncident(i),[i.groups.join(', '),i.sector==='Unbekannt'?'':i.sector,i.country?flagged(i.country):'',date(i.day)].filter(Boolean).join(' · '),tag(...STATUS[i.status]),relevanceTag(i.relevance),nameTags(i.relevance?.names))
 async function cveView(ctx,filter,index,label,sort){
  const d=await cvesOf(ctx.o,filter,sort),total=index<0?d.total:d.counts[index]
  if(ctx.tiny)return big(total,label,total?'betroffen':'gut')
@@ -59,7 +59,7 @@ const VIEWS={
  wichtig:({d,o})=>d.top.length?h('div',{cls:'list'},h('div',{cls:'topRows'},d.top.slice(0,o.anzahl).map(topRow)),h('button',{type:'button',cls:'linkish',onclick:showRules,text:'So wird bewertet'})):none('In den letzten 30 Tagen gibt es keine Meldung mit hoher Wichtigkeit.'),
  ticker:({d,after})=>{const view=h('div',{cls:'tickerView'});after(()=>ticker(view,d.ticker));return h('div',{cls:'ticker'},view)},
  meldungen:async({o})=>{const d=await newsOf(o);return d.rows.length?[note(plural(d.total,'Bericht','Berichte')),lines(d.rows.slice(0,o.anzahl).map(r=>entry(raw(r.title),()=>showArticle(r),[raw(r.source),' · '+date(r.day)],tag(r.topic,'plain'),relevanceTag(r.relevance),nameTags(r.relevance?.names))))]:none('Keine Berichte in dieser Auswahl.')},
- laender:async({o})=>{const d=await newsOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[country(c),n])),note('In Überschriften genannt, kein Nachweis des Angriffsorts.')]},
+ laender:async({o})=>{const d=await newsOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[flagged(c),n])),note('In Überschriften genannt, kein Nachweis des Angriffsorts.')]},
  branchen:async({o})=>{const d=await newsOf(o);return barBox(Object.entries(d.sectors).filter(([,n])=>n).slice(0,o.anzahl))},
  verlauf:async ctx=>{const d=await newsOf(ctx.o);return chart(ctx,d,days=>[{name:'Berichte',color:'var(--s1)',values:days.map(x=>d.daily[x]||0)}],'Berichte')},
  pannen:({d,o})=>d.breaches.length?lines(d.breaches.slice(0,o.anzahl).map(b=>[link(raw(b.title),b.url),h('small',{text:plural(b.accounts,'Konto','Konten')+' · aufgenommen '+date(b.added)}),b.names?.length?h('span',{cls:'tags'},nameTags(b.names)):null])):none('Keine Datenpannen im Zeitraum.'),
@@ -73,7 +73,7 @@ const VIEWS={
  vorfaelle:async({o,tiny})=>{const d=await casesOf(o);return tiny?big(d.total,'Vorfälle'):d.rows.length?[note(plural(d.total,'Vorfall','Vorfälle')),lines(d.rows.slice(0,o.anzahl).map(caseLine))]:none('Keine Vorfälle in dieser Auswahl.')},
  gruppen:async({o})=>{const d=await casesOf(o);return barBox(d.groups.slice(0,o.anzahl),{pick:n=>groupOpen(n)})},
  opferbranchen:async({o})=>{const d=await casesOf(o);return barBox(d.sectors.slice(0,o.anzahl))},
- opferlaender:async({o})=>{const d=await casesOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[country(c),n])),note(num(d.total-d.located)+' Vorfälle ohne bekanntes Land')]},
+ opferlaender:async({o})=>{const d=await casesOf(o);return [barBox(Object.entries(d.locations).sort((a,b)=>b[1]-a[1]).slice(0,o.anzahl).map(([c,n])=>[flagged(c),n])),note(num(d.total-d.located)+' Vorfälle ohne bekanntes Land')]},
  ransomverlauf:async ctx=>{const d=await casesOf(ctx.o);return chart(ctx,d,days=>[{name:'mit Bericht oder Bestätigung',short:'belegt',color:'var(--s1)',values:days.map(x=>d.daily_reported[x]||0)},{name:'unbestätigt',color:'var(--axis)',values:days.map(x=>(d.daily[x]||0)-(d.daily_reported[x]||0))}],'Vorfälle')},
  belege:async({o,tiny})=>{const d=await casesOf(o),n=k=>d.statuses[k]||0;return tiny?big(d.total-n('behauptet'),'belegte Vorfälle'):[big(d.total,d.total===1?'Vorfall':'Vorfälle'),shares([['bestätigt',n('bestaetigt'),'#ff6b66'],['berichtet',n('berichtet'),'#6fb1ff'],['nur behauptet',n('behauptet'),'#ffb84d']])]},
  watchlist:({d,o})=>d.watch.length?lines([...d.watch].sort((a,b)=>b.confirmed-a.confirmed||b.possible-a.possible).slice(0,o.anzahl).map(w=>[h('b',null,raw([w.vendor,w.product,w.version].filter(Boolean).join(' '))),h('small',{text:num(w.confirmed)+' bestätigt, '+num(w.possible)+' möglich'}),unchecked(w)?h('span',{cls:'tags'},tag('Version fehlt','orange')):null])):[none('Deine Watchlist ist leer.'),h('a',{cls:'button',href:'#watchlist',text:'Produkte eintragen'})],
@@ -341,6 +341,28 @@ function ask(title,value,word,run){
  formDialog(title,h('form',{cls:'aiForm',onsubmit:e=>{e.preventDefault();const name=input.value.trim();if(!name)return;closeDialog();act(()=>run(name))}},h('label',null,'Name',input),h('div',null,h('button',{type:'submit',cls:'primary',text:word}))))
  input.focus();input.select()
 }
+// Skizze für den Katalog: zeigt, wie ein Widget seinen Inhalt darstellt, ohne echte Daten. low = blass, hot = Akzentfarbe, line = nur Linie
+const SKETCHES=(()=>{
+ const bar=(x,y,w,h,cls,rx=Math.min(h/2,3))=>svg('rect',{cls,x,y,width:w,height:h,rx}),dot=(cx,cy,r,cls)=>svg('circle',{cls,cx,cy,r}),path=(d,cls)=>svg('path',{cls,d})
+ const words=(x,y,...widths)=>widths.map((w,i)=>bar(x,y+i*11,w,4,i?'low':''))
+ return {
+  liste:()=>[104,132,88].map((w,i)=>[dot(17,17+i*19,3,'hot'),bar(28,15+i*19,w,4),bar(196,14+i*19,28,6,'low')]),
+  balken:()=>[1,.68,.45,.26].map((part,i)=>[bar(16,14+i*13,44,4),bar(72,14+i*13,152,4,'low'),bar(72,14+i*13,152*part,4,'hot')]),
+  saeulen:()=>[14,22,18,30,24,12,20,34,28,40,26,32,44,36].map((n,i)=>bar(17+i*15,60-n,9,n,i===12?'hot':'low',2)),
+  linie:()=>[path('M16 60H224','line low'),path('M16 46C44 44 56 34 84 36S128 48 152 34 196 22 224 26','line low'),path('M16 54C40 52 58 42 84 44S130 30 152 24 200 18 224 12','line hot'),dot(224,12,3,'hot')],
+  tacho:()=>[path('M34 56A28 28 0 0 1 90 56','line thick low'),path('M34 56A28 28 0 0 1 72 30.200','line thick hot'),bar(52,50,20,6),words(118,24,76,96,60)],
+  karte:()=>[svg('svg',{x:12,y:4,width:216,height:64,viewBox:'0 0 1080 440'},Object.values(world).map(c=>path(c[4],'low'))),[[74,28],[122,24],[130,30],[172,34]].map(([x,y],i)=>dot(x,y,i===1?4:2.5,'hot'))],
+  karten:()=>[0,1,2].map(i=>[svg('rect',{cls:'line low',x:16+i*71,y:13,width:66,height:46,rx:5}),bar(24+i*71,22,18,7,i?'':'hot'),words(24+i*71,37,44,32)]),
+  netz:()=>[path('M50 18C86 18 86 36 120 36M50 54C86 54 86 36 120 36M120 36C156 36 156 14 190 14M120 36H190M120 36C156 36 156 58 190 58','line low'),dot(50,18,5),dot(50,54,5),dot(120,36,8,'hot'),[14,36,58].map(y=>dot(190,y,5))],
+  anteile:()=>[svg('text',{x:16,y:49,text:'42'}),bar(76,22,62,8,'hot'),bar(140,22,38,8),bar(180,22,44,8,'low'),[76,130,184].map((x,i)=>[dot(x+3,47,3,['hot','','low'][i]),bar(x+10,45,28,4,'low')])],
+  zahl:()=>[svg('text',{x:16,y:49,text:'42'}),words(76,28,84,120)],
+  uhr:()=>[svg('circle',{cls:'line low',cx:48,cy:36,r:21}),path('M48 23V36L57 42','line hot'),words(92,30,72,104)],
+  text:()=>[bar(16,13,64,5,'hot'),[200,184,206,122].map((w,i)=>bar(16,26+i*10,w,4,'low'))],
+  band:()=>[svg('rect',{cls:'line low',x:16,y:24,width:208,height:24,rx:5}),[28,100,172].map((x,i)=>[dot(x,36,3,'hot'),bar(x+8,34,i===2?34:44,4)])],
+  knoepfe:()=>[0,1,2,3].map(i=>[svg('rect',{cls:'line low',x:16+i%2*107,y:14+(i>>1)*24,width:101,height:19,rx:5}),bar(28+i%2*107,21.5+(i>>1)*24,[52,40,34,58][i],4,i?'':'hot')])
+ }
+})()
+const sketch=kind=>svg('svg',{cls:'sketch',viewBox:'0 0 240 72','aria-hidden':'true'},SKETCHES[kind]())
 // Vorschau als kleiner Grundriss
 const plan=(widgets,grid='gross')=>svg('svg',{cls:'plan',viewBox:'0 0 120 '+Math.max(40,...widgets.map(w=>(w.platz[grid].y+w.platz[grid].h)*3)),'aria-hidden':'true'},widgets.map(({platz:{[grid]:p}})=>svg('rect',{x:p.x*10+.6,y:p.y*3+.6,width:p.w*10-1.2,height:p.h*3-1.2,rx:1})))
 function gallery(){
@@ -358,13 +380,13 @@ function catalog(){
   fill(box,GROUPS.map(g=>[g,found.filter(([,w])=>w.gruppe===g)]).filter(([,list])=>list.length).map(([g,list])=>[h('h3',{text:g}),h('div',{cls:'tiles'},list.map(([art,w])=>{
    const taken=w.einmalig&&used.has(art),fields=Object.keys(w.felder)
    return tile({title:[shape(w.symbol),' ',w.name],foot:h('button',{type:'button',disabled:taken,'aria-label':'Hinzufügen: '+w.name,onclick:()=>{closeDialog();addWidget(art)},text:taken?'Schon vorhanden':'Hinzufügen'})},
-    svg('svg',{cls:'plan small',viewBox:'0 0 120 30',preserveAspectRatio:'none','aria-hidden':'true'},svg('rect',{cls:'ground',x:.6,y:.6,width:118.8,height:28.8,rx:1}),svg('rect',{x:.6,y:.6,width:w.vorgabe[0]*10-1.2,height:Math.min(28.8,w.vorgabe[1]*2.4),rx:1})),
+    sketch(w.bild),
     h('p',{text:w.text}),h('p',{cls:'caption'},'Einstellbar: ',fields.length?fields.map((f,i)=>[i?', ':'',T(FIELD[f])]):'Titel und Größe'))
   }))]))
   if(!found.length)fill(box,none('Kein Widget passt zu dieser Suche.'))
  }
  input.oninput=group.onchange=draw
- formDialog('Widget hinzufügen',h('div',{cls:'tools'},input,group),count,box);draw();input.focus()
+ dialog('Widget hinzufügen',h('div',{cls:'tools'},input,group),count,box);draw();input.focus()
 }
 function settings(w){
  const field={},rows=[]
@@ -378,7 +400,7 @@ function settings(w){
   else if(name==='suche'){input=h('input',{maxlength:100,value});field[name]=()=>input.value}
   else{
    const list=name==='land'?['',...Object.keys(world).sort((a,b)=>country(a).localeCompare(country(b),LANG))]:B.wahl[name]
-   input=h('select',null,list.map(v=>name==='land'&&v?new Option(country(v),v):option(name==='land'?'Alle Länder':CHOICE[name](v),v)));input.value=value;field[name]=()=>input.value
+   input=h('select',null,list.map(v=>name==='land'&&v?new Option(countryChoice(v),v):option(name==='land'?'Alle Länder':CHOICE[name](v),v)));input.value=value;field[name]=()=>input.value
   }
   rows.push(h('label',{cls:name==='text'?'wide':''},FIELD[name],input))
  }

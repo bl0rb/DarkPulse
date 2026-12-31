@@ -57,7 +57,7 @@ async function alertDone(what,after=alertPage){try{await post('/hinweise/erledig
 VIEWS.hinweise=async({o,tiny})=>{const d=await shared('/hinweise'),open=d.rows.filter(r=>!r.done);return tiny?big(d.open,'offene Hinweise',d.open?'offen':'gut'):[open.length?lines(open.slice(0,o.anzahl).map(r=>alertLine(r,()=>drawBoard()))):none(d.rules.length?'Keine offenen Hinweise.':'Noch keine Regel angelegt.'),h('a',{href:'#hinweise',text:'Alle Hinweise und Regeln'})]}
 
 const fieldOf=key=>N.info.fields.find(f=>f[0]===key)
-const conditionText=c=>{const [,name,kind,values]=fieldOf(c.feld),value=kind==='wahl'?T(values.find(v=>v[0]===c.wert)?.[1]):kind==='land'?T(N.info.regions.find(r=>r[0]===c.wert)?.[1]||country(c.wert)):kind==='zahl'?c.wert.toLocaleString(LOCALE):c.wert;return T(name)+' '+T({ab:'ab',bis:'höchstens',ist:'=',nicht:'ist nicht',enthaelt:'enthält'}[c.op])+' '+value}
+const conditionText=c=>{const [,name,kind,values]=fieldOf(c.feld),value=kind==='wahl'?T(values.find(v=>v[0]===c.wert)?.[1]):kind==='land'?T(N.info.regions.find(r=>r[0]===c.wert)?.[1]||flagged(c.wert)):kind==='zahl'?c.wert.toLocaleString(LOCALE):c.wert;return T(name)+' '+T({ab:'ab',bis:'höchstens',ist:'=',nicht:'ist nicht',enthaelt:'enthält'}[c.op])+' '+value}
 const ruleText=r=>r.gruppen.flatMap((g,i)=>[i?h('b',{text:' oder '}):null,...g.flatMap((c,k)=>[k?h('small',{text:' und '}):null,h('span',{cls:'tag plain'},raw(conditionText(c)))])])
 function alertDraw(){
  const d=N.info,open=d.rows.filter(r=>!r.done),shown=N.all?d.rows:open,admin=!!d.settings
@@ -80,7 +80,7 @@ function ruleForm(r){
   const [,name,kind,v]=fieldOf(c.feld),set=e=>{c.wert=kind==='zahl'?+e.target.value:e.target.value}
   if(kind==='zahl')return h('input',{type:'number',min:v[0],max:v[1],step:v[1]===10?.1:1,required:true,value:c.wert,'aria-label':'Wert: '+name,oninput:set})
   if(kind==='text')return h('input',{maxlength:80,required:true,minlength:3,value:c.wert,'aria-label':'Wert: '+name,oninput:set})
-  const el=h('select',{'aria-label':'Wert: '+name,onchange:set},kind==='land'?[d.regions.map(([k,n])=>option(n,k)),Object.keys(world).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(k=>new Option(country(k),k))]:v.map(([k,n])=>option(n,k)));el.value=c.wert;return el
+  const el=h('select',{'aria-label':'Wert: '+name,onchange:set},kind==='land'?[d.regions.map(([k,n])=>option(n,k)),Object.keys(world).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(k=>new Option(countryChoice(k),k))]:v.map(([k,n])=>option(n,k)));el.value=c.wert;return el
  }
  const draw=()=>fill(groups,rule.gruppen.map((g,i)=>[i?h('p',{cls:'or'},T('oder')):null,h('fieldset',{cls:'ruleGroup'},h('legend',{text:'Alle diese Bedingungen'}),g.map((c,k)=>{
    const feld=h('select',{'aria-label':'Merkmal',data:{key:'f'+i+'.'+k},onchange:e=>{g[k]=start(e.target.value);draw()}},d.fields.map(([key,n])=>option(n,key))),op=h('select',{'aria-label':'Vergleich',data:{key:'o'+i+'.'+k},onchange:e=>{c.op=e.target.value}},ops[fieldOf(c.feld)[2]].map(([v,n])=>option(n,v)))

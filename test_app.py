@@ -1,6 +1,7 @@
 import gzip
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -81,6 +82,9 @@ class FeedTest(unittest.TestCase):
              patch.object(app,'needs_backfill',return_value=False), patch.dict(app.HANDLERS,others), \
              patch.object(app,'delta') as delta, patch.object(app,'reports') as reports:
             self.assertTrue(app.start_sync())
+            # Der Abruf gibt die Sperre frei, bevor er ganz fertig ist. Sonst liefe er in den nächsten Test hinein.
+            for thread in [t for t in threading.enumerate() if t.name == 'Abruf']:
+                thread.join(30)
             with app.lock:
                 self.assertEqual(app.status['job'],'')
                 self.assertEqual(app.status['errors'],{'CISA':'offline'})

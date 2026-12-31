@@ -42,12 +42,12 @@ function profileDraw(){
   h('button',{type:'button',data:{key:'neue branche'},onclick:()=>{d.eigene_branchen.push({name:'',woerter:[],gewicht:75});profileDraw();$('prOwn').querySelector('[data-key="eigene '+(d.eigene_branchen.length-1)+'"]').focus()},text:'+ Eigene Branche'}))
  termRows(d);keepRow(i)
  fill('prRegions',i.regions.map(([k,n])=>weightRow(n,T(n),d.regionen[k]??0,setWeight('regionen',k))))
- fill('prLands',Object.entries(d.laender).sort((a,b)=>b[1]-a[1]).map(([c,v])=>weightRow(country(c),raw(country(c)),v,setWeight('laender',c),'',{empty:'Entfernen'})),landPicker('Land hinzufügen',c=>{d.laender[c]=100;d.vorlage='';profileDraw()},c=>c in d.laender))
+ fill('prLands',Object.entries(d.laender).sort((a,b)=>b[1]-a[1]).map(([c,v])=>weightRow(country(c),raw(flagged(c)),v,setWeight('laender',c),'',{empty:'Entfernen'})),landPicker('Land hinzufügen',c=>{d.laender[c]=100;d.vorlage='';profileDraw()},c=>c in d.laender))
  fill('prGroups',d.gruppen.map((g,n)=>h('div',{cls:'ownBranch'},h('input',{maxlength:60,value:g.name,placeholder:'Name der Gruppe','aria-label':'Name der Gruppe',data:{key:'gruppe '+n},onchange:e=>{g.name=e.target.value;profileDraw()}}),
-   h('span',{cls:'chips'},g.laender.map(c=>h('button',{type:'button',cls:'chip','aria-label':'Entfernen: '+country(c),onclick:()=>{g.laender=g.laender.filter(x=>x!==c);profileDraw()}},raw(country(c)),' ✕')),landPicker('Land hinzufügen',c=>{g.laender.push(c);profileDraw()},c=>g.laender.includes(c))),
+   h('span',{cls:'chips'},g.laender.map(c=>h('button',{type:'button',cls:'chip','aria-label':'Entfernen: '+country(c),onclick:()=>{g.laender=g.laender.filter(x=>x!==c);profileDraw()}},raw(flagged(c)),' ✕')),landPicker('Land hinzufügen',c=>{g.laender.push(c);profileDraw()},c=>g.laender.includes(c))),
    weightField(g.name||'neue Gruppe',g.gewicht,v=>{g.gewicht=v;profileDraw()}),h('button',{type:'button','aria-label':'Entfernen: '+(g.name||'neue Gruppe'),onclick:()=>{d.gruppen.splice(n,1);profileDraw()},text:'✕'}))),
   h('button',{type:'button',data:{key:'neue gruppe'},onclick:()=>{d.gruppen.push({name:'',laender:[],gewicht:75});profileDraw();$('prGroups').querySelector('[data-key="gruppe '+(d.gruppen.length-1)+'"]').focus()},text:'+ Ländergruppe'}))
- fill('prOrigin',Object.entries(d.herkunft).map(([c,v])=>weightRow('Herkunft '+country(c),raw(country(c)),v,setWeight('herkunft',c),'',{empty:'Entfernen'})),landPicker('Herkunftsland hinzufügen',c=>{d.herkunft[c]=75;profileDraw()},c=>c in d.herkunft))
+ fill('prOrigin',Object.entries(d.herkunft).map(([c,v])=>weightRow('Herkunft '+country(c),raw(flagged(c)),v,setWeight('herkunft',c),'',{empty:'Entfernen'})),landPicker('Herkunftsland hinzufügen',c=>{d.herkunft[c]=75;profileDraw()},c=>c in d.herkunft))
  fill('prKinds',i.kinds.map(n=>weightRow(n,[SYMBOLS[n]?symbol(n,'small'):null,T(n)],d.arten[n]??0,setWeight('arten',n))))
  const area=(field,rows=3)=>h('label',null,i.lists[field],h('textarea',{rows,data:{key:field},placeholder:'Ein Eintrag je Zeile',onchange:e=>{org[field]=e.target.value.split('\n').map(x=>x.trim()).filter(Boolean);profileDraw()}},raw(org[field].join('\n'))))
  const pick=(field,label,list)=>{const el=h('select',{data:{key:field},onchange:e=>{org[field]=e.target.value;profileDraw()}},list.map(v=>option(v||'Keine Angabe',v)));el.value=org[field];return h('label',null,label,el)}
@@ -72,7 +72,7 @@ function keepRow(i){
 }
 const words=text=>[...new Set(text.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean))]
 function landPicker(label,add,taken){
- const el=h('select',{'aria-label':label,data:{key:label},onchange:e=>{if(e.target.value)add(e.target.value)}},option('+ '+T(label),''),Object.keys(world).filter(c=>!taken(c)).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(c=>new Option(country(c),c)))
+ const el=h('select',{'aria-label':label,data:{key:label},onchange:e=>{if(e.target.value)add(e.target.value)}},option('+ '+T(label),''),Object.keys(world).filter(c=>!taken(c)).sort((a,b)=>country(a).localeCompare(country(b),LANG)).map(c=>new Option(countryChoice(c),c)))
  return el
 }
 // Die Watchlist wird sofort gespeichert, sie gehört nicht zum Profil und jeder darf sie pflegen.
@@ -95,7 +95,7 @@ function profilePreview(t){
  const say=v=>v==null?'–':T(stepOf(v)[0])+(P.info.steps.some(s=>s[1]===v)?'':' ('+v+')')
  const rows=(list,now,next,name)=>list.filter(k=>(now[k]??null)!==(next[k]??null)).map(k=>[name(k),say(now[k]),h('b',{text:say(next[k])})])
  const part=(title,list)=>list.length?[h('h3',{text:title}),table(['Merkmal','Bisher','Neu'],list)]:null,d=P.data,n=t.data,all=[part('Branchen',rows(P.info.branches.map(b=>b[0]),d.branchen,n.branchen,k=>T(k))),part('Regionen',rows(P.info.regions.map(r=>r[0]),d.regionen,n.regionen,k=>T(P.info.regions.find(r=>r[0]===k)[1]))),
-  part('Länder',rows([...new Set([...Object.keys(d.laender),...Object.keys(n.laender)])],d.laender,n.laender,country)),part('Angriffsarten',rows(P.info.kinds,d.arten,n.arten,k=>T(k)))]
+  part('Länder',rows([...new Set([...Object.keys(d.laender),...Object.keys(n.laender)])],d.laender,n.laender,flagged)),part('Angriffsarten',rows(P.info.kinds,d.arten,n.arten,k=>T(k)))]
  dialog(h('span',null,'Vorlage: ',T(t.name)),h('p',{cls:'caption',text:t.text}),all.some(Boolean)?all:h('p',{text:'Diese Gewichte gelten schon.'}),h('p',{cls:'caption',text:'Angaben zur Organisation, eigene Branchen, Ländergruppen und zugeschriebene Herkunft bleiben unverändert.'}),
   h('div',{cls:'flex'},h('button',{type:'button',cls:'primary',onclick:()=>{for(const k of ['branchen','laender','regionen','arten'])P.data[k]=copyOf(n[k]);P.data.vorlage=t.key==='standard'?'':t.key;closeDialog();profileDraw();$('prSave').focus()},text:'Ins Formular übernehmen'}),h('button',{type:'button',onclick:profileTemplates,text:'Zurück'})))
 }

@@ -23,7 +23,7 @@ Dashboards gehören zur Person, bis zu 30 je Konto mit je 60 Widgets. Im Einzelp
 
 ## Ein neues Widget
 
-1. **Eintrag in `widgets.json`**: Name, Gruppe, Symbol, Beschreibung, `klein` (Mindestgröße), `vorgabe` (Standardgröße), `daten` und `felder` mit Vorgabewerten. Server und Browser lesen dieselbe Datei.
+1. **Eintrag in `widgets.json`**: Name, Gruppe, Symbol, `bild` (Skizze im Katalog, eine Art aus `SKETCHES` in `widgets.js`), Beschreibung, `klein` (Mindestgröße), `vorgabe` (Standardgröße), `daten` und `felder` mit Vorgabewerten. Server und Browser lesen dieselbe Datei.
 2. **Darstellung in `VIEWS`** (`widgets.js` oder die Datei der passenden Seite). Sie bekommt `{o, d, tiny, after}`: Einstellungen, Übersichtsdaten, „wenig Platz“ und eine Funktion für alles, was erst nach dem Einfügen geht, etwa Diagramme. Zurück kommen Elemente oder ein Versprechen darauf.
 3. **Daten über `shared(pfad, parameter)`** holen. Gleiche Abfragen laufen je Datenstand nur einmal, egal wie viele Widgets sie brauchen.
 4. **Übersetzung** in `englisch.js`, sonst schlägt `LanguageTest` fehl.

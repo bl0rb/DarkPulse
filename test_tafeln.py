@@ -93,6 +93,15 @@ class BoardPageTest(unittest.TestCase):
     def run_page(self, script, **env):
         return browser(self.BOARDS+script, **env)
 
+    def test_catalogue(self):
+        """Jedes Widget hat eine Skizze. Zu verlieren gibt es im Katalog nichts, deshalb schließt ihn ein Klick daneben. Formulare bleiben offen."""
+        found = self.run_page("""
+         GROUPS=%s;const mode=()=>$('detail').getAttribute('closedby'),seen=[]
+         catalog();const drawn=$('info').querySelectorAll('.sketch');seen.push(drawn.length===Object.keys(WIDGETS).length&&drawn.every(s=>s.children.length),mode())
+         settings(widgetOf('w1'));seen.push(mode())
+         closeDialog();catalog();show([...seen,mode()])""" % json.dumps(tafeln.REGISTER['gruppen']))
+        self.assertEqual(found, [True, 'any', 'closerequest', 'any'])
+
     def test_other_buttons_do_not_drag(self):
         """Rechtsklick und zweiter Finger beginnen kein Ziehen und dürfen das Zeichnen nicht anhalten."""
         found = self.run_page("""

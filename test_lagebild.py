@@ -4353,6 +4353,22 @@ class PageTest(unittest.TestCase):
         self.assertEqual(found, [True, 10, 'BUTTON', '01Land USA10', 'Vorfälle nach Land', True, False, 'true', True, 'Keine Länder in dieser Auswahl.'])
 
 
+class FlagTest(unittest.TestCase):
+    def test_codes(self):
+        codes = {code: data[5] for code, data in app.WORLD.items()}
+        self.assertEqual([c for c, two in codes.items() if not re.fullmatch('[A-Z]{2}', two)], ['CYN', 'SOL'], 'Nordzypern und Somaliland haben keinen Ländercode')
+        self.assertEqual(len(set(codes.values())), len(codes)-1)
+        self.assertEqual([codes[c] for c in ('DEU', 'AUT', 'CHE', 'CHN', 'UKR', 'KOS')], ['DE', 'AT', 'CH', 'CN', 'UA', 'XK'])
+
+    def test_flags(self):
+        """In Listen steht die Flagge vor dem Namen, in Auswahlfeldern dahinter. Ohne Ländercode bleibt der Name allein. Malta fehlt auf der Karte und kommt zweistellig an."""
+        found = browser("""
+         world=%s
+         ranking('x',{DEU:3,SOL:1},'',()=>{})
+         show([...$('x').children.map(b=>b.textContent),flagged('MLT'),flagged('MT'),countryChoice('CHE'),countryChoice('CYN'),country('DEU')])""" % json.dumps({c: app.WORLD[c] for c in ('DEU', 'CHE', 'SOL', 'CYN')}))
+        self.assertEqual(found, ['01\U0001f1e9\U0001f1ea\u00a0Deutschland3', '02Somaliland1', 'MLT', '\U0001f1f2\U0001f1f9\u00a0Malta', 'Schweiz \U0001f1e8\U0001f1ed', 'Türkische Republik Nordzypern', 'Deutschland'])
+
+
 class LanguageTest(unittest.TestCase):
     # Namen und technische Wörter, die im Englischen gleich bleiben oder nie auf der Seite stehen
     SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News', 'Microsoft Teams'}

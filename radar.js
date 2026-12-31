@@ -63,9 +63,9 @@ function radarDraw(r,news){
  fill('raNotable',r.notable.length?h('ul',{cls:'points'},r.notable.map(n=>h('li',null,T(n.what),' ',h('b',null,raw(T(n.name))),': '+num(n.now)+' '+T('statt')+' '+num(n.before)))):note(r.comparable?'Keine Angriffsart oder Gruppe hat sich mindestens verdoppelt.':'Auffälligkeiten zeigt der Radar, sobald ein vollständiger Zeitraum davor vorliegt.'))
  radarChart('raChart',r,true)
  const rows=list=>list.map(s=>[s.name,s.now,trendText(s)])
- bars('raGroups',rows(r.groups),{pick:groupOpen});bars('raKinds',rows(r.kinds));bars('raLands',r.countries.map(([c,n])=>[country(c),n]),{note:r.unknown?num(r.unknown)+' Vorfälle ohne bekanntes Land':''})
+ bars('raGroups',rows(r.groups),{pick:groupOpen});bars('raKinds',rows(r.kinds));bars('raLands',r.countries.map(([c,n])=>[flagged(c),n]),{note:r.unknown?num(r.unknown)+' Vorfälle ohne bekanntes Land':''})
  bars('raSectors',rows(r.sectors.filter(s=>s.now)),{pick:n=>radarSet({chosen:RR.chosen.length===1&&RR.chosen[0]===n?[]:[n]}),active:RR.chosen.length===1?RR.chosen[0]:'',note:'Nur Vorfälle mit erkennbarer Branche. Ohne feinere Angabe zählt die allgemeine Branche.'})
- fill('raVictims',r.victims.length?h('ul',{cls:'widgetList'},r.victims.slice(0,15).map(v=>h('li',null,h('span',null,link(raw(v.title),v.url)),h('small',{text:[v.groups.join(', '),v.countries.map(country).join(', '),date(v.day)].filter(Boolean).join(' · ')}),h('span',{cls:'tags'},tag(...STATUS[v.status]))))):none('Keine Vorfälle in dieser Auswahl.'))
+ fill('raVictims',r.victims.length?h('ul',{cls:'widgetList'},r.victims.slice(0,15).map(v=>h('li',null,h('span',null,link(raw(v.title),v.url)),h('small',{text:[v.groups.join(', '),v.countries.map(flagged).join(', '),date(v.day)].filter(Boolean).join(' · ')}),h('span',{cls:'tags'},tag(...STATUS[v.status]))))):none('Keine Vorfälle in dieser Auswahl.'))
  fill('raSuppliers',r.suppliers.length?h('ul',{cls:'widgetList'},r.suppliers.map(s=>h('li',null,h('a',{href:'#lieferketten'},raw(s.suppliers.join(', '))),h('small',null,raw(s.title),' · '+date(s.day)),h('span',{cls:'tags'},tag(...STATUS[s.status]))))):note('Keiner eurer Lieferanten ist in dieser Auswahl betroffen.'))
  $('raNews').className='grid article';fill('raNews',news.length?news.slice(0,10).map(articleRow):none('Keine Berichte in dieser Auswahl.'))
 }

@@ -225,7 +225,7 @@ function drawAttacks(){
  const d=aData,S=aShown,inc=S.layer==='vorfall',unit=inc?'Vorfälle':'Berichte'
  const segment=(id,list,key)=>fill(id,list.map(([v,t])=>h('button',{type:'button',data:{key:key+v},'aria-pressed':String(S[key]===v&&!(key==='days'&&S.day)),onclick:()=>{Object.assign(A,key==='layer'?{layer:v,group:'',topic:''}:{days:v,day:''});loadAttacks()},text:t})))
  segment('aLayer',A_LAYERS,'layer');segment('aDays',[['7','7 Tage'],['14','14 Tage'],['30','30 Tage']],'days')
- const chosen=[['country',S.country&&country(S.country)],['day',S.day&&date(S.day)],['group',S.group],['topic',S.topic],['sector',S.sector]].filter(c=>c[1])
+ const chosen=[['country',S.country&&flagged(S.country)],['day',S.day&&date(S.day)],['group',S.group],['topic',S.topic],['sector',S.sector]].filter(c=>c[1])
  $('aTitle').words=chosen.length?(inc?'Vorfälle: ':'Berichte: ')+chosen.map(c=>c[1]).join(' · '):'Angriffe weltweit'
  const reported=inc?d.total-(d.statuses.behauptet||0):0
  $('aInfo').words=!d.total?'In dieser Auswahl ist nichts gemeldet.':inc?plural(d.total,'Vorfall','Vorfälle')+', '+num(reported)+' belegt, der Rest nur von Tätern behauptet':plural(d.total,'Pressebericht','Presseberichte')
@@ -239,7 +239,7 @@ function drawAttacks(){
  const days=dayList(d.start,d.end),of=c=>days.map(x=>c[x]||0)
  const series=inc?[{name:'mit Bericht oder Bestätigung',short:'belegt',color:'var(--s1)',values:of(d.daily_reported)},{name:'unbestätigt',color:'var(--axis)',values:days.map(x=>(d.daily[x]||0)-(d.daily_reported[x]||0))}]:[{name:'Berichte',color:'var(--s1)',values:of(d.daily)}]
  fill('aLegend',inc?series.map(s=>h('span',null,h('i',{style:'background:'+s.color}),s.name)):null)
- $('aChartTitle').words=unit+' pro Tag'+(S.country?' · '+country(S.country):'')
+ $('aChartTitle').words=unit+' pro Tag'+(S.country?' · '+flagged(S.country):'')
  columns('aColumns',{days,series,chosen:d.day,unit,table:false,pick:day=>attackSet({day})})
  // Zweite Ebene
  $('aDetail').hidden=!chosen.length
@@ -254,7 +254,7 @@ function drawAttacks(){
 }
 // --- Wichtige Meldungen ---------------------------------------------------
 const IMPORTANCE={'sehr hoch':'red',hoch:'orange'}
-const topPlace=r=>r.where==='Europa'?'Europa':r.where?country(r.where):''
+const topPlace=r=>r.where==='Europa'?'Europa':r.where?flagged(r.where):''
 const topRow=r=>{
  const lead=EN?r.en:r.de
  return fresh(h('button',{type:'button',cls:'row topRow',onclick:()=>showTop(r)},symbol(r.area),h('span',{cls:'title'},h('b',null,raw(lead.title)),h('small',{text:[r.area,r.effect,topPlace(r),plural(r.papers,'Quelle','Quellen')].filter(Boolean).join(' · ')})),
@@ -278,7 +278,7 @@ $('aAll').onclick=()=>{
  for(const id of R)$(id).selectedIndex=0
  $('rSearch').value=''
  // Die Auswahllisten füllen sich erst mit den Daten, deshalb hier den gewählten Wert ergänzen.
- for(const [id,v,text] of [['rCountry',A.country,A.country&&country(A.country)],['rGroup',A.group,A.group],['rSector',A.sector,A.sector]])if(v){if(![...$(id).options].some(o=>o.value===v))$(id).add(option(text,v));$(id).value=v}
+ for(const [id,v,text] of [['rCountry',A.country,A.country&&countryChoice(A.country)],['rGroup',A.group,A.group],['rSector',A.sector,A.sector]])if(v){if(![...$(id).options].some(o=>o.value===v))$(id).add(option(text,v));$(id).value=v}
  rRange.set(time);rLine.reset();location.hash='ransomware'
 }
 
@@ -625,15 +625,20 @@ function columns(target,{days,series,chosen,pick,unit,per='Tag',table=true}){
 // --- Weltkarte ------------------------------------------------------------
 const regions=new Intl.DisplayNames([LANG],{type:'region'})
 const country=code=>{if(world[code])return world[code][EN?1:0];try{return regions.of(code)}catch{return code}}
+// Flaggen sind Schriftzeichen aus dem zweistelligen Ländercode. Länder, die auf der Karte fehlen, etwa Malta, kommen schon mit ihm an. Windows zeigt statt der Flagge die beiden Buchstaben.
+const flag=code=>String.fromCodePoint(...[...world[code]?.[5]??(/^[A-Z]{2}$/.test(code)?code:'')].map(c=>c.charCodeAt(0)+127397))
+const flagged=code=>(flag(code)+'\u00a0'+country(code)).trim()
+// In Auswahllisten steht die Flagge hinten, sonst findet das Tippen des Anfangsbuchstabens kein Land mehr.
+const countryChoice=code=>(country(code)+' '+flag(code)).trim()
 const views={}
 function worldMap(target,{locations,color,selected,pick,unit,focus}){
  const el=$(target),view=views[target]??={x:0,y:0,k:1}
  const max=Math.max(1,...Object.values(locations)),shapes=[],marks=[]
- for(const [code,[german,english,x,y,path]] of Object.entries(world)){
-  const label=EN?english:german
+ for(const [code,[,,x,y,path]] of Object.entries(world)){
+  const name=flagged(code)
   const n=locations[code]||0,hit=n||code===selected?{code}:null
   const shape=svg('path',{d:path,data:hit,stroke:code===selected?'white':'var(--coast)','stroke-width':code===selected?2:1,'vector-effect':'non-scaling-stroke',fill:n?'var(--land-on)':'var(--land)'})
-  shape.onpointermove=e=>tip(shape,e.clientX,e.clientY,label+' · '+num(n)+' '+unit)
+  shape.onpointermove=e=>tip(shape,e.clientX,e.clientY,name+' · '+num(n)+' '+unit)
   shape.onpointerleave=hideTip
   shapes.push(shape)
   if(n){
@@ -685,7 +690,7 @@ function worldMap(target,{locations,color,selected,pick,unit,focus}){
 }
 function ranking(target,locations,selected,pick){
  const rows=Object.entries(locations).sort((a,b)=>b[1]-a[1])
- fill(target,rows.length?rows.map(([code,n],i)=>h('button',{type:'button',data:{key:code},'aria-pressed':String(selected===code),onclick:()=>pick(code)},h('span',{text:String(i+1).padStart(2,'0')}),country(code),h('strong',{cls:'right',text:num(n)}))):h('p',{cls:'caption',text:'Keine Länder in dieser Auswahl.'}))
+ fill(target,rows.length?rows.map(([code,n],i)=>h('button',{type:'button',data:{key:code},'aria-pressed':String(selected===code),onclick:()=>pick(code)},h('span',{text:String(i+1).padStart(2,'0')}),flagged(code),h('strong',{cls:'right',text:num(n)}))):h('p',{cls:'caption',text:'Keine Länder in dieser Auswahl.'}))
 }
 
 // --- Zeitraum -------------------------------------------------------------
@@ -766,7 +771,7 @@ function choose(code){
  if($('layer').value==='incident'){
   for(const id of R)$(id).selectedIndex=0
   $('rSearch').value='';rRange.set(range.params());rLine.reset()
-  if(!$('rCountry').querySelector('[value="'+code+'"]'))$('rCountry').add(option(country(code),code))
+  if(!$('rCountry').querySelector('[value="'+code+'"]'))$('rCountry').add(option(countryChoice(code),code))
   $('rCountry').value=code;$('rStatus').value='belegt';location.hash='ransomware';return
  }
  $('country').value=$('country').value===code?'':code;load(true)
@@ -833,7 +838,7 @@ function mapView(d){
  worldMap('map',{locations:d.locations,color,unit,selected,pick:choose})
  ranking('rank',d.locations,selected,choose)
  const c=d.country_info
- fill('countryInfo',c?[h('b',{text:country(selected)}),h('dl',null,[['Artikel mit Bezug zum Land',c.mentions],['Artikel mit Herkunftszuschreibung',c.origins],['Vorfälle mit Medienbericht',c.reported],['Unbestätigte Behauptungen',c.claimed]].map(([t,n])=>[h('dt',{text:t}),h('dd',{text:num(n)})])),d.day?null:spark(c,d)]:null)
+ fill('countryInfo',c?[h('b',{text:flagged(selected)}),h('dl',null,[['Artikel mit Bezug zum Land',c.mentions],['Artikel mit Herkunftszuschreibung',c.origins],['Vorfälle mit Medienbericht',c.reported],['Unbestätigte Behauptungen',c.claimed]].map(([t,n])=>[h('dt',{text:t}),h('dd',{text:num(n)})])),d.day?null:spark(c,d)]:null)
 }
 function spark(c,d){
  const days=dayList(d.start,d.end),total=days.map(x=>(c.daily[x]||0)+(c.incident_daily[x]||0)),max=Math.max(1,...total)
@@ -842,7 +847,7 @@ function spark(c,d){
 const cveRow=r=>fresh(h('button',{type:'button',cls:'row',onclick:()=>showCve(r.id)},h('span',{cls:'id'},symbol(r.score>=9?'kritisch':'CVE'),r.id),h('span',{cls:'title'},h('span',{cls:'cut',text:r.title||r.name||r.description||'Keine Beschreibung'}),badges(r)),
  h('span',{data:{label:'CVSS'}},h('span',{cls:'tag '+(r.score>=9?'red':r.score>=7?'orange':'plain'),'aria-label':'CVSS '+cvss(r.score),text:cvss(r.score)})),h('span',{data:{label:'EPSS'},'aria-label':'EPSS '+percent(r.epss),title:r.epss_day?'Bewertung vom '+date(r.epss_day):null,text:percent(r.epss)}),
  h('span',{data:{label:'KEV'}},r.added?tag(r.ransom?'Ransomware':'Ausgenutzt',r.ransom?'purple':'red'):'–'),h('span',{cls:'patch',data:{label:'Update'}},r.patch===1?tag('Update','green'):r.patch===2?tag('Workaround'):r.patch===3?h('small',{text:'Nur Hinweis'}):h('small',{text:'–'})),h('time',{text:date(r.added||r.pub)})),r.id,r.state)
-const articleRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showArticle(r)},symbol(r.topic),h('span',{cls:'title'},h('b',null,raw(r.title)),h('br'),h('small',{text:[r.topic,r.sector==='Unbekannt'?'':r.sector,...r.codes.map(country)].filter(Boolean).join(' · ')+' '}),badges(r)),h('small',null,raw(r.source)),h('time',{text:r.published?new Date(r.published).toLocaleString(LOCALE,{day:EN?'numeric':'2-digit',month:EN?'short':'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):date(r.day)})),r.title,r.state)
+const articleRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showArticle(r)},symbol(r.topic),h('span',{cls:'title'},h('b',null,raw(r.title)),h('br'),h('small',{text:[r.topic,r.sector==='Unbekannt'?'':r.sector,...r.codes.map(flagged)].filter(Boolean).join(' · ')+' '}),badges(r)),h('small',null,raw(r.source)),h('time',{text:r.published?new Date(r.published).toLocaleString(LOCALE,{day:EN?'numeric':'2-digit',month:EN?'short':'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}):date(r.day)})),r.title,r.state)
 const TONE={kritisch:'red',hoch:'orange'}
 const advisoryRow=r=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showAdvisory(r)},symbol(r.severity in SYMBOLS?r.severity:'ohne Stufe'),h('span',{cls:'title'},h('b',{text:r.title}),h('br'),h('small',{text:'Stufe '+(r.severity||'unbekannt')+' · '+r.id+(r.cves.length?' · '+plural(r.cves.length,'CVE','CVEs'):'')+' '}),badges(r),r.unpatched?tag('Ohne Update','red'):null),h('small',{text:r.source}),h('time',{text:date(r.updated)})),r.id,r.state)
 $('search').oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>load(true),350)}
@@ -861,13 +866,14 @@ let dSeq=0
 $('detail').addEventListener('close',()=>{dSeq++})
 function dialog(title,...content){
  dSeq++
+ $('detail').setAttribute('closedby','any')
  fill('info',h('h1',{id:'detailTitle'},title),content)
  if(!$('detail').open)$('detail').showModal()
  $('detail').scrollTop=0
 }
 function showArticle(r){
  dialog(raw(r.title),h('p',{cls:'caption'},raw(r.source),' · '+(r.published?stamp(r.published):date(r.day))),badges(r),relevancePart(r.relevance),h('p',null,taskFrom(r.title,{art:'meldung',ref:r.url,titel:r.title,url:r.url})),h('h3',{text:'Thema und Branche'}),h('p',{text:r.topic+' · Branche: '+r.sector}),
-  h('h3',{text:'Erkannte Länder'}),h('p',{text:r.codes.map(country).join(', ')||'Kein Land erkannt'}),r.origins.length?[h('h3',{text:'Zugeschriebene Herkunft'}),h('p',{text:r.origins.map(country).join(', ')})]:null,
+  h('h3',{text:'Erkannte Länder'}),h('p',{text:r.codes.map(flagged).join(', ')||'Kein Land erkannt'}),r.origins.length?[h('h3',{text:'Zugeschriebene Herkunft'}),h('p',{text:r.origins.map(flagged).join(', ')})]:null,
   h('p',{cls:'caption',text:'Das Datum bezieht sich auf die Veröffentlichung. Thema, Branche und Länder sind automatisch aus der Überschrift abgeleitet.'}),h('p',null,link('Originalartikel lesen',r.url)))
 }
 function showAdvisory(r){
@@ -922,7 +928,7 @@ async function loadRansom(reset=false){
   rCurrent=d;rRange.sync(d);$('rTimeline').hidden=!!d.day
   if(!d.day)rLine.sync(d.start,d.end)
   stampLine()
-  facet('rGroup','Alle Gruppen',d.facets.groups);facet('rSector','Alle Branchen',d.facets.sectors);facet('rCountry','Alle Länder',d.facets.countries,country,[option('Ohne Angabe','none')])
+  facet('rGroup','Alle Gruppen',d.facets.groups);facet('rSector','Alle Branchen',d.facets.sectors);facet('rCountry','Alle Länder',d.facets.countries,countryChoice,[option('Ohne Angabe','none')])
   worldMap('rMap',{locations:d.locations,color:'#9887ef',unit:'Vorfälle',selected:$('rCountry').value,pick:pickCountry})
   ranking('rRank',d.locations,$('rCountry').value,pickCountry)
   $('rMapInfo').words=num(d.located)+' von '+num(d.total)+' Vorfällen mit Länderangabe'
@@ -938,11 +944,11 @@ async function loadRansom(reset=false){
   $('rPrev').disabled=!rOffset;$('rNext').disabled=(rOffset+1)*30>=d.total
  }catch(e){if(token===rSeq){rOffset=rShown;$('rPrev').disabled=!rOffset;$('rNext').disabled=false;fail(e)}}
 }
-const incidentRow=i=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showIncident(i)},symbol(i.sector),h('span',{cls:'title'},h('b',{text:i.victim}),h('br'),h('small',{text:[i.groups.join(', ')||'Gruppe unbekannt',i.sector==='Unbekannt'?'Branche unbekannt':i.sector,i.country?country(i.country):'Land unbekannt',plural(i.sources.length+i.reports.length,'Quelle','Quellen')].join(' · ')+' '}),badges(i)),tag(...STATUS[i.status]),h('time',{text:date(i.day)})),i.victim+i.first,i.state)
+const incidentRow=i=>fresh(h('button',{type:'button',cls:'row article',onclick:()=>showIncident(i)},symbol(i.sector),h('span',{cls:'title'},h('b',{text:i.victim}),h('br'),h('small',{text:[i.groups.join(', ')||'Gruppe unbekannt',i.sector==='Unbekannt'?'Branche unbekannt':i.sector,i.country?flagged(i.country):'Land unbekannt',plural(i.sources.length+i.reports.length,'Quelle','Quellen')].join(' · ')+' '}),badges(i)),tag(...STATUS[i.status]),h('time',{text:date(i.day)})),i.victim+i.first,i.state)
 function drawRansom(){if(rCurrent)trend('rTrend',{...rCurrent,color:'#9887ef',unit:'Vorfälle',pick:rRange.toggle})}
 function showIncident(i){
  dialog(dots(i.victim),h('p',{cls:'tags'},tag(...STATUS[i.status])),i.status==='behauptet'?h('p',{text:'Bisher ist das nur eine Behauptung der Gruppe. Lagebild hat keinen unabhängigen Bericht zugeordnet.'}):h('p',{text:i.status==='bestaetigt'?'Mindestens eine Überschrift spricht von einer Bestätigung. Bitte im Artikel prüfen.':'Es gibt einen öffentlichen Bericht. Er kann sich auf die Behauptung der Gruppe stützen.'}),relevancePart(i.relevance),h('p',{cls:'flex'},taskFrom(i.victim,{art:'meldung',ref:i.sources[0]?.id||i.victim,titel:i.victim,url:i.reports[0]?.url||''}),i.groups.map(g=>h('button',{type:'button',onclick:()=>{$('detail').close();groupOpen(g)}},T('Profil'),': ',raw(g)))),
-  table(['Angabe','Wert'],[['Gruppe',i.groups.join(', ')||'Unbekannt'],['Branche',i.sector],['Land',i.country?country(i.country)+' ('+i.country_origin+')':'Unbekannt'],['Zeitraum der Meldungen',date(i.first)+(i.first===i.day?'':' – '+date(i.day))]]),
+  table(['Angabe','Wert'],[['Gruppe',i.groups.join(', ')||'Unbekannt'],['Branche',i.sector],['Land',i.country?flagged(i.country)+' ('+i.country_origin+')':'Unbekannt'],['Zeitraum der Meldungen',date(i.first)+(i.first===i.day?'':' – '+date(i.day))]]),
   i.sources.length?[h('h3',{text:'Einträge aus Leak-Beobachtung'}),h('ul',null,i.sources.map(s=>h('li',null,date(s.day)+' · '+s.group+' · ',link(s.name,s.url),s.press?[' · ',link('Bericht',s.press)]:null)))]:null,
   i.reports.length?[h('h3',{text:'Medienberichte'}),h('ul',null,i.reports.map(r=>h('li',null,date(r.day)+' · ',raw(r.title+' '),link(raw(r.source),r.url))))]:null)
 }
@@ -1053,7 +1059,7 @@ function chainRow(r){
   facts:[r.partners>r.current?['Seit 2018',num(r.partners)]:null,['Vergaben',num(r.count)],['Zuletzt',date(r.last)],['Bereiche',r.kinds.join(', ')],r.critical?['Kritische CVEs',num(r.critical)+' in 30 Tagen']:null],foot:firm?ownAdd(r.key,r.name):null})
 }
 // Vorfälle eines Eintrags, je Zeile Datum, Wortlaut und Quelle.
-const caseList=(alerts,n)=>h('ul',{cls:'cases'},alerts.slice(0,n).map(a=>h('li',null,h('time',{text:date(a.day)}),h('span',null,raw((EN?'“':'„')+a.title+(EN?'”':'“')),(a.country?' ('+country(a.country)+')':'')+(a.groups.length?' durch '+a.groups.join(', '):'')+' '),a.sources[0]?link(a.sources[0].source||a.sources[0].name||'Quelle',a.sources[0].url):null,a.unsure?h('small',{text:'Nur der Name stimmt überein. Bitte prüfen, ob es dieselbe Firma ist.'}):null)))
+const caseList=(alerts,n)=>h('ul',{cls:'cases'},alerts.slice(0,n).map(a=>h('li',null,h('time',{text:date(a.day)}),h('span',null,raw((EN?'“':'„')+a.title+(EN?'”':'“')),(a.country?' ('+flagged(a.country)+')':'')+(a.groups.length?' durch '+a.groups.join(', '):'')+' '),a.sources[0]?link(a.sources[0].source||a.sources[0].name||'Quelle',a.sources[0].url):null,a.unsure?h('small',{text:'Nur der Name stimmt überein. Bitte prüfen, ob es dieselbe Firma ist.'}):null)))
 function drawChain(){
  if(!cList||page!=='lieferketten')return
  hideTip()
@@ -1221,7 +1227,7 @@ function ownTile(r){
   foot:[h('button',{type:'button',data:{key:'bearbeiten '+r.id},onclick:()=>ownForm(r),text:'Bearbeiten'}),r.links.filter(l=>l.key).slice(0,2).map(l=>h('button',{type:'button',cls:'chip',data:{key:'kette '+r.id+l.key},onclick:()=>chainOpen('firms',l.key,l.name),text:'Lieferkette'}))]},
   r.service?h('p',{cls:'caption'},raw(r.service)):null,r.open.map(c=>ownCase(c,false,c.kind!==r.state)),
   r.links.some(l=>!l.key)?h('p',{cls:'caption',text:'Der zugeordnete Eintrag ist nicht mehr zu finden. Bitte neu zuordnen.'}):null,
-  !r.matched&&r.proposals.length?h('div',{cls:'ownMatch'},h('h4',{text:'Ist das eure Firma?'}),h('ul',null,r.proposals.map(p=>h('li',null,h('span',null,raw(p.name),h('small',{text:[p.country?country(p.country):'',p.count?plural(p.count,'Vergabe','Vergaben'):'nur Unteraufträge'].filter(Boolean).join(' · ')}),p.customers.length?h('small',{cls:'cut',title:p.customers.join(', ')},'Beliefert ',raw(p.customers[0])):null,p.group?h('small',{text:'Fasst mehrere Firmen des Konzerns zusammen'}):null),
+  !r.matched&&r.proposals.length?h('div',{cls:'ownMatch'},h('h4',{text:'Ist das eure Firma?'}),h('ul',null,r.proposals.map(p=>h('li',null,h('span',null,raw(p.name),h('small',{text:[p.country?flagged(p.country):'',p.count?plural(p.count,'Vergabe','Vergaben'):'nur Unteraufträge'].filter(Boolean).join(' · ')}),p.customers.length?h('small',{cls:'cut',title:p.customers.join(', ')},'Beliefert ',raw(p.customers[0])):null,p.group?h('small',{text:'Fasst mehrere Firmen des Konzerns zusammen'}):null),
     h('span',{cls:'pair'},h('button',{type:'button',cls:'primary',data:{key:'ja'+r.id+p.ref},'aria-label':'Ja, '+p.name+' ist die Firma',onclick:send(p.ref,'ja'),text:'Ja'}),h('button',{type:'button',data:{key:'nein'+r.id+p.ref},'aria-label':'Nein, '+p.name+' ist sie nicht',onclick:send(p.ref,'nein'),text:'Nein'}))))),
    h('button',{type:'button',cls:'linkish',data:{key:'keine'+r.id},onclick:e=>ownPost('zuordnen',{id:r.id,unlisted:true},e.currentTarget),text:'Keine davon'})):null,
   !r.matched&&!r.proposals.length||r.vague?h('p',{cls:'caption',text:tooVague(r)}):null,
@@ -1243,7 +1249,6 @@ function drawOwn(){
 }
 // Solange ein Formular offen ist, schließt ein Klick daneben den Dialog nicht. Sonst wäre die Eingabe weg.
 function formDialog(title,...content){dialog(title,...content);$('detail').setAttribute('closedby','closerequest')}
-$('detail').addEventListener('close',()=>$('detail').setAttribute('closedby','any'))
 function ownForm(r){
  const error=h('p',{cls:'errorText',role:'alert'}),v=k=>r?.[k]||''
  const input=(key,label,limit,placeholder,extra)=>h('label',null,label,h('input',{name:key,maxlength:limit,placeholder,autocomplete:'off',value:key==='until'?v(key).split('-').reverse().join('.'):v(key),...extra}))
@@ -1844,7 +1849,7 @@ addEventListener('hashchange',()=>route(true))
 async function init(){
  try{
   world=await get('/world.json')
-  for(const [code,[name]] of Object.entries(world).map(([code,names])=>[code,[names[EN?1:0]]]).sort((a,b)=>a[1][0].localeCompare(b[1][0],LANG)))$('country').add(new Option(name,code))
+  for(const code of Object.keys(world).sort((a,b)=>country(a).localeCompare(country(b),LANG)))$('country').add(new Option(countryChoice(code),code))
  }catch(e){fail(e)}
  route(false)
  await refreshOverview()

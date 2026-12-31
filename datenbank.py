@@ -35,17 +35,18 @@ def state(path):
 
 
 def key():
-    if KEY not in known:
+    path = KEY  # Einmal lesen, damit Datei und gemerkter Wert sicher zusammengehören.
+    if path not in known:
         try:
-            value = KEY.read_text(encoding='ascii').strip()
+            value = path.read_text(encoding='ascii').strip()
         except FileNotFoundError:
-            raise StoreError('Der Schlüssel {} fehlt'.format(KEY)) from None
+            raise StoreError('Der Schlüssel {} fehlt'.format(path)) from None
         except (OSError, UnicodeError) as exc:
-            raise StoreError('Der Schlüssel {} ist nicht lesbar: {}'.format(KEY, exc)) from None
+            raise StoreError('Der Schlüssel {} ist nicht lesbar: {}'.format(path, exc)) from None
         if not re.fullmatch('[0-9a-f]{64}', value):
-            raise StoreError('Der Schlüssel {} ist beschädigt. Bitte die gesicherte Fassung zurückspielen'.format(KEY))
-        known[KEY] = value
-    return known[KEY]
+            raise StoreError('Der Schlüssel {} ist beschädigt. Bitte die gesicherte Fassung zurückspielen'.format(path))
+        known[path] = value
+    return known[path]
 
 
 def sync(path):
