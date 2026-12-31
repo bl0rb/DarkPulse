@@ -1,0 +1,58 @@
+image:
+  repository: ghcr.io/bl0rb/darkpulse
+  # leer = appVersion des Charts
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Zugriff von außen. Ohne Ingress hilft kubectl port-forward, siehe Ausgabe nach der Installation.
+# Lagebild nimmt Anmeldungen unter einem öffentlichen Namen nur über https an, deshalb ist tls Pflicht.
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+  tls:
+    # Secret mit dem Zertifikat, etwa von cert-manager. leer = der Ingress-Controller nimmt sein eigenes Zertifikat.
+    secretName: ""
+
+# Weitere erlaubte Namen, etwa bei einem eigenen Gateway statt des Ingress. Auch dort nur mit https.
+extraHosts: []
+
+# Minuten zwischen zwei automatischen Abrufen, mindestens 15. 0 schaltet sie ab.
+interval: 15
+
+# Beide Volumes bleiben bei „helm uninstall“ erhalten. Die Datenbank ist eine SQLite-Datei: Netzlaufwerke wie NFS sind
+# dafür ungeeignet, weil Sperren dort nicht verlässlich sind.
+persistence:
+  data:
+    size: 5Gi
+    storageClass: ""
+    # Vorhandenes PVC verwenden, statt eines anzulegen
+    existingClaim: ""
+  # Schlüssel der Datenbank. Lagebild legt ihn beim ersten Start selbst an. Ohne ihn sind auch Sicherungen nicht lesbar.
+  key:
+    size: 100Mi
+    storageClass: ""
+    existingClaim: ""
+    # Statt eines Volumes: vorhandenes Secret mit dem Eintrag „datenbank.key“ (64 Zeichen, 0 bis 9 und a bis f).
+    existingSecret: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

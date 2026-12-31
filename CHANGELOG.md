@@ -2,6 +2,8 @@
 
 ## 2.6.0 (noch nicht veröffentlicht)
 
+- **Drei Wege zum Start:** neben Docker jetzt auch ein [Helm-Chart](README.md#start-mit-helm) für Kubernetes und eine [macOS-App](README.md#start-als-macos-app) mit eigenem Fenster und Symbol in der Menüleiste, für Apple-Chips und Intel.
+- **Mitteilungen** bei neuen wichtigen Meldungen, auch ohne eigene Regel, in der macOS-App und im Browser. Läuft die Anmeldung ab, sagt eine letzte Mitteilung Bescheid.
 - **Schneller bei Änderungen:** Nach dem Speichern des Risikoprofils wird nur neu berechnet, was davon abhängt. Während eines Abrufs gilt der letzte fertige Stand.
 - **Übersichtliche Navigation:** vier Menüpunkte und drei Menüs statt einer langen Zeile.
 - **Sichern im Betrieb:** `python app.py sicherung ZIEL` schreibt eine vollständige, geprüfte und verschlüsselte Kopie der Datenbank, siehe [README](README.md#sichern).
@@ -15,6 +17,8 @@ Nach einer Prüfung des ganzen Programms behoben:
 - **Watchlist:** Versionen wie „8.0 U3“ gelten als nicht prüfbar statt als „Kein Treffer“. Wer eine Version ergänzt, behält Kritikalität und Art. Nennt die NVD nur eine Vorabversion oder ein Update, ist die fertige Version ein möglicher, kein bestätigter Treffer. „Bis 7.6“ schließt 7.6.3 nicht mehr aus, auch das ist jetzt ein möglicher Treffer.
 - **Lieferanten:** „Mueller“ und „Müller“ gelten als derselbe Name. Tabellen enthalten alle Lieferanten. „keiner“ unter Ersatz zählt nicht mehr als Ersatz. Zugeordnete Firmen mit kurzem Namen erscheinen als Frage, wenn eine Schlagzeile sie nennt. Nach „Falsche Firma“ öffnet ein stärkerer Beleg einen neuen Fall. Gelöschte Lieferanten verschwinden auch aus dem Verlauf, und das Formular fragt nach, bevor ein Eintrag zu einer anderen Firma wird.
 - **Eigene Bedrohungsstufe:** Ein Vorfall zählt nur einmal, auch wenn ihn Berichte verschieden nennen. Veraltete oder leere Daten aus Tenable stehen als Lücke da und beenden kein Risiko mehr als „behoben“. Der Verlauf vergleicht alle Risiken, und das Archiv verliert nach 30 Tagen keine Angaben mehr. Bestätigte Treffer ohne CVSS-Wert zählen mit. Mehrere Sicherheitshinweise zu einem wichtigen Namen sind ein Risiko, ohne Mindestwert. „Nicht betroffen“ geht einem wichtigen Namen vor. Was nur Tenable kannte und nicht mehr meldet, heißt „Nicht mehr gemeldet“. Fehlen Daten von zu vielen Tagen, gibt es keinen Vergleich. Die Punkte gelten ab jetzt nach Fassung 2, ältere Tage sind gekennzeichnet.
+- **Mitteilungen im Browser:** Auch der allererste Hinweis meldet sich, mehrere Tabs melden nicht doppelt, und nach einer zurückgespielten Sicherung bleibt nichts stumm.
+- **Automatischer Abruf:** `LAGEBILD_INTERVAL=0` schaltet auch den ersten Abruf bei leerer Datenbank ab.
 - **Hinweise:** Die Ruhezeit gilt auch für neue Versuche. Für bestätigte Hinweise und auf ausgeschalteten Kanälen entfällt, was noch wartet. Lehnt der Mailserver einzelne Empfänger ab, steht das beim Hinweis.
 - **Oberfläche:** Ein Rechtsklick auf den Griff eines Widgets blockiert das Dashboard nicht mehr. Angefangene Eingaben überstehen eine Aktualisierung. Der Vergleich zur Vorwoche zählt nur volle Tage.
 - **Sicherheit:** Unter dem öffentlichen Namen nimmt der Server Änderungen nur über https an. Mitglieder sehen auch im PDF keine Fehlertexte von Tenable. Verschleiert geschriebene Rechnernamen gelten nicht mehr als eigenes Netz. Der Webserver begrenzt Verbindungen und Wartezeit.

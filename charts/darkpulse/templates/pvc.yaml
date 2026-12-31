@@ -1,0 +1,25 @@
+{{- $key := .Values.persistence.key }}
+{{- $claims := dict "daten" .Values.persistence.data }}
+{{- if not $key.existingSecret }}{{ $_ := set $claims "schluessel" $key }}{{ end }}
+{{- range $name, $volume := $claims }}
+{{- if not $volume.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "darkpulse.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "darkpulse.labels" $ | nindent 4 }}
+  annotations:
+    # „helm uninstall“ löscht weder Daten noch Schlüssel. Wer sie loswerden will, löscht das PVC selbst.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $volume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- end }}
+{{- end }}

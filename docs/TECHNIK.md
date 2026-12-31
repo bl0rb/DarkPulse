@@ -54,7 +54,25 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Fehler:** Drei Versuche im Abstand von zehn Minuten, danach steht der Fehler beim Hinweis. Lehnt der Mailserver nur einzelne Empfänger ab, gilt die Nachricht als „teilweise gesendet“, und es gibt keinen neuen Versuch.
 - **Webhook:** JSON mit `source`, `sent`, `subject` und `alerts`. Mit Geheimnis trägt die Anfrage `X-Lagebild-Signature: sha256=…`, den HMAC-SHA-256 über den Inhalt.
 - **Teams:** Adresse eines Workflows „Beim Empfang einer Teams-Webhookanforderung“. Gesendet wird eine Adaptive Card.
-- **Browser:** nur solange Lagebild in einem Tab geöffnet ist. Einen Dienst im Hintergrund gibt es nicht.
+- **Mitteilungen auf dem Gerät:** nur solange Lagebild in einem Tab oder in der macOS-App geöffnet und jemand angemeldet ist. Einen Dienst im Hintergrund gibt es nicht. Welche wichtigen Meldungen schon bekannt sind, merkt sich der Browser anhand der Adressen ihrer Berichte, höchstens 300. Was älter als zwei Tage ist, meldet sich nicht mehr.
+
+## macOS-App
+
+| Teil | Aufgabe |
+| --- | --- |
+| `macos/DarkPulse.swift` | Fenster (WebKit), Menüs, Symbol in der Menüleiste, Mitteilungen, Sichern und Herunterladen |
+| `macos/start.py` | legt Datenordner und Port fest und startet `app.py` |
+| `macos/bauen.sh` | baut App und DMG für Apple-Chips und Intel, mit den Programmdateien aus `.dockerignore` |
+| `macos/pruefen.sh` | prüft ein fertiges DMG: Signatur, Start, Antwort, Sicherung, Ende |
+
+- **Server und Fenster** sind zwei Prozesse. Der Server hängt an der Standardeingabe und endet mit der App, auch wenn sie abstürzt. Endet der Server von selbst, zeigt die App den Grund und bietet einen Neustart an.
+- **Python 3.15 und SQLCipher** kommen fertig aus dem Netz, beide mit fester Prüfsumme. `curl` ist das von macOS. Bei einer neuen Python-Version stehen Version, Stand und beide Prüfsummen oben in `bauen.sh`.
+- **Seite und App:** Die Seite meldet Stufen, offene Hinweise und Abruf über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an, nicht von einer Anmeldeseite. Fremde Links öffnet sie im Browser, nur die Anmeldung bei Microsoft bleibt im Fenster.
+- **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht. Die App aktualisiert sich nicht selbst.
+
+## Helm-Chart
+
+`charts/darkpulse` startet genau einen Pod mit denselben Einschränkungen wie `compose.yaml`: ohne Root-Rechte, mit schreibgeschütztem Dateisystem, ohne zusätzliche Rechte und ohne Zugang zur Kubernetes-Schnittstelle. Freigegeben sind `localhost:64411`, `127.0.0.1:64411` und der Name des Ingress. Beide Volumes tragen `helm.sh/resource-policy: keep`.
 
 ## Grenzen für Abrufe und Verbindungen
 

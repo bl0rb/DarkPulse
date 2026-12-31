@@ -49,6 +49,12 @@ jobs:
       - name: Check syntax
         run: for file in *.js; do node --check "$file"; done
 
+      # Die Skripte der Seite teilen sich einen Namensraum. Ein doppelter Name fällt erst auf, wenn alle zusammenkommen.
+      - name: Check names across scripts
+        run: |
+          grep -o 'src="/[a-z]*\.js"' index.html | sed 's#src="/##; s#"##' | xargs cat > alle.js
+          node --check alle.js
+
   image:
     name: Container
     runs-on: ubuntu-26.04
@@ -79,10 +85,96 @@ jobs:
         if: ${{ always() }}
         run: docker compose logs
 
+  chart:
+    name: Helm-Chart
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint and render
+        run: |
+          helm lint --strict charts/darkpulse
+          helm template probe charts/darkpulse --set ingress.enabled=true,ingress.host=lagebild.example,persistence.key.existingSecret=schluessel > /dev/null
+
+      # helm und kind bringt der Runner mit. Installiert wird das Image aus genau diesem Stand, ohne Abruf fremder Quellen.
+      - name: Install in a cluster
+        run: |
+          docker build -q -t ghcr.io/bl0rb/darkpulse:ci .
+          kind create cluster --wait 120s
+          kind load docker-image ghcr.io/bl0rb/darkpulse:ci
+          helm install lagebild charts/darkpulse --set image.tag=ci,interval=0 --wait --timeout 180s
+
+      - name: Check answers, upgrade and data after uninstall
+        run: |
+          key() { kubectl exec deploy/lagebild-darkpulse -- sha256sum /schluessel/datenbank.key; }
+          before=$(key)
+          kubectl logs deploy/lagebild-darkpulse | grep -q Einrichtungscode
+          kubectl exec deploy/lagebild-darkpulse -- curl -fsS http://127.0.0.1:64411/ | grep -q 'login.js'
+          helm upgrade lagebild charts/darkpulse --reuse-values --set ingress.enabled=true,ingress.host=lagebild.example --wait --timeout 120s
+          kubectl exec deploy/lagebild-darkpulse -- curl -fsS -H 'Host: lagebild.example' http://127.0.0.1:64411/ | grep -q 'login.js'
+          helm uninstall lagebild --wait
+          helm install lagebild charts/darkpulse --set image.tag=ci,interval=0 --wait --timeout 120s
+          test "$before" = "$(key)"
+
+      - name: Show state
+        if: ${{ failure() }}
+        run: |
+          kubectl get pods,pvc,events
+          kubectl logs deploy/lagebild-darkpulse --tail 50
+
+  macos:
+    name: macOS-App
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build app and disk image
+        run: macos/bauen.sh
+
+      - name: Start from the disk image
+        run: macos/pruefen.sh dist/DarkPulse-*-macos.dmg
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-pruefung
+          path: dist/DarkPulse-*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Dasselbe DMG auf einem Mac mit Intel-Prozessor
+  macos-intel:
+    name: macOS-App (Intel)
+    needs: macos
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download disk image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-pruefung
+          path: dist
+
+      - name: Start from the disk image
+        run: macos/pruefen.sh dist/DarkPulse-*-macos.dmg
+
   # Eine einzige Prüfung für den Branch-Schutz. Sie scheitert auch, wenn eine der anderen abgebrochen wurde.
   ci-ok:
     name: CI OK
-    needs: [tests, frontend, image]
+    needs: [tests, frontend, image, chart, macos, macos-intel]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     steps:

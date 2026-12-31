@@ -163,5 +163,6 @@ def top(reports, limit=10, excluded=frozenset()):
             at = max(r['published'] or r['day'] for r in g['reports'])
             rows.append(dict(rating, at=at, day=at[:10], de=lead(g['reports'], True), en=lead(g['reports'], False),
                              state='new' if any(r.get('state') == 'new' for r in g['reports']) else '',
+                             urls=[r['url'] for r in g['reports']],
                              reports=[{k: r[k] for k in ('title', 'url', 'source', 'day')} for r in reversed(g['reports'][-8:])]))
     return sorted(rows, key=lambda r: (r['at'], r['score'], r['de']['title']), reverse=True)[:limit]

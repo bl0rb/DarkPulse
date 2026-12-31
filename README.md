@@ -44,9 +44,19 @@ Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und au
 
 **Was es nicht ist:** kein Virenscanner und kein Ersatz für ein Sicherheitsteam. Lagebild zeigt, was öffentlich bekannt ist und was ihr hinterlegt habt. „Kein Treffer“ heißt nicht „sicher“.
 
-> **In English:** Lagebild is a self-hosted security dashboard. Every 15 minutes it collects vulnerabilities, confirmed exploitation, vendor and government advisories, ransomware incidents and news from 27 public sources, and matches them with your own products and suppliers. The interface is available in German and English. Start it with `docker compose up -d`, then open <http://127.0.0.1:64411>.
+> **In English:** Lagebild is a self-hosted security dashboard. Every 15 minutes it collects vulnerabilities, confirmed exploitation, vendor and government advisories, ransomware incidents and news from 27 public sources, and matches them with your own products and suppliers. The interface is available in German and English. It runs with Docker, on Kubernetes with a Helm chart, or as a macOS app. The quickest start is `docker compose up -d`, then open <http://127.0.0.1:64411>.
 
-**Inhalt:** [Warum Lagebild?](#warum-lagebild) · [Start mit Docker](#start-mit-docker) · [Nutzung](#nutzung) · [Funktionen](#funktionen) · [Datenquellen](#datenquellen) · [Sicherheit](#sicherheit) · [Entwicklung](#entwicklung)
+**Inhalt:** [Warum Lagebild?](#warum-lagebild) · [Drei Wege zum Start](#drei-wege-zum-start) · [Nutzung](#nutzung) · [Funktionen](#funktionen) · [Datenquellen](#datenquellen) · [Sicherheit](#sicherheit) · [Entwicklung](#entwicklung)
+
+## Drei Wege zum Start
+
+| Weg | Passt für | Anleitung |
+| --- | --- | --- |
+| **Docker** | einen Server oder den eigenen Rechner, auch für mehrere Personen | [Start mit Docker](#start-mit-docker) |
+| **Helm** | einen Kubernetes-Cluster | [Start mit Helm](#start-mit-helm) |
+| **macOS-App** | eine Person an einem Mac, ohne Docker und ohne Terminal | [Start als macOS-App](#start-als-macos-app) |
+
+Alle drei enthalten dasselbe Programm. Ein Umzug ist jederzeit möglich, mit einer [Sicherung](#sichern) und dem Schlüssel der Datenbank.
 
 ## Start mit Docker
 
@@ -113,9 +123,58 @@ docker compose up -d
 
 Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lagebild beim Start selbst. Passt der Schlüssel nicht zur Datenbank, startet Lagebild nicht und ändert nichts.
 
+## Start mit Helm
+
+```bash
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --namespace lagebild --create-namespace
+```
+
+Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
+
+```bash
+kubectl -n lagebild logs deploy/lagebild-darkpulse | grep Einrichtungscode
+```
+
+Für den Zugriff über einen Namen gehören diese Werte in eine Datei `werte.yaml`, die `helm upgrade --install … -f werte.yaml` übernimmt:
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: lagebild.firma.example
+  tls:
+    secretName: lagebild-tls
+```
+
+- **https ist Pflicht.** Unter einem öffentlichen Namen nimmt Lagebild Anmeldungen nur darüber an.
+- **Immer ein Pod.** Die Datenbank ist eine Datei. Bei einem Update endet erst der alte, dann startet der neue, das dauert einige Sekunden. Netzlaufwerke wie NFS sind für das Volume ungeeignet.
+- **Daten und Schlüssel** liegen in zwei getrennten Volumes und bleiben bei `helm uninstall` erhalten. Der Schlüssel kann auch aus einem vorhandenen Secret kommen (`persistence.key.existingSecret`). Er gehört einmal an einen anderen Ort: `kubectl -n lagebild exec deploy/lagebild-darkpulse -- cat /schluessel/datenbank.key`.
+- **Sichern:** `kubectl -n lagebild exec deploy/lagebild-darkpulse -- python app.py sicherung /data/sicherung.sqlite`, die Datei mit `kubectl cp` holen und danach dort löschen.
+
+Alle Einstellungen stehen mit Erklärung in [values.yaml](charts/darkpulse/values.yaml).
+
+## Start als macOS-App
+
+`DarkPulse-….dmg` aus dem [neuesten Release](https://github.com/bl0rb/DarkPulse/releases/latest) laden, öffnen und **DarkPulse** in den Ordner **Programme** ziehen. Nötig ist macOS 13 oder neuer, mit Apple-Chip oder Intel. Python und alles Weitere steckt in der App.
+
+- **Beim ersten Öffnen** meldet macOS womöglich, dass sich die App nicht überprüfen lässt. Das gilt für Fassungen, die Apple nicht beglaubigt hat, der Text zum Release nennt es. Dann in **Systemeinstellungen → Datenschutz & Sicherheit** auf **Dennoch öffnen** klicken.
+- **Fenster schließen** beendet Lagebild nicht. Abruf und Mitteilungen laufen weiter, das Symbol in der Menüleiste zeigt eigene und weltweite Stufe, offene Hinweise und den letzten Abruf. Erst **DarkPulse beenden** (⌘Q) hält alles an. Damit Lagebild immer läuft, die App in **Systemeinstellungen → Allgemein → Anmeldeobjekte** ergänzen.
+- **Mitteilungen** unter **DarkPulse → Mitteilungen einrichten …** einschalten, siehe [Mitteilungen](#mitteilungen).
+- **Sichern:** **Ablage → Daten sichern …** schreibt eine geprüfte, verschlüsselte Kopie. Den Schlüssel einmal getrennt davon sichern, **Ablage → Schlüssel im Finder zeigen** führt hin.
+- **Ablage:** Daten in `~/Library/Application Support/DarkPulse`, Schlüssel in `~/.lagebild/datenbank.key`, Protokoll in `~/Library/Logs/DarkPulse`. Wer die App löscht, behält alle drei.
+- **Neue Version:** App beenden und durch die neue ersetzen.
+- **Umzug von Docker oder Start.command:** App beenden, die Sicherung als `aktuell.sqlite` in den Datenordner legen, dort `aktuell.sqlite-wal` und `aktuell.sqlite-shm` löschen, falls vorhanden, und den zugehörigen Schlüssel an seinen Platz legen.
+- **Admin-Passwort vergessen:** App beenden und im Terminal ausführen:
+
+```bash
+/Applications/DarkPulse.app/Contents/Resources/python/bin/python3 -E -s -B /Applications/DarkPulse.app/Contents/Resources/start.py passwort
+```
+
+Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Docker, sie nutzt ab Port 64412 den ersten freien. Klappt die Anmeldung mit Microsoft im Fenster nicht, etwa mit einem Sicherheitsschlüssel, hilft **Ablage → Im Browser öffnen**.
+
 ## Start ohne Docker
 
-`Start.command` doppelklicken. Nötig sind Python 3.9 oder neuer und `curl`. Beim ersten Mal richtet das Skript im Ordner `.venv` das Paket für die Verschlüsselung ein und braucht dafür Internet. Die Daten liegen dann in `aktuell.sqlite` im Projektordner, der Schlüssel in `~/.lagebild/datenbank.key`. Passwort vergessen: `./Start.command passwort`.
+`Start.command` doppelklicken, etwa zum Entwickeln. Nötig sind Python 3.9 oder neuer und `curl`. Beim ersten Mal richtet das Skript im Ordner `.venv` das Paket für die Verschlüsselung ein und braucht dafür Internet. Die Daten liegen dann in `aktuell.sqlite` im Projektordner, der Schlüssel in `~/.lagebild/datenbank.key`. Passwort vergessen: `./Start.command passwort`.
 
 **Sichern**, auch im Betrieb: `./Start.command sicherung ~/lagebild-sicherung.sqlite`. Ein Pfad ohne Ordner landet im Projektordner, eine vorhandene Datei wird nicht ersetzt. Den Schlüssel einmal getrennt davon sichern. **Zurückspielen:** Lagebild beenden, `aktuell.sqlite-wal` und `aktuell.sqlite-shm` im Projektordner löschen, falls vorhanden, und die Sicherung als `aktuell.sqlite` dorthin kopieren. Auf einem anderen Rechner gehört auch der Schlüssel an seinen Platz.
 
@@ -162,7 +221,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 - **Dashboards:** eigene Startseiten aus über 50 Widgets, mit neun Vorlagen, getrennten Anordnungen für Desktop, Tablet und Handy, Export und Import, Vollbild mit automatischem Wechsel, siehe [Dashboards und Widgets](docs/DASHBOARD.md)
 - **Risikoprofil:** Gewichte für Branchen, Länder, Angriffsarten, eigene Technik sowie wichtige Namen und Firmen. Daraus entstehen eigene Bedrohungsstufe und Relevanz, siehe [Risikoprofil und Bewertung](docs/BEWERTUNG.md)
 - **Was betrifft uns wirklich?** Die wichtigsten eigenen Risiken mit Begründung, Betroffenem, Maßnahme und Quellen, zusammengefasst je Sachverhalt
-- **Hinweise:** Regeln mit UND und ODER, Ruhezeit, Tageszusammenfassung und Eskalation, auf Wunsch per Browser, E-Mail, Teams oder Webhook
+- **Hinweise:** Regeln mit UND und ODER, Ruhezeit, Tageszusammenfassung und Eskalation, auf Wunsch als [Mitteilung](#mitteilungen), per E-Mail, Teams oder Webhook
 - **Maßnahmen:** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf
 - **Branchenradar, Angreifergruppen und Verlauf:** Entwicklungen über bis zu ein Jahr, soweit Daten vorliegen
 - **Persönliche Briefings und Berichte:** sechs Briefings und acht Berichtsvorlagen, als PDF oder JSON, dazu Tabellen für Excel
@@ -200,6 +259,15 @@ Auf der Seite **KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen u
 ### Neues und Symbole
 
 Jede Kategorie hat ein eigenes Symbol, der Name steht immer daneben. Meldungen aus den letzten 24 Stunden sind farbig hinterlegt, bis du sie überfährst oder öffnest. Das merkt sich der Browser, „Alles gelesen“ räumt die ganze Liste auf.
+
+### Mitteilungen
+
+Unter **Hinweise → Mitteilungen auf diesem Gerät** lassen sich zwei Arten einzeln einschalten, in der macOS-App als Mitteilungen von macOS, sonst als die des Browsers:
+
+- **Neue Hinweise aus euren Regeln.**
+- **Neue wichtige Meldungen, auch ohne Regel.** Das sind die [wichtigen Meldungen](#wichtige-meldungen) der Startseite. Jeder Vorfall meldet sich einmal, weitere Berichte dazu nicht. Ein Klick öffnet Bewertung und Berichte. Kommen mehr als drei auf einmal, fasst Lagebild sie zusammen.
+
+Sie kommen, solange Lagebild geöffnet und jemand angemeldet ist. Endet die Sitzung nach zwölf Stunden, sagt eine letzte Mitteilung Bescheid. Wer auch dann nichts verpassen will, richtet eine Regel mit E-Mail oder Teams ein.
 
 ### Volltextsuche
 
@@ -414,7 +482,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 | Variable | Standard | Bedeutung |
 | --- | --- | --- |
 | `LAGEBILD_HOST`, `LAGEBILD_PORT` | `127.0.0.1`, `64411` | Adresse des Servers |
-| `LAGEBILD_DATA` | Projektordner, im Container `/data` | Ordner der Datenbank |
+| `LAGEBILD_DATA` | Projektordner, im Container `/data`, in der macOS-App `~/Library/Application Support/DarkPulse` | Ordner der Datenbank |
 | `LAGEBILD_KEY_FILE` | `~/.lagebild/datenbank.key`, im Container `/schluessel/datenbank.key` | Schlüssel der Datenbank, auch als Docker-Secret möglich (64 Zeichen, 0 bis 9 und a bis f) |
 | `LAGEBILD_NUR_LOKAL` | leer, mit Docker Compose `1` | `1` bestätigt, dass der Port nur auf diesem Rechner offen ist. Sonst braucht die Einrichtung den Code aus dem Protokoll |
 | `LAGEBILD_PUBLIC_HOST` | leer, nur mit Docker Compose | Zusätzlich freigegebener Name für den Zugriff über einen Reverse-Proxy |
@@ -430,7 +498,9 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 .venv/bin/python -m unittest
 ```
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript und den Start des Containers. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64 und veröffentlicht das Release.
+Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
+
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.1.0` ergänzen, mergen, dann das Tag `v2.1.0` auf `main` setzen und hochladen. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 

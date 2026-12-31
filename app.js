@@ -154,10 +154,13 @@ function tiles(id,list,first=99){
  return box
 }
 
+// Mehrere Abfragen zugleich melden das nur einmal.
+let leaving=false
+function signedOut(){if(!leaving){leaving=true;tellExpired()}location.reload()}
 async function get(path,params){
  const res=await fetch(path+(params?'?'+new URLSearchParams(params):''))
  const data=await res.json().catch(()=>({}))
- if(res.status===401)location.reload()
+ if(res.status===401)signedOut()
  if(!res.ok)throw Error(data.error||'Serverfehler '+res.status)
  broken='';heard=Date.now()
  return data
@@ -165,7 +168,7 @@ async function get(path,params){
 async function post(path,data={}){
  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
  const body=await res.json().catch(()=>({}))
- if(res.status===401)location.reload()
+ if(res.status===401)signedOut()
  if(!res.ok)throw Object.assign(Error(body.error||'Serverfehler '+res.status),{status:res.status})
  return body
 }
@@ -358,6 +361,7 @@ function showPage(focus){
 function render(){
  const d=state
  stampLine()
+ tellApp({own:levelLine('Eigene Stufe',d.mine),world:levelLine('Weltweit',d.threat)})
  for(const el of document.querySelectorAll('[data-admin]'))el.hidden=!d.me.admin
  if(!d.me.admin&&(page==='ki'||page==='zugang'))return location.replace('#uebersicht')
  $('tNone').hidden=d.me.admin||d.tenable.active
@@ -386,11 +390,15 @@ function stampLine(){
  const until=d.to||d.end
  $('stamp').words=d.day?'Nur '+date(d.day)+' UTC':until<d.end?date(d.start)+' – '+date(until)+' UTC':'Letzte '+dayList(d.start,d.end).length+' Tage · '+date(d.start)+' – '+date(d.end)+' UTC'
 }
+// In der macOS-App zeigt das Symbol in der Menüleiste diesen Stand, siehe macos/DarkPulse.swift. In einem Browser geschieht hier nichts.
+const told={signedIn:true},macApp=globalThis.webkit?.messageHandlers?.lagebild
+const tellApp=change=>{Object.assign(told,change);macApp?.postMessage(told)}
+const levelLine=(name,l)=>T(name)+': '+T(l.level)+(l.score==null?'':' ('+l.score+')')
 let stateSeq=0
 // „stale“ behält den Grund, denn jede andere gelungene Abfrage leert „broken“, ohne dass die Übersicht wieder da wäre.
 async function refreshOverview(){
  const token=++stateSeq
- try{const d=await get('/overview');if(token!==stateSeq)return;state=d;stale=false;render()}catch(e){if(token!==stateSeq)return;fail(e);stale=broken}
+ try{const d=await get('/overview');if(token!==stateSeq)return;state=d;stale=false;render();tellNews(d.top)}catch(e){if(token!==stateSeq)return;fail(e);stale=broken}
 }
 
 // --- Übersicht ------------------------------------------------------------
@@ -1803,7 +1811,7 @@ function progress(d){
  $('state').words=busy?(stage?stage+' · ':'')+nameOf(d.job)+(d.detail?' · '+d.detail:''):
   d.finished?(errors?'Teilweise aktualisiert, '+plural(errors,'Fehler','Fehler'):'Alle '+d.sources.length+' Quellen geprüft')+(notes?' · '+plural(notes,'Hinweis','Hinweise')+' unter Quellen':'')+' · '+new Date(d.finished).toLocaleTimeString('de-DE'):'Quellenstand unter „Quellen“'
  if(!busy&&d.next)$('state').textContent+=T(' · nächster Abruf ')+new Date(d.next).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'})
- rings(d,busy);alertBadge(d.alerts)
+ rings(d,busy);alertBadge(d.alerts);tellApp({busy,state:$('state').textContent})
  $('refresh').disabled=busy
  $('refresh').words=busy?'Aktualisiere …':'↻ Alles aktualisieren'
  const outdated=!busy&&(!d.feeds.modified||d.feeds.modified.slice(0,10)<d.end)

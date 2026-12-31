@@ -48,6 +48,7 @@ Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versione
 | `raster.js` | Raster: Verschieben, Größe, Kollisionen, Tastatur, Rückgängig |
 | `widgets.json` | Zentrales Widget-Register, gelesen von Server und Browser |
 | `widgets.js` | Dashboards und Darstellung der Widgets |
+| `macos/`, `charts/darkpulse/` | macOS-App und Helm-Chart, siehe [TECHNIK.md](TECHNIK.md#macos-app) |
 | `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` | Seiten und Widgets der jeweiligen Bereiche |
 
 Neue Dateien gehören zusätzlich in `.dockerignore` und, sofern sie der Browser lädt, in `STATIC` in `app.py`.
@@ -70,15 +71,18 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 
 - [x] 2.1 bis 2.6 umgesetzt, README, ROADMAP, CHANGELOG und technische Dokumentation geschrieben
 - [x] Prüfung in vier Bereichen mit Gegenprüfung: 31 bestätigte Funde, alle behoben, die auf dem Server mit Regressionstests
-- [x] Prüfung des ganzen Programms: 72 weitere Funde, alle nach Freigabe der offenen Entscheidungen mit Regressionstests behoben
+- [x] Prüfung des ganzen Programms: 73 weitere Funde, alle nach Freigabe der offenen Entscheidungen mit Regressionstests behoben
+- [x] Auslieferung auf drei Wegen: Docker, Helm-Chart und macOS-App, dazu Mitteilungen bei neuen wichtigen Meldungen
 
-## Letzter Prüfstand (30.12.2026)
+## Letzter Prüfstand (31.12.2026)
 
-- 514 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
+- 528 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
 - `node --check` für alle JavaScript-Dateien
 - Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet
 - Browser: alle neuen Seiten, 53 Widgets, 9 Vorlagen, Desktop, Tablet, Handy, Großbild, Deutsch und Englisch, mit einer Testkopie und erfundenen Einträgen
-- Nicht geprüft: Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, sechs Designs einzeln, Vorleseprogramme, eine Datenbank mit monatelanger Historie
+- Helm-Chart in k3s 1.37: Installation, Update mit Ingress, Deinstallation mit erhaltenen Daten, Schlüssel aus einem Secret
+- macOS-App auf Apple-Chip mit macOS 27: Start, Anmeldung, Menüleiste, Mitteilungen, PDF, Sichern, Vollbild, Beenden, Absturz von App und Server
+- Nicht geprüft: macOS-App auf Intel und älteren Systemen, Beglaubigung durch Apple, Anmeldung mit Microsoft im Fenster der App, Ingress mit echtem Controller, Versand an echte Mailserver und Teams, Tenable und Microsoft Entra ID mit echten Gegenstellen, sechs Designs einzeln, Vorleseprogramme, eine Datenbank mit monatelanger Historie
 
 ## Nächste Schritte
 

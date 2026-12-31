@@ -4092,7 +4092,8 @@ def deliver_soon():
 
 def alert_state():
     with database() as db:
-        row = db.execute('SELECT count(*),coalesce(max(id),0) FROM alerts WHERE done IS NULL').fetchone()
+        # „last“ zählt auch Bestätigte mit. So sinkt die Nummer nur, wenn eine ältere Datenbank läuft, und der Browser merkt das.
+        row = db.execute('SELECT coalesce(sum(done IS NULL),0),coalesce(max(id),0) FROM alerts').fetchone()
     return dict(open=row[0], last=row[1])
 
 
@@ -4793,6 +4794,7 @@ PUBLIC = {'/style.css','/theme.js','/login.js','/sprache.js','/englisch.js','/lo
 
 
 HIDDEN = 'Einzelheiten sieht ein Verwalter'
+COOKIE = 'lagebild_'  # Die macOS-App hat einen eigenen Anfang, denn Browser trennen Cookies nicht nach Port.
 
 
 def for_person(data, microsoft, user):
@@ -4919,7 +4921,7 @@ class Handler(BaseHTTPRequestHandler):
         return site(self.headers.get('Host','')).startswith('https:')
 
     def cookie_name(self, name):
-        return ('__Host-' if self.secure() else '')+'lagebild_'+name
+        return ('__Host-' if self.secure() else '')+COOKIE+name
 
     def cookie(self, name, value, minutes):
         """Nicht für Skripte lesbar. „Lax“ ist nötig, weil der Browser von Microsoft aus zurückkommt."""
@@ -5142,7 +5144,7 @@ def main():
     print(url,flush=True)
     signal.signal(signal.SIGTERM,lambda *_: threading.Thread(target=server.shutdown).start())
     threading.Thread(target=scheduler,daemon=True).start()
-    if is_empty():
+    if status['interval'] and is_empty():
         start_sync()  # Ein leerer Datenbestand, etwa im neuen Container, wird sofort gefüllt.
     if os.environ.get('LAGEBILD_BROWSER','1') == '1':
         webbrowser.open(url)
@@ -5157,10 +5159,14 @@ def main():
     os._exit(0)
 
 
-if __name__ == '__main__':
-    if sys.argv[1:] == ['passwort']:
+def run(args):
+    if args == ['passwort']:
         account_reset()
-    elif sys.argv[1:2] == ['sicherung']:
-        backup(sys.argv[2:])
+    elif args[:1] == ['sicherung']:
+        backup(args[1:])
     else:
         main()
+
+
+if __name__ == '__main__':
+    run(sys.argv[1:])

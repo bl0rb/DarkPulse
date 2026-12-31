@@ -1,0 +1,14 @@
+apiVersion: v2
+name: darkpulse
+description: Lagebild, das selbst betriebene Lagezentrum für IT-Sicherheit
+type: application
+# Beim Release setzt release.yml beide Werte aus dem Git-Tag.
+version: 2.6.0
+appVersion: "2.6.0"
+home: https://github.com/bl0rb/DarkPulse
+sources:
+  - https://github.com/bl0rb/DarkPulse
+keywords:
+  - security
+  - threat-intelligence
+  - cve

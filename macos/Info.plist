@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>de.bl0rb.darkpulse</string>
+	<key>CFBundleName</key><string>DarkPulse</string>
+	<key>CFBundleDisplayName</key><string>DarkPulse</string>
+	<key>CFBundleExecutable</key><string>DarkPulse</string>
+	<key>CFBundleIconFile</key><string>DarkPulse</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__VERSION__</string>
+	<!-- Nach diesen Sprachen richtet sich auch „Auto“ in der Oberfläche. -->
+	<key>CFBundleDevelopmentRegion</key><string>de</string>
+	<key>CFBundleLocalizations</key><array><string>de</string><string>en</string></array>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.business</string>
+	<!-- Zwei zugleich würden dieselbe Datenbank beschreiben. -->
+	<key>LSMultipleInstancesProhibited</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>WerkWorks · MIT-Lizenz</string>
+	<!-- Der Server läuft auf diesem Rechner und spricht dort http. -->
+	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict>
+</plist>
