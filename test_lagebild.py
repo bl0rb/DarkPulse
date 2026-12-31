@@ -1588,11 +1588,24 @@ class SearchTest(Base):
         """Jede Kategorie, die in den Daten vorkommt, hat ein eigenes Symbol, und jedes genannte Symbol gibt es."""
         text = (app.ROOT / 'symbole.js').read_text(encoding='utf-8')
         shapes = set(re.findall(r"^ (\w+):\{f:'", text, re.M))
-        named = {name.strip(): form for name, form in re.findall(r"'?([\w äöüÄÖÜß]+)'?:\['(\w+)',", text)}
+        named = {name.strip(' ,'): form for name, form in re.findall(r"'?([\w äöüÄÖÜß,-]+)'?:\['(\w+)',", text)}
         self.assertGreater(len(shapes), 40)
         self.assertEqual(set(named.values()) - shapes, set())
-        used = {t for t, _ in app.TOPICS} | {app.ANALYSIS} | set(analysis.SECTORS) | {s[0] for s in ketten.SECTORS} | {ketten.OTHER, 'kritisch', 'hoch', 'mittel', 'niedrig'}
+        used = {t for t, _ in app.TOPICS} | {app.ANALYSIS} | set(analysis.SECTORS) | set(profil.BRANCH_NAMES) | set(profil.KINDS) | {name for name, _ in profil.REGIONS.values()} | {s[0] for s in ketten.SECTORS} | {ketten.OTHER, 'kritisch', 'hoch', 'mittel', 'niedrig'}
         self.assertEqual(used - set(named), set())
+        # Schwachstellenarten und Überschriften nennen ihre Symbole getrennt davon.
+        groups = re.findall(r"\['(\w+)',[A-Z]+,\[([\d,]+)\]\]", text)
+        numbers = [n for _, ids in groups for n in ids.split(',')]
+        kinds = re.search(r'^const KINDS=\{(.+)\}$', (app.ROOT / 'app.js').read_text(encoding='utf-8'), re.M)[1]
+        self.assertEqual(len(numbers), len(set(numbers)))
+        with gzip.open(app.ROOT / 'statistik.json.gz', 'rt', encoding='utf-8') as file:
+            shown = {name[4:] for part in json.load(file)['jahre'].values() for name, _ in part['kinds'][:10]}
+        self.assertEqual((shown | set(re.findall(r"(\d+):'", kinds))) - set(numbers), set())
+        rules = re.findall(r"\[/(.+?)/i,'(\w+)'\]", text)
+        self.assertEqual(({form for form, _ in groups} | {form for _, form in rules}) - shapes, set())
+        for attributes, content in re.findall(r'<h2([^>]*)>(.*?)</h2>', (app.ROOT / 'index.html').read_text(encoding='utf-8'), re.S):
+            head = re.sub('<[^>]+>', '', content).strip() or re.search(r'id="(\w+)"', attributes)[1]
+            self.assertTrue(any(re.search(words, head, re.I) for words, _ in rules), 'Überschrift ohne Symbol: ' + head)
         register = [f['symbol'] for part in ('funktionen', 'seiten', 'profile') for f in funktionen.REGISTER[part].values() if 'symbol' in f]
         settings = re.findall(r"^ \w+:\['[^']+','(\w+)'", (app.ROOT / 'einstellungen.js').read_text(encoding='utf-8'), re.M) + re.findall(r"icon:'(\w+)'", (app.ROOT / 'einstellungen.js').read_text(encoding='utf-8'))
         self.assertGreater(len(settings), 20)

@@ -101,6 +101,9 @@ const WATCH={bestaetigt:['Bestätigt betroffen','red'],moeglich:['Möglicher Tre
 // Symbol einer Kategorie in ihrer Farbe. Der Name gehört immer als Text dazu, hier dient er nur als Hinweis beim Überfahren.
 const shape=name=>svg('svg',{cls:'icon',viewBox:'0 0 24 24','aria-hidden':'true'},svg('path',{cls:'under',d:SHAPES[name].f}),svg('path',{d:SHAPES[name].s}))
 const symbol=(name,cls='')=>{const [form,color]=SYMBOLS[name]||SYMBOLS.Unbekannt;return h('span',{cls:'symbol '+cls,style:'--tone:'+color,title:SYMBOLS[name]?name:null},shape(form))}
+// Überschrift mit Symbol. Als Maske, damit wechselnde Überschriften das Symbol behalten.
+const signHead=(head,form)=>{head.classList.add('signed');head.style.setProperty('--sign','url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+SHAPES[form].s+'"/></svg>')+'")');return head}
+const headline=(text,form)=>signHead(h('h2',{text}),form)
 // Neues ist farbig hinterlegt, bis man darüberfährt oder es öffnet. Das merkt sich dieser Browser.
 const READ=new Set(JSON.parse(localStorage.getItem('gelesen')||'[]'))
 function markRead(el){
@@ -1000,6 +1003,7 @@ for(const [id,by] of [['rNext',1],['rPrev',-1]])$(id).onclick=async()=>{rOffset=
 // --- Statistik seit 1999 ---------------------------------------------------
 const SEVERITY=[['kritisch','var(--critical)'],['hoch','var(--serious)'],['mittel','var(--warning)'],['niedrig','var(--low)'],['ohne Wertung','var(--axis)']]
 const KINDS={16:'Fehlkonfiguration',20:'Fehlende Eingabeprüfung',22:'Zugriff auf fremde Pfade',59:'Unsichere Verknüpfungen',74:'Einschleusung allgemein',77:'Befehle einschleusen',78:'Systembefehle einschleusen',79:'Cross-Site-Scripting',89:'SQL einschleusen',94:'Code einschleusen',119:'Speicherfehler allgemein',120:'Pufferüberlauf',121:'Überlauf auf dem Stack',122:'Überlauf auf dem Heap',125:'Lesen außerhalb des Speichers',189:'Rechenfehler',190:'Ganzzahlüberlauf',200:'Preisgabe von Daten',254:'Schutzfunktionen',255:'Umgang mit Zugangsdaten',264:'Rechteverwaltung',269:'Falsche Rechtevergabe',276:'Falsche Standardrechte',284:'Mangelnde Zugriffskontrolle',287:'Schwache Anmeldung',306:'Fehlende Anmeldung',310:'Kryptografie',352:'Gefälschte Anfragen (CSRF)',362:'Gleichzeitiger Zugriff',399:'Umgang mit Ressourcen',400:'Überlastung',401:'Speicherleck',416:'Nutzung freigegebenen Speichers',434:'Gefährliche Datei-Uploads',476:'Nullzeiger',502:'Unsichere Deserialisierung',639:'Zugriff über fremde Kennung',770:'Ressourcen ohne Grenze',787:'Schreiben außerhalb des Speichers',862:'Fehlende Rechteprüfung',863:'Falsche Rechteprüfung',918:'Server ruft fremde Ziele auf (SSRF)'}
+for(const [form,color,ids] of CWE_SYMBOLS)for(const id of ids)SYMBOLS[KINDS[id]||'CWE-'+id]=[form,color]
 const L={year:'',vendor:''}
 let lData=null,lCourse=null,lSeq=0
 async function historyVendor(name){
@@ -1373,6 +1377,7 @@ const Q={q:sessionStorage.getItem('suche')||'',kind:''},FOUND={eigener:['Unsere 
 // Treffer zu ausgeschalteten Funktionen erscheinen nicht.
 const FOUND_FEATURE={eigener:'supplyChain.own',cve:'cves',warnung:'advisories',meldung:'news',vorfall:'ransomware',panne:'analytics.breaches',partner:'supplyChain.awards',vergabe:'supplyChain.awards',hersteller:'watchlist.catalog',system:'tenable'},findable=kind=>isFeatureEnabled(FOUND_FEATURE[kind])
 let qSeq=0,qWait,qData=null
+const foundSign=kind=>FOUND[kind][1]==='Lieferkette'?'Lieferant':FOUND[kind][1]
 const marked=parts=>parts.map((p,i)=>i%2?h('mark',null,raw(p)):raw(p))
 // Ein Treffer in der Lieferkette kann außerhalb der zuletzt gewählten Branche liegen.
 function toChain(part,key,name){C.country='';C.sector='';C.trail=[{part,key,name}];cJump=true;location.hash='#lieferketten'}
@@ -1410,11 +1415,11 @@ async function runSearch(offset=0,from=false){
 function drawSearch(){
  const d=qData,all=d?(d.kind?d.total:Object.keys(FOUND).filter(findable).reduce((n,k)=>n+(d.counts[k]||0),0)):0
  $('qInfo').words=!d?'Gib mindestens zwei Zeichen ein. Durchsucht werden Schwachstellen mit Beschreibung, Warnungen, Meldungen, Vorfälle, Datenpannen, Hersteller, Produkte, Lieferketten, eure Lieferanten und deine eigenen Systeme.':(d.ready?'':d.failed?'Der Suchindex konnte nicht aufgebaut werden, es fehlen Treffer. ':'Der Suchindex entsteht gerade, es können noch Treffer fehlen. ')+(all?plural(all,'Treffer','Treffer')+' für „'+d.q+'“':'Keine Treffer für „'+d.q+'“. Prüfe die Schreibweise oder nimm weniger Wörter.')+(d.ignored?.length?' Nicht berücksichtigt: '+d.ignored.join(', ')+'.':'')
- fill('qKinds',all?[['',all],...Object.keys(FOUND).filter(findable).map(k=>[k,d.counts[k]])].filter(k=>k[1]).map(([k,n])=>h('button',{type:'button',data:{key:'art '+k},'aria-pressed':String(Q.kind===k),onclick:()=>{Q.kind=k;runSearch()}},k?symbol(FOUND[k][1]==='Lieferkette'?'Lieferant':FOUND[k][1],'small'):null,(k?FOUND[k][0]:'Alles')+' ',h('small',{text:num(n)}))):null)
+ fill('qKinds',all?[['',all],...Object.keys(FOUND).filter(findable).map(k=>[k,d.counts[k]])].filter(k=>k[1]).map(([k,n])=>h('button',{type:'button',data:{key:'art '+k},'aria-pressed':String(Q.kind===k),onclick:()=>{Q.kind=k;runSearch()}},k?symbol(foundSign(k),'small'):null,(k?FOUND[k][0]:'Alles')+' ',h('small',{text:num(n)}))):null)
  // Auch Seiten lassen sich finden, selbst wenn sie im Menü ausgeblendet sind.
  const words=Q.q.trim().toLowerCase(),places=words.length<2?[]:[...Object.keys(REG.seiten).filter(pageEnabled).map(p=>[p,pageName(p),REG.seiten[p].symbol]),...Object.entries(E_PARTS).filter(p=>!p[1][3]||ME.admin).map(([k,[n,s]])=>['einstellungen/'+k,n,s,true])].filter(([,n])=>(n+' '+T(n)).toLowerCase().includes(words))
  fill('qPages',places.length&&!Q.kind?h('div',{cls:'suggestions'},h('small',{text:'Seiten:'}),places.map(([p,n,s,own])=>h('a',{cls:'button',href:'#'+p},shape(s),(own?T('Einstellungen')+' · ':'')+T(n)))):null)
- fill('qRows',(d?.groups||[]).filter(g=>g.rows.length&&findable(g.kind)).map(g=>h('section',null,h('h2',{text:FOUND[g.kind][0]}),h('div',{cls:'tiles'},g.rows.map(r=>hitTile(g.kind,r))),
+ fill('qRows',(d?.groups||[]).filter(g=>g.rows.length&&findable(g.kind)).map(g=>h('section',null,headline(FOUND[g.kind][0],SYMBOLS[foundSign(g.kind)][0]),h('div',{cls:'tiles'},g.rows.map(r=>hitTile(g.kind,r))),
   (d.kind?d.loaded:g.rows.length)<g.total?h('button',{type:'button',cls:'moreTiles',data:{key:'mehr '+g.kind},onclick:()=>{if(d.kind)return runSearch(d.loaded,true);Q.kind=g.kind;runSearch(0,true);scrollTo(0,0)},text:d.kind?'Weitere anzeigen':'Alle '+num(g.total)+' anzeigen'}):null)))
 }
 const qInput=$('qInput')
@@ -1557,7 +1562,7 @@ function scanPanel(d){
  const s=d.scan,el=$('scanPanel')
  el.hidden=!isFeatureEnabled('tenable')
  if(el.hidden)return
- fill(el,h('div',{cls:'flex'},h('h2',{text:'Eigene Systeme'}),s.levels[2]?tag(plural(s.levels[2],'System','Systeme')+': sofort handeln','red'):s.levels[1]?tag(plural(s.levels[1],'System','Systeme')+': dringend','orange'):null,h('a',{cls:'button right',href:'#tenable',text:'Alle anzeigen'})),
+ fill(el,h('div',{cls:'flex'},headline('Eigene Systeme','server'),s.levels[2]?tag(plural(s.levels[2],'System','Systeme')+': sofort handeln','red'):s.levels[1]?tag(plural(s.levels[1],'System','Systeme')+': dringend','orange'):null,h('a',{cls:'button right',href:'#tenable',text:'Alle anzeigen'})),
   !s.ok?h('p',{cls:'caption',text:s.error?'Abgleich mit Tenable gescheitert: '+s.error:'Der erste Abgleich mit Tenable läuft noch.'}):s.top.length?h('ul',{cls:'steps'},s.top.slice(0,3).map(x=>h('li',null,h('button',{type:'button',cls:'linkish',data:{key:x.id},onclick:()=>showSystem(x.id),text:x.name||x.ip}),h('p',null,x.worst.title),h('p',{cls:'caption',text:x.worst.cve+' · '+impactText(x.worst)})))):h('p',{text:scanGap(s)||'Unter den gescannten CVEs der letzten '+d.tenable.days+' Tage meldet Tenable keine ausgenutzten oder aktuellen schweren. Akzeptierte Risiken und Funde ohne CVE sind nicht enthalten.'}),
   s.ok&&s.top.length&&scanGap(s)?h('p',{cls:'errorText',text:scanGap(s)}):null,s.ok?scanWarnings(s).map(text=>h('p',{cls:'errorText',text})):null,
   s.ok?h('p',{cls:'caption',text:'Stand '+stamp(s.ok)}):null)
@@ -1715,7 +1720,7 @@ function aiBoxes({ai,watch}){
   const part=el.dataset.ai,t=ai.texts[part],error=ai.error||ai.errors[part]
   el.hidden=!isFeatureEnabled('ai.summaries')||part==='watchlist'&&!(ai.watch&&watch.length)||!t&&!ai.running&&!error
   if(el.hidden)continue
-  fill(el,h('div',{cls:'flex'},h('h2',{text:'KI-Zusammenfassung'}),tag('KI-generiert','purple')),
+  fill(el,h('div',{cls:'flex'},headline('KI-Zusammenfassung','funke'),tag('KI-generiert','purple')),
    t?t.text.split('\n').map(p=>h('p',{text:p})):h('p',{text:ai.running?'Der Text wird gerade erzeugt …':'Noch kein Text vorhanden.'}),
    t?h('p',{cls:'caption',text:'Zeitraum: '+AI_SCOPE[part]+' · erzeugt '+stamp(t.created)+' mit '+t.model+' · kann Fehler enthalten'}):null,
    error?h('p',{cls:'caption'},'Letzter Versuch gescheitert: '+error+'. ',state?.me.admin?h('a',{href:'#einstellungen/ki',text:'KI-Einstellungen'}):null):null)
@@ -1783,7 +1788,7 @@ function kioskPage(d){
  kioskStamp()
  fill('kioskThreat',gauge(d.threat),isFeatureEnabled('watchlist')?ownPart(d.own):null)
  fill('kioskMetrics',isFeatureEnabled('metrics')&&isFeatureEnabled('watchlist')?metricCards(d,true):null)
- fill('kioskList',!isFeatureEnabled('advice')?null:[h('h2',{text:'Heute zuerst'}),d.briefing?.updates.length?h('ul',{cls:'steps'},d.briefing.updates.slice(0,5).map(u=>h('li',null,h('b',{text:u.id}),h('span',null,u.title,h('br'),h('small',{text:u.why})),h('span',{text:u.advice})))):h('p',{text:'Noch kein Briefing vorhanden.'})])
+ fill('kioskList',!isFeatureEnabled('advice')?null:[headline('Heute zuerst','blitz'),d.briefing?.updates.length?h('ul',{cls:'steps'},d.briefing.updates.slice(0,5).map(u=>h('li',null,h('b',{text:u.id}),h('span',null,u.title,h('br'),h('small',{text:u.why})),h('span',{text:u.advice})))):h('p',{text:'Noch kein Briefing vorhanden.'})])
  if(isFeatureEnabled('ticker'))ticker($('kioskTicker'),d.ticker)
  // Nur ganze Einträge zeigen. Am Büromonitor scrollt niemand.
  const list=$('kioskList')
@@ -1866,8 +1871,7 @@ async function init(){
 // --- Symbole in Überschriften ----------------------------------------------
 for(const head of document.querySelectorAll('main .page h2')){
  const form=(HEAD_SYMBOLS.find(([words])=>words.test(head.textContent||head.id))||[])[1]
- // Als Maske, damit wechselnde Überschriften das Symbol behalten.
- if(form){head.classList.add('signed');head.style.setProperty('--sign','url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+SHAPES[form].s+'"/></svg>')+'")')}
+ if(form)signHead(head,form)
 }
 // Lichtkegel, der dem Zeiger über die Karten folgt.
 addEventListener('pointermove',e=>{

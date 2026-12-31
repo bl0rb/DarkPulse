@@ -41,7 +41,7 @@ function profileDraw(){
    h('button',{type:'button','aria-label':'Entfernen: '+(b.name||'neue Branche'),onclick:()=>{d.eigene_branchen.splice(n,1);profileDraw()},text:'✕'}))),
   h('button',{type:'button',data:{key:'neue branche'},onclick:()=>{d.eigene_branchen.push({name:'',woerter:[],gewicht:75});profileDraw();$('prOwn').querySelector('[data-key="eigene '+(d.eigene_branchen.length-1)+'"]').focus()},text:'+ Eigene Branche'}))
  termRows(d)
- fill('prRegions',i.regions.map(([k,n])=>weightRow(n,T(n),d.regionen[k]??0,setWeight('regionen',k))))
+ fill('prRegions',i.regions.map(([k,n])=>weightRow(n,[symbol(n,'small'),T(n)],d.regionen[k]??0,setWeight('regionen',k))))
  fill('prLands',Object.entries(d.laender).sort((a,b)=>b[1]-a[1]).map(([c,v])=>weightRow(country(c),raw(flagged(c)),v,setWeight('laender',c),'',{empty:'Entfernen'})),landPicker('Land hinzufügen',c=>{d.laender[c]=100;d.vorlage='';profileDraw()},c=>c in d.laender))
  fill('prGroups',d.gruppen.map((g,n)=>h('div',{cls:'ownBranch'},h('input',{maxlength:60,value:g.name,placeholder:'Name der Gruppe','aria-label':'Name der Gruppe',data:{key:'gruppe '+n},onchange:e=>{g.name=e.target.value;profileDraw()}}),
    h('span',{cls:'chips'},g.laender.map(c=>h('button',{type:'button',cls:'chip','aria-label':'Entfernen: '+country(c),onclick:()=>{g.laender=g.laender.filter(x=>x!==c);profileDraw()}},raw(flagged(c)),' ✕')),landPicker('Land hinzufügen',c=>{g.laender.push(c);profileDraw()},c=>g.laender.includes(c))),

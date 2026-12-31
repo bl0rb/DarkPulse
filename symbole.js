@@ -60,7 +60,23 @@ const SHAPES={
  spalten:{f:'M4 4h4.500v16H4z',s:'M4 4h4.500v15H4zM9.800 4h4.500v10H9.800zM15.500 4H20v12.500h-4.500z'},
  griff:{f:'M9 5h6v14H9z',s:'M9.500 6h.01M9.500 12h.01M9.500 18h.01M14.500 6h.01M14.500 12h.01M14.500 18h.01'},
  bote:{f:'M4 6h16v12H4z',s:'M4 6h16v12H4zM4 7l8 6 8-6'},
- stecker:{f:'M7 9h10v4a5 5 0 0 1-10 0z',s:'M7 9h10v4a5 5 0 0 1-10 0zM9.500 9V4M14.500 9V4M12 18v3.500'}
+ stecker:{f:'M7 9h10v4a5 5 0 0 1-10 0z',s:'M7 9h10v4a5 5 0 0 1-10 0zM9.500 9V4M14.500 9V4M12 18v3.500'},
+ tresor:{f:'M4 4h16v14H4z',s:'M4 4h16v14H4zM7 18v2.500M17 18v2.500M12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 6.500V8M12 14v1.500M7.500 11H9M15 11h1.500'},
+ regenschirm:{f:'M3 12a9 9 0 0 1 18 0z',s:'M3 12a9 9 0 0 1 18 0zM12 12v6.500a2 2 0 0 1-4 0M12 3V1.800'},
+ karte:{f:'M3 5h18v4.500H3z',s:'M3 6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 9.500h18M6.500 15h4'},
+ klinik:{f:'M5 4h14v17H5z',s:'M5 21V4h14v17M2.500 21h19M12 6.500v5M9.500 9h5M10 21v-5h4v5'},
+ pille:{f:'M9.200 9.200l5.600 5.600-3.500 3.500a4 4 0 0 1-5.600-5.600z',s:'M5.700 12.700l7-7a4 4 0 0 1 5.600 5.600l-7 7a4 4 0 0 1-5.600-5.600zM9.200 9.200l5.600 5.600'},
+ tropfen:{f:'M12 3c4 4.800 6.500 8 6.500 11.200a6.500 6.500 0 0 1-13 0C5.500 11 8 7.800 12 3z',s:'M12 3c4 4.800 6.500 8 6.500 11.200a6.500 6.500 0 0 1-13 0C5.500 11 8 7.800 12 3zM9 14.500a3 3 0 0 0 3 3'},
+ wolke:{f:'M7 19a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 19z',s:'M7 19a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 19z'},
+ auto:{f:'M3.500 11h17v6h-17z',s:'M5 11l1.800-5h10.400L19 11M3.500 11h17v6h-17zM5.500 17v2.500M18.500 17v2.500M7 14h.01M17 14h.01M10.500 14h3'},
+ flugzeug:{f:'M10.500 9 3 13.500v2l7.500-2.500h3l7.500 2.500v-2L13.500 9z',s:'M12 2.500c1 0 1.500 1.200 1.500 2.500v4l7.500 4.500v2L13.500 13v4.500l2.500 2V21l-4-1-4 1v-1.500l2.500-2V13L3 15.500v-2L10.500 9V5c0-1.300.500-2.500 1.500-2.500z'},
+ mast:{f:'M11 3h2l4 18H7z',s:'M7 21 11 3h2l4 18M5 8h14M3.500 13h17M5 8v1.500M19 8v1.500M3.500 13v1.500M20.500 13v1.500M8.800 13l7.500 5M15.200 13l-7.500 5'},
+ virus:{f:'M12 7.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9z',s:'M12 7.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zM12 3v4.500M12 16.500V21M3 12h4.500M16.500 12H21M5.600 5.600l3.200 3.200M15.200 15.200l3.200 3.200M5.600 18.400l3.200-3.200M15.200 8.800l3.200-3.200M10.500 3h3M10.500 21h3M3 10.500v3M21 10.500v3'},
+ flut:{f:'M15 4h5v16h-5z',s:'M15 4h5v16h-5zM17.500 8h.01M17.500 12h.01M3 6h8.500M9.500 4l2 2-2 2M3 12h8.500M9.500 10l2 2-2 2M3 18h8.500M9.500 16l2 2-2 2'},
+ kalender:{f:'M4 5.500h16v4H4z',s:'M4 5.500h16V20H4zM4 9.500h16M8 3.500V7M16 3.500V7M12 12c-1.300 0-2 1.100-2 2.500s.700 2.500 2 2.500 2-1.100 2-2.500-.700-2.500-2-2.500z'},
+ ausweis:{f:'M3 5h18v14H3z',s:'M3 5h18v14H3zM8.500 8.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5.500 16a3 3 0 0 1 6 0M14.500 10h4M14.500 14h4'},
+ ort:{f:'M12 7.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',s:'M12 21.500c-4-4.500-6.500-7.700-6.500-11.500a6.500 6.500 0 0 1 13 0c0 3.800-2.500 7-6.500 11.500zM12 7.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z'},
+ code:{f:'M3 5h18v14H3z',s:'M8 7l-5 5 5 5M16 7l5 5-5 5M13.500 5l-3 14'}
 }
 // Die Töne stehen je Design in style.css und designs.css.
 const VIOLET='var(--t-violet)',CYAN='var(--t-cyan)',RED='var(--t-red)',AMBER='var(--t-amber)',PINK='var(--t-pink)',BLUE='var(--t-blue)',GREEN='var(--t-green)',GREY='var(--muted)'
@@ -72,8 +88,21 @@ const SYMBOLS={
  Bildung:['hut',VIOLET],Handel:['wagen',PINK],'IT und Telekommunikation':['chip',CYAN],'Verkehr und Logistik':['laster',BLUE],'Verkehr und Post':['laster',BLUE],Dienstleistungen:['koffer',AMBER],Gastgewerbe:['tasse',PINK],'Landwirtschaft und Lebensmittel':['blatt',GREEN],
  Umwelt:['blatt',GREEN],Medien:['schirm',PINK],Sozialwesen:['gruppe',PINK],'Öffentliche Sicherheit':['stern',BLUE],Verteidigung:['winkel',GREEN],'Wohnen und Kommunales':['heim',AMBER],'Kultur und Religion':['maske',VIOLET],Sonstige:['raster',GREY],Sonstiges:['raster',GREY],
  'Krankenhäuser und Gesundheit':['herz',RED],'Strom, Gas und Wasser':['blitz',AMBER],Verkehr:['laster',BLUE],'Staat und Verwaltung':['saeulenhaus',BLUE],'Banken und Versicherungen':['muenzen',GREEN],'IT und Telefon':['chip',CYAN],'Schulen und Forschung':['hut',VIOLET],Wirtschaft:['fabrik',AMBER],Unbekannt:['frage',GREY],
+ // Die feineren Branchen des Risikoprofils, siehe BRANCHES in profil.py. Die Farbe folgt der Branche der Meldungen.
+ Banken:['tresor',GREEN],Finanzdienstleistungen:['muenzen',GREEN],Versicherungen:['regenschirm',GREEN],Zahlungsdienstleister:['karte',GREEN],'Börsen und Finanzmärkte':['verlauf',GREEN],'Krankenhäuser':['klinik',RED],Pharmaindustrie:['pille',RED],
+ Energieversorgung:['blitz',AMBER],Wasserversorgung:['tropfen',BLUE],Telekommunikation:['sender',CYAN],'IT-Dienstleister':['chip',CYAN],'Cloud-Anbieter':['wolke',CYAN],Automobilindustrie:['auto',AMBER],Luftfahrt:['flugzeug',BLUE],
+ Lebensmittelversorgung:['blatt',GREEN],'Bildung und Forschung':['hut',VIOLET],'Kritische Infrastruktur':['mast',AMBER],
+ // Angriffsarten und Regionen des Risikoprofils, siehe KINDS und REGIONS in profil.py.
+ Phishing:['haken',PINK],DDoS:['flut',RED],'Zero-Days':['kalender',AMBER],Lieferkettenangriffe:['netz',GREEN],'Identitätsdiebstahl':['ausweis',CYAN],'Business Email Compromise':['bote',AMBER],'Cloud-Sicherheitsvorfälle':['wolke',CYAN],
+ 'Insider-Bedrohungen':['person',AMBER],Spionage:['auge',VIOLET],Sabotage:['flamme',RED],'Aktive Ausnutzung':['kaefer',AMBER],'Schadsoftware-Kampagnen':['virus',PINK],'Sonstige Angriffe':['angriff',RED],
+ 'Deutschland, Österreich, Schweiz':['ort',BLUE],'Europäische Union':['ort',BLUE],Europa:['ort',BLUE],Weltweit:['globus',BLUE],
  kritisch:['flamme',RED],hoch:['sirene',AMBER],mittel:['sirene',BLUE],niedrig:['sirene',GREY],'ohne Stufe':['sirene',GREY],
  critical:['flamme',RED],kev:['auge',AMBER],updates:['update',GREEN],new:['funke',CYAN]
 }
 const HEAD_SYMBOLS=[[/lieferanten/i,'netz'],[/handeln/i,'blitz'],[/watchlist|treffer|einträge/i,'auge'],[/briefing/i,'urkunde'],[/neu/i,'funke'],[/karte|weltweit|länder|nach land|maptitle/i,'globus'],[/verlauf|seit 1999|je tag|charttitle/i,'verlauf'],[/branche/i,'raster'],[/gruppen/i,'maske'],[/hersteller/i,'wuerfel'],[/datenpannen/i,'leck'],[/zero-day|ausgenutzt/i,'kaefer'],
- [/opfer|vorfälle/i,'angriff'],[/wer beliefert/i,'netz'],[/meldungen|berichte|thema/i,'zeitung'],[/hinzufügen|einladen/i,'plus'],[/system|cves/i,'server'],[/person/i,'person'],[/anmeldung/i,'schluessel'],[/quelle/i,'sender'],[/endpunkt|gesendet/i,'funke'],[/liest|abdeckung|dringlichkeit/i,'buch']]
+ [/opfer|vorfälle/i,'angriff'],[/wer beliefert/i,'netz'],[/meldungen|berichte|thema/i,'zeitung'],[/hinzufügen|einladen/i,'plus'],[/system|cves/i,'server'],[/person/i,'person'],[/anmeldung/i,'schluessel'],[/quelle/i,'sender'],[/endpunkt|gesendet/i,'funke'],[/liest|abdeckung|dringlichkeit|bewertet/i,'buch'],
+ [/^list$/i,'zeitung'],[/ratitle/i,'raster'],[/bedrohungs(?:lage|stufen)/i,'tacho'],[/entwicklungen/i,'lupe'],[/angriffsarten/i,'angriff'],[/organisation/i,'haus'],[/abhängigkeiten/i,'netz'],[/namen und firmen/i,'stern'],[/technologien/i,'chip'],[/hinweise/i,'sirene'],[/regeln/i,'liste'],
+ [/konto/i,'person'],[/aufbewahrung/i,'server'],[/kanäle/i,'bote'],[/verschlüsselt/i,'schloss'],[/stichtage/i,'kalender'],[/offene risiken/i,'flamme'],[/beendete risiken/i,'schild']]
+// Schwachstellenarten nach Verwandtschaft: Symbol, Farbe, Nummern der CWE. Die Namen stehen in KINDS in app.js, ohne Namen steht dort die Nummer.
+const CWE_SYMBOLS=[['code',RED,[19,20,74,77,78,79,88,89,94,178,434,502]],['chip',CYAN,[119,120,121,122,125,189,190,193,401,416,476,787]],['schluessel',AMBER,[22,59,264,269,276,284,639,862,863]],['ausweis',BLUE,[255,287,306,307]],
+ ['tacho',AMBER,[362,399,400,770]],['leck',CYAN,[200,203]],['schloss',VIOLET,[310]],['schild',BLUE,[254]],['zahnrad',AMBER,[16]],['maske',PINK,[352]],['server',CYAN,[918]]]
