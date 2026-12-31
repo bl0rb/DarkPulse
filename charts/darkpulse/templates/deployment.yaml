@@ -1,0 +1,115 @@
+{{- if and .Values.persistence.key.existingSecret .Values.persistence.key.existingClaim }}
+{{- fail "persistence.key: entweder existingSecret oder existingClaim setzen, nicht beides" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "darkpulse.fullname" . | quote }}
+  labels:
+    {{- include "darkpulse.labels" . | nindent 4 }}
+spec:
+  # Immer genau einer: Zwei würden dieselbe Datenbank beschreiben. Deshalb endet beim Update erst der alte.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "darkpulse.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "darkpulse.selectorLabels" . | nindent 8 }}
+    spec:
+      # Kubernetes setzt sonst je Service <NAME>_PORT=tcp://…, und ein Service „lagebild“ überschriebe LAGEBILD_PORT.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: lagebild
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: LAGEBILD_ALLOWED_HOSTS
+              value: {{ include "darkpulse.hosts" . | quote }}
+            - name: LAGEBILD_INTERVAL
+              value: {{ .Values.interval | quote }}
+          ports:
+            - name: http
+              containerPort: 64411
+          # Der erste Start nach einem Update kann die Datenbank umbauen und den Suchindex anlegen.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: daten
+              mountPath: /data
+            - name: schluessel
+              mountPath: /schluessel
+              {{- if .Values.persistence.key.existingSecret }}
+              readOnly: true
+              {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: daten
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.data.existingClaim | default (printf "%s-daten" (include "darkpulse.fullname" .)) | quote }}
+        - name: schluessel
+          {{- if .Values.persistence.key.existingSecret }}
+          secret:
+            secretName: {{ .Values.persistence.key.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: datenbank.key
+                path: datenbank.key
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.key.existingClaim | default (printf "%s-schluessel" (include "darkpulse.fullname" .)) | quote }}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

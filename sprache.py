@@ -6,7 +6,7 @@ from pathlib import Path
 
 MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
 HOLES = {'{n}': '(\\d+(?:[.,]\\d+)*(?:[ \u00a0]?%)?|–)', '{=}': '(.+?)', '{}': '(.+?)', '{v}': r'((?:[^\s;]*\d[^\s;]*|[A-Z][^\s;]*(?= [^;]*\d))(?: [^a-zäöüß\s;][^\s;]*){0,8})',
-         '{d}': r'((?:\d\d\.\d\d\.(?:\d{4})?|\d\d? [A-Z][a-z]{2,3}(?: \d{4})?)(?:, \d\d:\d\d(?: Uhr)?)?(?: UTC)?|\d\d:\d\d(?: Uhr)?(?: UTC)?|–|noch nie|never)'}
+         '{d}': r'((?:\d\d\.\d\d\.(?:\d{4})?|\d\d? (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \d{4})?)(?:, \d\d:\d\d(?: Uhr)?)?(?: UTC)?|\d\d:\d\d(?: Uhr)?(?: UTC)?|–|noch nie|never)'}
 
 
 def local_number(value):
@@ -17,7 +17,7 @@ def local_number(value):
 def local_date(value):
     if value == 'noch nie':
         return 'never'
-    return re.sub(r'(\d\d)\.(\d\d)\.(\d{4})?', lambda m: '{} {}{}'.format(int(m[1]), MONTHS[int(m[2]) - 1], ' ' + m[3] if m[3] else ''), value).replace(' Uhr', '')
+    return re.sub(r'(\d\d)\.(\d\d)\.(\d{4})?', lambda m: '{} {}{}'.format(int(m[1]), MONTHS[int(m[2]) - 1], ' ' + m[3] if m[3] else '') if 1 <= int(m[2]) <= 12 else m[0], value).replace(' Uhr', '')
 
 
 @lru_cache(maxsize=1)

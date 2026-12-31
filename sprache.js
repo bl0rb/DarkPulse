@@ -8,12 +8,12 @@ document.documentElement.lang=LANG
 
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 // Platzhalter im Wörterbuch: {n} Zahl, {d} Datum oder Zeit, {v} Version, {=} Name, der bleibt wie er ist, {} Text, der selbst wieder übersetzt wird.
-const HOLES={'{n}':'(\\d+(?:[.,]\\d+)*(?:[ \\u00a0]?%)?|–)','{d}':'((?:\\d\\d\\.\\d\\d\\.(?:\\d{4})?|\\d\\d? [A-Z][a-z]{2,3}(?: \\d{4})?)(?:, \\d\\d:\\d\\d(?: Uhr)?)?(?: UTC)?|\\d\\d:\\d\\d(?: Uhr)?(?: UTC)?|–|noch nie|never)',
+const HOLES={'{n}':'(\\d+(?:[.,]\\d+)*(?:[ \\u00a0]?%)?|–)','{d}':'((?:\\d\\d\\.\\d\\d\\.(?:\\d{4})?|\\d\\d? (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?: \\d{4})?)(?:, \\d\\d:\\d\\d(?: Uhr)?)?(?: UTC)?|\\d\\d:\\d\\d(?: Uhr)?(?: UTC)?|–|noch nie|never)',
  '{v}':'((?:[^\\s;]*\\d[^\\s;]*|[A-Z][^\\s;]*(?= [^;]*\\d))(?: [^a-zäöüß\\s;][^\\s;]*){0,8})','{=}':'(.+?)','{}':'(.+?)'}
 const HOLE=/(\{[ndv=]?\})/
 // Zahlen und Tage, die der Server in deutscher Schreibweise schickt
 const localNumber=s=>(/^[1-9]\d{0,2}(\.\d{3})+(?=$|[ \u00a0]?%)/.test(s)?s.replace(/\./g,','):s.replace(/^(\d+),(\d{1,2})(?!\d)/,'$1.$2')).replace(/[ \u00a0]%/,'%')
-const localDate=s=>s==='noch nie'?'never':s.replace(/(\d\d)\.(\d\d)\.(\d{4})?/,(_,d,m,y)=>+d+' '+MONTHS[m-1]+(y?' '+y:'')).replace(' Uhr','')
+const localDate=s=>s==='noch nie'?'never':s.replace(/(\d\d)\.(\d\d)\.(\d{4})?/,(all,d,m,y)=>MONTHS[m-1]?+d+' '+MONTHS[m-1]+(y?' '+y:''):all).replace(' Uhr','')
 const RULES=!EN?[]:Object.entries(ENGLISH).filter(([k])=>HOLE.test(k)).map(([key,value])=>{
  const parts=key.split(HOLE),fixed=parts.filter(p=>!(p in HOLES)),kinds=parts.filter(p=>p in HOLES)
  return {kinds,value,size:fixed.join('').length,sign:fixed.reduce((a,b)=>b.length>a.length?b:a,''),

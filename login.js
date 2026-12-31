@@ -1,5 +1,6 @@
 'use strict'
 translatePage()
+globalThis.webkit?.messageHandlers?.lagebild?.postMessage({signedIn:false}) // Stand für die Menüleiste der macOS-App
 document.querySelector('.loginIcon').src='/icons/'+currentTheme()+'.svg'
 // Ohne https verwirft der Browser die Anmeldung. Das soll niemand erst nach dem Eintippen erfahren.
 const unsafe=location.protocol==='http:'&&!['localhost','127.0.0.1'].includes(location.hostname)

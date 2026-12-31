@@ -1,11 +1,15 @@
 name: Release
 
-# Ein Tag `vX.Y.Z` veröffentlicht das Container-Image für amd64 und arm64 und ein GitHub-Release.
+# Ein Tag `vX.Y.Z` veröffentlicht das Container-Image für amd64 und arm64, das Helm-Chart, die macOS-App und ein GitHub-Release.
 #
 # Vorher laufen alle Prüfungen aus pr-ci.yml auf genau diesem Stand. Der Text kommt aus CHANGELOG.md, fehlt der
 # Abschnitt zur Version, bricht der Lauf ab, bevor etwas veröffentlicht ist.
 #
 # Vorabversionen (mit Bindestrich, z. B. v2.1.0-rc.1) bekommen nur ihr eigenes Tag, `latest` bleibt stehen.
+#
+# macOS: Mit den Secrets APPLE_CERTIFICATE (.p12 in Base64), APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID,
+# APPLE_PASSWORD und APPLE_TEAM_ID wird die App signiert und von Apple beglaubigt. Fehlen sie, entsteht sie ohne Beglaubigung,
+# und macOS fragt beim ersten Öffnen nach. So steht es dann auch im Release.
 
 on:
   push:
@@ -14,6 +18,7 @@ on:
 
 env:
   IMAGE: ghcr.io/bl0rb/darkpulse
+  CHARTS: oci://ghcr.io/bl0rb/charts
 
 permissions:
   contents: read
@@ -45,7 +50,14 @@ jobs:
             exit 1
           fi
           # Der Abschnitt reicht von „## 1.2.3“ bis zur nächsten Überschrift derselben Ebene.
-          awk -v version="$VERSION" '/^## / {found = ($2 == version); next} found' CHANGELOG.md > notes.md
+          # Versionen mit dem Zusatz „(mit 1.2.3 erschienen)“ kommen mit eigener Überschrift dazu.
+          awk -v version="$VERSION" '/^## / {
+            joined = index($0, "(mit " version " erschienen)"); found = joined || $2 == version
+            if (joined) print "## " $2
+            next
+          } found' CHANGELOG.md > section.md
+          # Verweise auf Dateien gelten im Repository, auf der Seite des Releases brauchen sie die ganze Adresse.
+          sed -E "s#\]\(([A-Za-z0-9_./-]+(\#[^)]*)?)\)#](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/\1)#g" section.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "::error::CHANGELOG.md has no section '## ${VERSION}'"
             exit 1
@@ -68,6 +80,65 @@ jobs:
     name: Test everything
     needs: version
     uses: ./.github/workflows/pr-ci.yml
+
+  macos:
+    name: macOS app
+    needs: [version, ci]
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      notarized: ${{ steps.build.outputs.notarized }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, sign and notarize
+        id: build
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          DMG="dist/DarkPulse-${VERSION}-macos.dmg"
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "::warning::APPLE_CERTIFICATE is not set, the app is signed ad hoc and not notarized."
+            macos/bauen.sh "$VERSION"
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Ein eigener Schlüsselbund nur für diesen Lauf
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db" PASSWORD=$(uuidgen)
+          security create-keychain -p "$PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+          base64 --decode <<< "$APPLE_CERTIFICATE" > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain
+          SIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" macos/bauen.sh "$VERSION"
+          xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$DMG"
+          (cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Start from the disk image
+        run: macos/pruefen.sh dist/DarkPulse-*-macos.dmg
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/DarkPulse-*
+          if-no-files-found: error
+          retention-days: 1
 
   images:
     name: Image (${{ matrix.arch }})
@@ -173,9 +244,32 @@ jobs:
           docker buildx imagetools create -t "${IMAGE}:${VERSION}" "${SOURCES[@]}"
           docker buildx imagetools inspect "${IMAGE}:${VERSION}"
 
+  chart:
+    name: Helm chart
+    needs: [version, manifest]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Package and push
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.value }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          helm package charts/darkpulse --version "$VERSION" --app-version "$VERSION"
+          helm push "darkpulse-${VERSION}.tgz" "$CHARTS"
+
   release:
     name: GitHub release
-    needs: [version, manifest]
+    needs: [version, manifest, chart, macos]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -185,6 +279,12 @@ jobs:
         with:
           name: notes
 
+      - name: Download macOS app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos
+          path: macos
+
       - name: Create release
         shell: bash
         env:
@@ -192,27 +292,32 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.version.outputs.value }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          NOTARIZED: ${{ needs.macos.outputs.notarized }}
         run: |
           TAG="v${VERSION}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          DRAFT=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [ "$DRAFT" = "false" ]; then
             echo "Release ${TAG} already exists, nothing to do."
             exit 0
           fi
+          # Bricht ein Lauf beim Hochladen ab, bleibt ein Entwurf ohne alle Dateien zurück.
+          [ "$DRAFT" != "true" ] || gh release delete "$TAG" --yes
+          README="https://github.com/${GH_REPO}/blob/${TAG}/README.md"
           {
             echo
-            echo "## Container-Image"
+            echo "## Installieren"
             echo
-            echo "Für amd64 und arm64:"
-            echo
-            echo '```'
-            echo "${IMAGE}:${VERSION}"
-            echo '```'
-            echo
-            echo "Anleitung: [Start mit Docker](https://github.com/${GH_REPO}/blob/${TAG}/README.md#start-mit-docker)"
+            echo "- **Docker**, für amd64 und arm64: \`${IMAGE}:${VERSION}\` ([Anleitung](${README}#start-mit-docker))"
+            echo "- **Kubernetes**: \`helm install lagebild ${CHARTS}/darkpulse --version ${VERSION}\` ([Anleitung](${README}#start-mit-helm))"
+            echo "- **macOS** ab 13, für Apple-Chips und Intel: \`DarkPulse-${VERSION}-macos.dmg\` weiter unten ([Anleitung](${README}#start-als-macos-app))"
+            if [ "$NOTARIZED" != "true" ]; then
+              echo
+              echo "Die macOS-App ist nicht von Apple beglaubigt. Wie sie sich trotzdem öffnen lässt, steht in der Anleitung."
+            fi
           } >> notes.md
           ARGS=(--title "$TAG" --notes-file notes.md --latest=false)
           [ "$PRERELEASE" = "true" ] && ARGS+=(--prerelease)
-          gh release create "$TAG" --verify-tag "${ARGS[@]}"
+          gh release create "$TAG" --verify-tag "${ARGS[@]}" macos/DarkPulse-*
 
   latest:
     name: Move latest

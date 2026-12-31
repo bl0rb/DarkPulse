@@ -81,6 +81,31 @@ def check(data):
     return name, dict(fields, domain=domain(data.get('domain')), until=until(data.get('until')))
 
 
+def dependency(fields):
+    """Wie abhängig sind wir von diesem Lieferanten? (Punkte bis 100, Gründe, Lücken). Unbekanntes zählt mit der Hälfte, nie mit null."""
+    parts, gaps = [], []
+
+    def add(field, points, text, missing):
+        if field:
+            parts.append((points, text))
+        else:
+            gaps.append(missing)
+
+    weight = {'hoch': (40, 'Wichtigkeit hoch'), 'mittel': (24, 'Wichtigkeit mittel'), 'gering': (10, 'Wichtigkeit gering')}.get(fields['weight'], (30, ''))
+    access = {'dauernd': (20, 'Dauernder Fernzugang'), 'anfrage': (10, 'Fernzugang auf Anfrage'), 'keiner': (0, '')}.get(fields['access'], (10, ''))
+    secret = {'ja': (20, 'Zugriff auf vertrauliche Daten'), 'nein': (0, '')}.get(fields['data'], (10, ''))
+    add(fields['weight'], *weight, 'Wichtigkeit nicht angegeben')
+    add(fields['access'], *access, 'Fernzugang nicht angegeben')
+    add(fields['data'], *secret, 'Umgang mit vertraulichen Daten nicht angegeben')
+    if not blank('instead', fields['instead']):
+        parts.append((0, ''))
+        spare = 0
+    else:
+        spare = 20
+        parts.append((20, 'Kein Ersatz hinterlegt'))
+    return weight[0]+access[0]+secret[0]+spare, [text for _, text in sorted(parts, key=lambda p: -p[0]) if text], gaps
+
+
 # --- Tabellen -------------------------------------------------------------
 
 RISKY = re.compile(r"'*[=+\-@\t\r＝＋－＠]")
@@ -110,6 +135,15 @@ def export(rows):
     return ('\ufeff' + out.getvalue()).encode()
 
 
+def sheet(head, rows):
+    """Beliebige Tabelle als CSV-Datei für Excel."""
+    out = io.StringIO()
+    writer = csv.writer(out, delimiter=';', quoting=csv.QUOTE_ALL, lineterminator='\r\n')
+    writer.writerow(head)
+    writer.writerows([safe('' if v is None else str(v)) for v in r] for r in rows)
+    return ('\ufeff' + out.getvalue()).encode()
+
+
 def table(raw):
     """Aus Excel eingefügter Text oder der Inhalt einer CSV-Datei als Zeilen."""
     if not isinstance(raw, str) or not raw.strip('\ufeff \r\n\t'):
@@ -126,18 +160,22 @@ def table(raw):
     # Eine reine Namensliste ohne Spalten: Ein Komma im Firmennamen trennt dann nichts.
     if not hint and mark == ',' and not any(column(c) for c in first.split(',')):
         mark = '\t'
-    rows = []
-    try:
-        for row in csv.reader(io.StringIO(raw, newline=''), delimiter=mark, strict=True):
-            if len(row) > 60 or any(len(c) > 2000 for c in row):
-                raise ValueError('Die Tabelle hat zu viele Spalten oder zu lange Zellen')
-            if any(c.strip() for c in row):
-                rows.append([back(c.strip()) for c in row])
-            if len(rows) > MOST + 1:
-                raise ValueError('Die Tabelle hat mehr als {} Zeilen'.format(MOST))
-    except csv.Error:
-        raise ValueError('Die Tabelle ist nicht lesbar. Oft fehlt ein schließendes Anführungszeichen')
-    return rows
+    # Excel kopiert „"Muster" GmbH“ unverändert. Dann gehören die Anführungszeichen zum Text, sofern keine Zelle offen bleibt.
+    plain = mark == '\t' and not any(c.startswith('"') and c.count('"') % 2 for line in raw.splitlines() for c in line.split('\t'))
+    for quoting in (csv.QUOTE_MINIMAL, csv.QUOTE_NONE)[:1+plain]:
+        rows = []
+        try:
+            for row in csv.reader(io.StringIO(raw, newline=''), delimiter=mark, strict=True, quoting=quoting):
+                if len(row) > 60 or any(len(c) > 2000 for c in row):
+                    raise ValueError('Die Tabelle hat zu viele Spalten oder zu lange Zellen')
+                if any(c.strip() for c in row):
+                    rows.append([back(c.strip()) for c in row])
+                if len(rows) > MOST + 1:
+                    raise ValueError('Die Tabelle hat mehr als {} Zeilen'.format(MOST))
+            return rows
+        except csv.Error:
+            pass
+    raise ValueError('Die Tabelle ist nicht lesbar. Oft fehlt ein schließendes Anführungszeichen')
 
 
 def column(title):
@@ -156,8 +194,8 @@ def word(field, value):
 
 
 def blank(field, value):
-    """In gepflegten Listen steht für „weiß ich nicht“ oft ein Strich oder „k. A.“."""
-    return not re.search(r'\w', value) or analysis.norm(value) in ('n a', 'na', 'k a', 'keine angabe', 'unbekannt') or field == 'domain' and analysis.norm(value) in ('keine', 'kein')
+    """In gepflegten Listen steht für „weiß ich nicht“ oft ein Strich oder „k. A.“, für „gibt es nicht“ ein „keiner“. Beim Fernzugang ist das dagegen eine Angabe."""
+    return not re.search(r'\w', value) or analysis.norm(value) in ('n a', 'na', 'k a', 'keine angabe', 'unbekannt') or field in ('domain', 'instead', 'parent') and analysis.norm(value) in ('keine', 'keiner', 'kein', 'keinen', 'nein', 'none', 'nicht vorhanden')
 
 
 def compare(raw, known):
@@ -261,6 +299,34 @@ def comparable(name):
     return bare if len(bare) >= 5 and bare not in ketten.GENERIC and bare not in analysis.COMMON else ''
 
 
+LEGAL = re.compile(r' (?:g?gmbh|mbh|ag|kg|kgaa|ohg|ug|se|ltd|limited|llc|inc|plc|s p a|spa|s r l|srl|b v|bv|n v|nv|oyj?|ab|aps|a s|s ?a|s a s|sas|sarl|sp z o o|s r o|d o o)$')
+
+
+def brief(name):
+    """Name für Schlagzeilen, wenn comparable() keinen liefert und die Firma zugeordnet ist: kurz wie „Hays“, bei einem Allerweltswort nur mit Rechtsform wie „Software AG“."""
+    bare, full = ketten.bare(name), ketten.cut(ketten.LAND, ketten.plain(name))
+    if re.fullmatch(r'(?=.*[a-z])\w{3,4}', bare) and not any(bare in words for words in (ketten.GENERIC, ketten.EVERYDAY, ketten.SHORT_WORDS, analysis.COMMON)):
+        return bare
+    return full if full != bare and LEGAL.search(full) else ''
+
+
+def vague(name):
+    """Auch mit Zuordnung in Schlagzeilen nicht verlässlich zu erkennen. Die Rechtsform schreiben sie selten aus."""
+    return not comparable(name) and not re.fullmatch(r'\w+', brief(name))
+
+
+def briefly(title, name):
+    """Nennt die Schlagzeile einen Namen aus brief() als Betroffenen? Klein oder mit Bindestrich geschrieben ist er meist nur ein Wort: „SIP-Angriff“."""
+    alone = {analysis.norm(w) for t in ketten.spellings(title) for w in re.findall(r'(?<![\w-])\w+(?![\w-])', t) if w != w.lower()}
+    return (' ' in name or name in alone) and ketten.victim(title, name)
+
+
+def same(a, b):
+    """Meinen zwei Namen dieselbe Firma? Rechtsform, Umlaute und Leerzeichen zählen nicht."""
+    a, b = ({f.replace(' ', '') for f in ketten.forms(n)} for n in (a, b))
+    return bool(a & b)
+
+
 def days(a, b):
     return (dt.date.fromisoformat(a[:10]) - dt.date.fromisoformat(b[:10])).days
 
@@ -276,8 +342,8 @@ def place(cases, item):
             continue
         if case['state'] == 'geklaert' and item['day'][:10] > case['settled'][:10]:
             continue
-        # „Falsche Firma“ gilt für denselben Weg der Zuordnung. Ein sicherer Beleg eröffnet trotzdem einen neuen Fall.
-        if case['state'] == 'falsch' and item['sure'] > case['sure']:
+        # „Falsche Firma“ gilt nur für Belege, die nicht stärker sind als das Abgelehnte. Ein sicherer Name oder ein Bericht statt einer Behauptung eröffnet einen neuen Fall.
+        if case['state'] == 'falsch' and (item['sure'] > case['sure'] or item['level'] > case['level']):
             continue
         return case
     return None

@@ -11,6 +11,13 @@
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script src="/symbole.js" defer></script>
+<script src="/raster.js" defer></script>
+<script src="/widgets.js" defer></script>
+<script src="/profil.js" defer></script>
+<script src="/radar.js" defer></script>
+<script src="/hinweise.js" defer></script>
+<script src="/verlauf.js" defer></script>
+<script src="/massnahmen.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -19,7 +26,11 @@
 <img id="logo" src="/icons/strix.svg" alt="">
 <b>Lagebild</b>
 <div class="links">
-<a href="#uebersicht">Übersicht</a><a href="#briefing">Briefing</a><a href="#meldungen">Meldungen</a><a href="#ransomware">Ransomware</a><a href="#auswertung">Auswertung</a><a href="#lieferketten">Lieferketten</a><a href="#watchlist">Watchlist</a><a href="#tenable">Tenable</a><a class="minor" href="#ki" title="KI" data-admin><span>KI</span></a><a class="minor" href="#quellen" title="Quellen"><span>Quellen</span></a><a class="minor" href="#zugang" title="Zugang" data-admin><span>Zugang</span></a>
+<a href="#uebersicht">Übersicht</a><a href="#hinweise">Hinweise<span id="alertCount" class="count" hidden></span></a><a href="#massnahmen">Maßnahmen</a><a href="#briefing">Briefing</a><a href="#meldungen">Meldungen</a>
+<button type="button" class="navGroup" data-menu="navLage" aria-haspopup="true" aria-expanded="false">Lage</button><button type="button" class="navGroup" data-menu="navEigen" aria-haspopup="true" aria-expanded="false">Unsere Daten</button><button type="button" class="navGroup" data-menu="navAdmin" aria-haspopup="true" aria-expanded="false">Einrichtung</button>
+<div class="navMenu" id="navLage" popover><a href="#ransomware">Ransomware</a><a href="#gruppen">Angreifergruppen</a><a href="#radar">Branchenradar</a><a href="#auswertung">Auswertung</a><a href="#verlauf">Verlauf</a></div>
+<div class="navMenu" id="navEigen" popover><a href="#watchlist">Watchlist</a><a href="#lieferketten">Lieferketten</a><a href="#risikoprofil">Risikoprofil</a><a href="#tenable">Tenable</a></div>
+<div class="navMenu" id="navAdmin" popover><a href="#quellen">Quellen</a><a href="#ki" data-admin>KI</a><a href="#zugang" data-admin>Zugang</a></div>
 </div>
 <form id="qForm" role="search"><input type="search" id="qInput" maxlength="200" autocomplete="off" aria-label="Alles durchsuchen" aria-keyshortcuts="/" placeholder="Alles durchsuchen  ( / )"></form>
 <select class="langSelect" aria-label="Sprache / Language" title="Deutsch, English oder automatisch nach Browser" translate="no"><option value="auto">Auto</option><option value="de">DE</option><option value="en">EN</option></select>
@@ -35,12 +46,15 @@
 <p id="notice" role="alert"></p>
 
 <section class="page" id="page-uebersicht">
-  <div class="lead">
-    <article class="panel pad" id="threat" aria-label="Bedrohungsstufe"></article>
-    <div class="jumps" id="jumps"></div>
-  </div>
-  <article class="panel pad ai" data-ai="uebersicht" aria-label="KI-Zusammenfassung" hidden></article>
-  <article class="panel attacks" id="attacks" aria-label="Angriffe">
+  <div class="flex boardTools"><div class="flex" id="boardBar" role="group" aria-label="Dashboard"></div><span class="caption right" id="boardSaved" role="status"></span></div>
+  <p class="sr" id="boardSay" aria-live="assertive"></p>
+  <p id="wallStamp" role="status"></p>
+  <div id="wallBar" class="flex" hidden><button type="button" id="wallClose">Vollbild beenden</button></div>
+  <div class="board" id="board"></div>
+  <p class="empty" id="boardEmpty" hidden>Dieses Dashboard ist leer. Unter „Bearbeiten“ lassen sich Widgets hinzufügen.</p>
+  <div id="boardStore" hidden>
+  <div class="jumps" id="jumps"></div>
+  <div class="attacks" id="attacks">
     <div class="attackHead">
       <div><h2 id="aTitle" tabindex="-1">Angriffe weltweit</h2><p class="caption" id="aInfo"></p></div>
       <div class="flex right"><div class="segments" id="aLayer" role="group" aria-label="Datenbasis"></div><div class="segments" id="aDays" role="group" aria-label="Zeitraum"></div></div>
@@ -48,20 +62,18 @@
     <nav class="path" id="aPath" aria-label="Auswahl"></nav>
     <div class="attackView">
       <div class="mapArea"><div class="worldmap" id="aMap"></div><p class="caption" id="aMapInfo"></p></div>
+      <div class="rankArea"><h3 id="aRankTitle">Nach Land</h3><div class="rank" id="aRank" role="group" aria-labelledby="aRankTitle"></div></div>
       <div class="columnArea"><h3 id="aChartTitle">Pro Tag</h3><div class="legend" id="aLegend"></div><div id="aColumns"></div></div>
     </div>
-    <section class="top" id="aTop"><div class="flex"><div><h3>Wichtige Meldungen</h3><p class="caption">Die zehn neuesten Vorfälle mit hoher Wichtigkeit</p></div><button type="button" class="right" id="aRules">So wird bewertet</button></div><div class="list"><div id="aTopRows"></div></div></section>
     <div id="aDetail" hidden>
-      <div class="attackBars"><section><h3 id="aFirstTitle"></h3><div id="aFirst"></div></section><section><h3>Branchen</h3><div id="aSectors"></div></section><section><h3 id="aThirdTitle"></h3><div id="aThird"></div></section></div>
+      <div class="attackBars"><section><h3 id="aFirstTitle"></h3><div id="aFirst"></div></section><section><h3>Branchen</h3><div id="aSectors"></div></section></div>
       <div class="flex attackListHead"><h3 id="aListTitle"></h3><button type="button" class="right" id="aAll"></button></div>
       <div class="list"><div id="aRows"></div></div>
     </div>
-  </article>
-  <article class="panel pad" id="ownPanel" hidden><div class="flex"><h2>Unsere Lieferanten</h2><a class="button right" href="#lieferketten">Liste öffnen</a></div><div class="ownFigures" id="ownFigures"></div><div id="ownOpen"></div></article>
-  <article class="panel pad" id="hotPanel"><div class="flex"><h2 id="hotTitle" tabindex="-1">Am stärksten betroffene Lieferanten</h2><a class="button right" href="#lieferketten">Alle Lieferketten</a></div>
-    <div class="segments" id="hotTabs" role="group" aria-label="Lieferant wählen"></div>
-    <div class="chainBox" id="hotMap"></div><p class="caption" id="hotInfo"></p></article>
-  <article class="panel pad"><div class="flex"><h2>Jetzt handeln</h2><span class="right flex"><a class="button" href="/briefing.pdf?kind=leitung">PDF für die Leitung</a><a class="button" href="#briefing">Ganzes Briefing</a></span></div><div id="todo"></div></article>
+  </div>
+  <div id="hotPanel"><div class="flex"><div class="segments" id="hotTabs" role="group" aria-label="Lieferant wählen"></div><a class="button right" href="#lieferketten">Alle Lieferketten</a></div>
+    <div class="chainBox" id="hotMap"></div><p class="caption" id="hotInfo"></p></div>
+  </div>
 </section>
 
 <section class="page" id="page-briefing" hidden>
@@ -75,6 +87,7 @@
       <div id="briefing"></div>
       <div id="threatWhy"></div>
   </article>
+  <article class="panel pad"><div class="flex"><h2>Persönliche Briefings</h2><button type="button" class="right" id="pbReport">Bericht erstellen</button></div><p class="caption">Aus Risikoprofil, Watchlist, Lieferanten und Maßnahmen, nach festen Regeln und ohne KI.</p><div class="segments" id="pbPick" role="group" aria-label="Briefing wählen"></div><div id="pbBody"></div></article>
   <article class="panel pad" id="newPanel">
       <div class="flex"><h2 id="newTitle" tabindex="-1">Was ist neu?</h2><label class="check right"><input type="checkbox" id="onlyWatch"> Nur Watchlist</label></div>
       <p class="caption" id="newInfo"></p>
@@ -100,7 +113,8 @@
     <select id="watch" aria-label="Watchlist"><option value="">Watchlist: alle</option><option value="all">Alle Treffer</option><option value="confirmed">Bestätigt betroffen</option><option value="possible">Möglicher Treffer</option><option value="excluded" data-for="cve">Nicht betroffen</option></select>
     <select id="scan" data-for="cve" aria-label="Tenable"><option value="">Tenable: alle</option><option value="found">Auf eigenen Systemen</option></select>
     <select id="newness" aria-label="Neuigkeit"><option value="">Neu und bekannt</option><option value="any">Neu oder geändert</option><option value="new">Nur neue</option><option value="changed">Nur geänderte</option></select>
-    <select id="sort" data-for="cve" aria-label="Sortierung"><option value="">Neueste zuerst</option><option value="score">Höchster CVSS</option><option value="epss">Höchster EPSS</option></select>
+    <select id="sort" aria-label="Sortierung"><option value="">Neueste zuerst</option><option value="relevance">Höchste Relevanz</option><option value="score" data-for="cve">Höchster CVSS</option><option value="epss" data-for="cve">Höchster EPSS</option></select>
+    <select id="relevance" aria-label="Persönliche Relevanz"><option value="">Relevanz: alle</option><option value="80">Sehr hoch (ab 80)</option><option value="60">Hoch (ab 60)</option><option value="35">Mittel (ab 35)</option></select>
     <button id="reset" type="button">Zurücksetzen</button>
   </div>
   <p id="vendorNote" class="caption" hidden></p>
@@ -134,6 +148,8 @@
     <select id="rCountry" aria-label="Land"><option value="">Alle Länder</option></select>
     <select id="rStatus" aria-label="Belegstatus"><option value="">Beleg: alle</option><option value="behauptet">Nur Behauptung der Gruppe</option><option value="belegt">Mit Bericht oder Bestätigung</option><option value="berichtet">Medienbericht vorhanden</option><option value="bestaetigt">Laut Bericht bestätigt</option></select>
     <select id="rNew" aria-label="Neuigkeit"><option value="">Neu und bekannt</option><option value="any">Neu oder geändert</option><option value="new">Nur neue</option><option value="changed">Nur geänderte</option></select>
+    <select id="rRelevance" aria-label="Persönliche Relevanz"><option value="">Relevanz: alle</option><option value="80">Sehr hoch (ab 80)</option><option value="60">Hoch (ab 60)</option><option value="35">Mittel (ab 35)</option></select>
+    <select id="rSort" aria-label="Sortierung"><option value="">Neueste zuerst</option><option value="relevance">Höchste Relevanz</option></select>
     <button id="rReset" type="button">Zurücksetzen</button>
   </div>
   <div class="timeline panel" id="rTimeline"></div>
@@ -173,10 +189,24 @@
   <article class="panel pad"><h2>Zero-Day-Tracker</h2><p class="caption">Nur dokumentierte Fälle mit Beleg: Meldung des Herstellers, Bezeichnung in einem Hinweis oder Bericht oder Aufnahme in den KEV-Katalog spätestens am Tag nach der Veröffentlichung.</p><div id="zerodays"></div></article>
 </section>
 
+<section class="page" id="page-radar" hidden>
+  <article class="panel pad"><h2 id="raTitle"></h2><p class="caption">Vorfälle und Berichte je Branche. Mehrere Branchen lassen sich zusammen wählen. Ausgewertet wird nur der Zeitraum, für den Daten vorliegen.</p><div class="segments" id="raPick" role="group" aria-label="Branchen"></div><div class="segments spanPick" id="raSpan" role="group" aria-label="Zeitraum"></div></article>
+  <div id="raEmpty"></div>
+  <div id="raBody" hidden>
+  <div class="columns"><article class="panel pad"><h2>Bedrohungslage</h2><div id="raLage"></div></article><article class="panel pad"><h2>Auffällige Entwicklungen</h2><div id="raNotable"></div></article></div>
+  <article class="panel pad"><h2>Verlauf</h2><div id="raChart"></div></article>
+  <div class="columns"><article class="panel pad"><h2>Aktivste Gruppen</h2><div id="raGroups"></div></article><article class="panel pad"><h2>Häufigste Angriffsarten</h2><div id="raKinds"></div></article></div>
+  <div class="columns"><article class="panel pad"><h2>Betroffene Länder</h2><div id="raLands"></div></article><article class="panel pad"><h2>Branchenvergleich</h2><div id="raSectors"></div></article></div>
+  <div class="columns"><article class="panel pad"><h2>Betroffene Organisationen</h2><div id="raVictims"></div></article><article class="panel pad"><h2>Eigene Lieferanten in dieser Auswahl</h2><div id="raSuppliers"></div></article></div>
+  <h2 class="listTitle">Berichte der letzten 30 Tage</h2><section class="panel list"><div id="raNews"></div></section>
+  </div>
+</section>
+
 <section class="page" id="page-lieferketten" hidden>
   <article class="panel pad" id="own"><h2 tabindex="-1">Unsere Lieferanten</h2><p class="caption" id="oInfo" role="status">Wird geladen …</p>
     <div id="oStale"></div><div class="flex" id="oTools"></div><p class="errorText" id="oError" role="alert"></p><p id="oDone" role="status"></p>
     <div class="segments" id="oFilter" role="group" aria-label="Anzeige"></div><div id="oRows"></div></article>
+  <article class="panel pad"><h2>Abhängigkeiten</h2><p class="caption">Punkte aus Wichtigkeit (40), Fernzugang (20), Zugriff auf vertrauliche Daten (20) und fehlendem Ersatz (20). Fehlt eine Angabe, zählt ein mittlerer Wert.</p><div id="depRows"></div></article>
   <article class="panel pad filterBar"><label>Branche<select id="cSector"></select></label><div><span class="label" id="cAreaLabel">Land</span><div class="segments" id="cArea" role="group" aria-labelledby="cAreaLabel"></div></div><div class="figures" id="cFigures"></div></article>
   <article class="panel pad"><h2>Aktuell als Opfer genannt</h2>
     <p class="caption">Namen aus Vorfällen der letzten 30 Tage. „Unbestätigte Behauptung“ heißt: Nur die Täter sagen das. Abgeglichen wird der Name, eine gleichnamige Firma ist möglich.</p>
@@ -235,6 +265,65 @@
   </article>
 </section>
 
+<section class="page" id="page-risikoprofil" hidden>
+  <article class="panel pad"><p class="leadText">Das Profil sagt Lagebild, was für eure Organisation zählt. Es bestimmt die eigene Bedrohungsstufe und die Relevanz jeder Meldung. Die weltweite Stufe bleibt davon unberührt.</p>
+    <p class="caption" id="prInfo" role="status"></p>
+    <div id="prTools"><div class="flex"><button type="button" class="primary" id="prSave">Speichern</button><button type="button" id="prDiscard">Änderungen verwerfen</button><button type="button" id="prTemplates">Vorlage wählen</button><button type="button" id="prReset">Auf Standard zurücksetzen</button><span class="caption" id="prState" role="status"></span></div></div>
+    <p class="errorText" id="prError" role="alert"></p>
+    <label class="check"><input type="checkbox" id="prExact"> Gewichte als Zahl von 0 bis 100 eingeben</label></article>
+  <article class="panel pad" id="prTermPanel"><h2>Wichtige Namen und Firmen</h2><p class="caption">Trage hier alles ein, was in keiner Liste steht, zum Beispiel Google Mail oder HanseMerkur: Anbieter, Kunden, Partner, Marken. Kommt ein Name in einer Meldung vor, steigt sie in eurer Bewertung nach oben und trägt den Namen als Markierung ★. Bei „Sehr hoch“ sind es mindestens 85 von 100 Punkten, sofern der Vorfall bestätigt ist. Für Sicherheitshinweise gilt dieser Mindestwert nicht. Gesucht wird nur in den Meldungen, die Lagebild ohnehin abruft. Für die Suche verlässt kein Name den Rechner.</p><fieldset><div id="prTerms"></div></fieldset></article>
+  <article class="panel pad"><h2>Branchen</h2><p class="caption">Je höher das Gewicht, desto weiter oben stehen Angriffe auf diese Branche. „Ignorieren“ blendet sie aus eurer Bewertung aus, außer ein eigener Lieferant ist betroffen. Nennt eine Meldung nur „Finanzunternehmen“, zählt das höchste Gewicht der ganzen Familie.</p><fieldset><div class="weights" id="prBranches"></div><h3>Eigene Branchen</h3><p class="caption">Eine eigene Branche erkennt Lagebild an Wörtern in der Überschrift oder im Firmennamen.</p><div id="prOwn"></div></fieldset></article>
+  <article class="panel pad"><h2>Regionen und Länder</h2><p class="caption">Es zählt das Land der betroffenen Organisation. Ein einzelnes Land schlägt Gruppen und Regionen, bei Regionen gilt die engste.</p><fieldset><div class="weights" id="prRegions"></div><h3>Einzelne Länder</h3><div class="weights" id="prLands"></div><h3>Eigene Ländergruppen</h3><div id="prGroups"></div>
+    <h3>Zugeschriebene Herkunft</h3><p class="caption">Getrennt von der Betroffenheit: Angriffe, die Medien Tätern aus diesen Ländern zuschreiben. Eine Zuschreibung ist kein Beweis.</p><div class="weights" id="prOrigin"></div></fieldset></article>
+  <article class="panel pad"><h2>Angriffsarten</h2><p class="caption">Abgeleitet aus Thema und Überschrift. Passen mehrere, zählt das höchste Gewicht.</p><fieldset><div class="weights" id="prKinds"></div></fieldset></article>
+  <article class="panel pad"><h2>Eigene Technologien</h2><p class="caption">Die Einträge eurer Watchlist. Die Kritikalität wirkt sofort und ist unabhängig vom Speichern oben.</p><div class="weights wide" id="prTech"></div></article>
+  <article class="panel pad"><h2>Unsere Organisation</h2><p class="caption">Diese Angaben bleiben verschlüsselt in eurer Datenbank und gehen an keinen KI-Dienst außerhalb eures Netzes. Kritische Systeme gleicht Lagebild mit den Namen aus Tenable ab, kritische Dienstleister mit eurer Lieferantenliste. Standorte, Prozesse und Rahmenbedingungen dienen Berichten und verändern keine Bewertung.</p><fieldset><div class="aiForm" id="prOrg"></div></fieldset></article>
+  <article class="panel pad" data-admin><h2>Aufbewahrung</h2><p class="caption">So lange bleiben Tageswerte und das Archiv der Vorfälle für Verlauf und Branchenradar gespeichert. Einzelne Meldungen verschwinden weiterhin nach 30 Tagen.</p><div class="flex" id="prKeep"></div></article>
+  <article class="panel pad"><h2>So wird bewertet</h2><div id="prRules"></div></article>
+</section>
+
+<section class="page" id="page-hinweise" hidden>
+  <article class="panel pad"><div class="flex"><h2>Hinweise</h2><span class="right flex"><button type="button" id="hwOld">Auch bestätigte zeigen</button><button type="button" id="hwAll">Alle bestätigen</button></span></div>
+    <p class="caption">Jeder Hinweis stammt aus einer eurer Regeln und bleibt 90 Tage stehen. Bestätigen kann ihn jeder, der angemeldet ist.</p><p id="hwState" role="status"></p><div id="hwRows"></div>
+    <h3>Mitteilungen auf diesem Gerät</h3><label class="check"><input type="checkbox" id="hwBrowser"> Neue Hinweise aus euren Regeln</label>
+    <label class="check"><input type="checkbox" id="hwNews"> Neue wichtige Meldungen, auch ohne Regel</label><p class="caption">Sie kommen, solange Lagebild geöffnet und jemand angemeldet ist.</p></article>
+  <article class="panel pad"><h2>Regeln</h2><p class="caption">Gemeldet wird nur Neues. Trifft eine Regel in einem Durchlauf mehr als zehn Sachverhalte, fasst Lagebild den Rest zusammen.</p><div id="hwAdmin"><div class="suggestions" id="hwTemplates"></div></div><div id="hwRules"></div></article>
+  <article class="panel pad" id="hwChannels" hidden><h2>Kanäle nach außen</h2><p class="caption">Alle Kanäle sind aus, bis du sie einrichtest. Ohne die Freigabe „Einzelheiten mitsenden“ gehen nur Anzahl und Stufe hinaus, keine Namen von Produkten, Lieferanten oder Systemen.</p>
+    <form id="hwForm"><div class="aiForm">
+      <div class="checks"><label class="check"><input type="checkbox" id="hwFull"> Einzelheiten mitsenden</label><label class="check"><input type="checkbox" id="hwQuiet"> Ruhezeit einhalten</label><label class="check"><input type="checkbox" id="hwAlarm"> Alarme auch in der Ruhezeit senden</label></div>
+      <label>Ruhezeit von<input type="time" id="hwFrom" required></label><label>Ruhezeit bis<input type="time" id="hwTo" required></label><label>Zeitzone<select id="hwZone"></select></label><label>Tägliche Zusammenfassung um<input type="time" id="hwDigest" required></label><label>Höchstens Nachrichten je Kanal und Stunde<input type="number" id="hwMax" min="1" max="200" required></label></div>
+      <h3>E-Mail</h3><div class="aiForm"><div class="checks"><label class="check"><input type="checkbox" id="mOn"> E-Mail einschalten</label></div>
+      <label>Mailserver<input id="mHost" maxlength="200" autocomplete="off" spellcheck="false" placeholder="smtp.firma.example"></label><label>Port<input type="number" id="mPort" min="1" max="65535" required></label><label>Verschlüsselung<select id="mSafe"><option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="keine">Keine, nur im eigenen Netz</option></select></label>
+      <label>Benutzername<input id="mName" maxlength="200" autocomplete="off" spellcheck="false"></label><label>Passwort<input id="mPass" type="password" maxlength="500" autocomplete="new-password"></label><label>Absender<input id="mFrom" maxlength="200" autocomplete="off" placeholder="lagebild@firma.example"></label><label>Empfänger, durch Komma getrennt<input id="mTo" maxlength="1000" autocomplete="off" placeholder="team@firma.example"></label></div>
+      <div class="flex"><button type="button" data-test="email">E-Mail testen</button><button type="button" data-forget="email">E-Mail löschen</button></div>
+      <h3>Microsoft Teams</h3><div class="aiForm"><div class="checks"><label class="check"><input type="checkbox" id="teamsOn"> Teams einschalten</label></div><label class="wide">Webhook-Adresse aus dem Teams-Workflow<input id="teamsUrl" type="password" maxlength="2000" autocomplete="off" spellcheck="false"></label></div>
+      <div class="flex"><button type="button" data-test="teams">Teams testen</button><button type="button" data-forget="teams">Teams löschen</button></div>
+      <h3>Webhook</h3><div class="aiForm"><div class="checks"><label class="check"><input type="checkbox" id="whOn"> Webhook einschalten</label></div><label class="wide">Adresse des Empfängers<input id="whUrl" type="password" maxlength="2000" autocomplete="off" spellcheck="false"></label><label>Geheimnis für die Signatur (optional)<input id="whKey" type="password" maxlength="200" autocomplete="new-password"></label></div>
+      <div class="flex"><button type="button" data-test="webhook">Webhook testen</button><button type="button" data-forget="webhook">Webhook löschen</button></div>
+      <p id="hwError" role="alert" class="errorText"></p><p id="hwDone" role="status"></p><div class="flex"><button type="submit" class="primary">Kanäle speichern</button></div></form></article>
+</section>
+
+<section class="page" id="page-massnahmen" hidden>
+  <div class="cards four" id="tkCards"></div>
+  <div class="tools"><input type="search" id="tkQ" maxlength="100" placeholder="Titel, Person, CVE …" aria-label="Suche">
+    <select id="tkState" aria-label="Status"><option value="aktiv">Alle aktiven</option><option value="">Jeder Status</option><option value="offen">Offen</option><option value="pruefung">In Prüfung</option><option value="arbeit">In Bearbeitung</option><option value="behoben">Behoben</option><option value="akzeptiert">Risiko akzeptiert</option><option value="nicht">Nicht betroffen</option></select>
+    <select id="tkPrio" aria-label="Priorität"><option value="">Jede Priorität</option><option value="kritisch">Kritisch</option><option value="hoch">Hoch</option><option value="mittel">Mittel</option><option value="gering">Gering</option></select>
+    <select id="tkDue" aria-label="Frist"><option value="">Jede Frist</option><option value="ueberfaellig">Überfällig</option><option value="bald">Bald fällig</option><option value="vorlage">Wiedervorlage</option></select>
+    <select id="tkWho" aria-label="Verantwortlich"><option value="">Alle Verantwortlichen</option></select><button type="button" class="primary" id="tkNew">+ Neue Maßnahme</button></div>
+  <article class="panel pad"><div id="tkRows"></div><footer class="flex"><span id="tkTotal"></span><button class="right" id="tkPrev" type="button">Zurück</button><button id="tkNext" type="button">Weiter</button></footer></article>
+</section>
+
+<section class="page" id="page-gruppen" hidden>
+  <article class="panel pad" id="grSearch"><p class="caption">Alle Gruppen, die im Archiv mit Vorfällen vorkommen. Beobachtete stehen vorn und lassen sich in Regeln für Hinweise nutzen.</p><label class="vendorSearch">Gruppe suchen<input type="search" id="grQ" maxlength="60" autocomplete="off"></label></article>
+  <p id="grInfo" role="status" class="caption"></p><div id="grBody"></div>
+</section>
+
+<section class="page" id="page-verlauf" hidden>
+  <article class="panel pad"><h2>Bedrohungsstufen</h2><p class="caption" id="veInfo"></p><div class="segments" id="veSpan" role="group" aria-label="Zeitraum"></div><div id="veChart"></div><div id="veProfiles"></div></article>
+  <article class="panel pad"><h2>Zwei Stichtage vergleichen</h2><form id="veForm" class="flex"><label>Erster Tag <input type="date" id="veA" required></label><label>Zweiter Tag <input type="date" id="veB" required></label><button type="submit">Vergleichen</button></form><p id="veError" class="errorText" role="alert"></p><div id="veCompare"></div></article>
+  <div class="columns"><article class="panel pad"><h2>Offene Risiken</h2><p class="caption" id="veFresh"></p><div id="veOpen"></div></article><article class="panel pad"><h2>Beendete Risiken</h2><p class="caption">„Behoben“ steht nur dort, wo die Daten es belegen.</p><div id="veGone"></div></article></div>
+</section>
+
 <section class="page" id="page-tenable" hidden>
   <div id="scanResults" hidden>
     <p class="caption" id="scanStand"></p>
@@ -289,6 +378,7 @@
       <div class="checks">
         <label class="check"><input type="checkbox" id="aiEnabled"> KI-Zusammenfassungen einschalten</label>
         <label class="check"><input type="checkbox" id="aiWatch"> Angaben aus meiner Watchlist mitsenden</label>
+        <label class="check"><input type="checkbox" id="aiPersonal"> Persönliches Morgenbriefing zusammenfassen, nur mit einem Modell im eigenen Netz</label>
       </div>
       <div class="flex"><button type="submit" class="primary">Speichern</button><button type="button" id="aiRun">Jetzt neu erzeugen</button><button type="button" id="aiForget">Schlüssel löschen</button></div>
     </form>
@@ -385,6 +475,7 @@
 </section>
 
 <dialog id="detail" aria-labelledby="detailTitle" closedby="any"><form method="dialog"><button autofocus>Schließen</button></form><div id="info"></div></dialog>
+<div id="boardMenu" role="menu" popover></div>
 <div id="tip" role="presentation" hidden></div>
 </body>
 </html>

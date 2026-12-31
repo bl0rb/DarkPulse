@@ -32,9 +32,9 @@ PRODUCT_NAMES = [('linux kernel', 'linux'), ('esxi', 'esx'), ('diskstation manag
 
 
 @lru_cache(maxsize=200000)
-def norm(value):
-    value = unicodedata.normalize('NFKD', re.sub('[™®©]', '', str(value or '').replace('ß', 'ss'))).encode('ascii', 'ignore').decode().lower()
-    return ' '.join(re.findall(r'[a-z0-9+#]+', value))
+def norm(value, lower=True):
+    value = unicodedata.normalize('NFKD', re.sub('[™®©]', '', str(value or '').replace('ß', 'ss'))).encode('ascii', 'ignore').decode()
+    return ' '.join(re.findall(r'[A-Za-z0-9+#]+', value.lower() if lower else value))
 
 
 @lru_cache(maxsize=200000)
@@ -117,6 +117,11 @@ def version(value):
     return tuple(int(p) for p in value.split('.')) if re.fullmatch(r'\d+(?:\.\d+)*', value) else None
 
 
+def checkable(product, value):
+    """Lässt sich ein Eintrag der Watchlist prüfen? Eine bloße Jahreszahl gehört zum Produktnamen."""
+    return bool(product) and version(value) is not None and not re.fullmatch(r'(?:19|20)\d\d', value)
+
+
 def _bound(value):
     """Grenze eines Bereichs. „7.4-rc1“ liegt direkt vor 7.4, für reine Zahlenversionen ist der Vergleich mit 7.4 exakt."""
     return version(re.sub(r'[-.~]?(?:rc|alpha|beta|preview|pre|dev)[-.]?\d*(?:\.\d+)*$', '', str(value or ''), flags=re.I))
@@ -144,7 +149,14 @@ def _less(mine, bound):
     return _trim(mine) < _trim(bound)
 
 
-def _expression(expression, mine):
+def _open_end(high, mine, fixed):
+    """„Bis 7.6“ kann die ganze Reihe 7.6.x meinen, für 7.6.3 bleibt das offen. fixed sind korrigierte Versionen: Nennt die Quelle eine für den eigenen Zweig und ist sie nicht neuer, war nur 7.6 selbst gemeint."""
+    size = len(high)
+    own = [f for f in fixed if f[:size] == high and any(f[size:]) and mine[:len(f) - 1] == f[:-1]]
+    return any(mine[size:]) and mine[:size] == high and not (own and all(_less(mine, f) is False for f in own))
+
+
+def _expression(expression, mine, fixed):
     """Ausdrücke wie „>= 1.0, < 2.0“. None bedeutet nicht auswertbar."""
     results = []
     for part in expression.split(','):
@@ -155,6 +167,9 @@ def _expression(expression, mine):
         if _trim(mine) == _trim(other):
             results.append('=' in found[1])
             continue
+        if found[1] == '<=' and _open_end(other, mine, fixed):
+            results.append(None)
+            continue
         less = _less(mine, other)
         results.append(None if less is None else found[1] != '=' and less == found[1].startswith('<'))
     return False if False in results else None if None in results else True
@@ -164,11 +179,11 @@ def _low(start):
     return () if start in ('', '0', '*', '-', 'unspecified', 'n/a') else _bound(start)
 
 
-def in_range(row, mine):
-    """Liegt die Version im Bereich? None, wenn die Quelle keine vergleichbare Angabe macht."""
+def in_range(row, mine, fixed):
+    """Liegt die Version im Bereich? None, wenn die Quelle keine vergleichbare Angabe macht. fixed siehe _open_end."""
     start, under, upto, state = row
     if re.search('[<>]', start):
-        return _expression(start, mine)
+        return _expression(start, mine, fixed)
     low = _low(start)
     if not under and not upto:
         if start == '*':
@@ -202,7 +217,7 @@ def in_range(row, mine):
             return None
         above = _less(mine, high)
         if above is False and upto and not under and not _prerelease(upto):
-            above = _trim(mine) == _trim(high)
+            above = _trim(mine) == _trim(high) or (None if _open_end(high, mine, fixed) else False)
     below = _less(mine, low) if low else False
     if above is False or below is True:
         return False
@@ -245,7 +260,10 @@ def check_version(data, value):
         return 'moeglich', 'Hinterlegte Version ist nicht vergleichbar'
     data = json.loads(data)
     rows = data['ranges']
-    hits = [(row, in_range(row, mine)) for row in rows]
+    repaired = [v for v in (_low(row[0]) if row[3] == 'unaffected' else _bound(row[1]) for row in rows) if v]
+    # Mit der eigenen Version als Korrektur gilt jede Grenze wörtlich. Ein offenes Ende von „nicht betroffen“ zählt nur, wenn alles Übrige als betroffen gilt.
+    hits = [(row, in_range(row, mine, repaired if row[3] == 'affected' or data['default'] == 'affected' else [mine])) for row in rows]
+    vague = [row for row, hit in hits if hit is None and row[3] == 'affected' and in_range(row, mine, [mine]) is False]
     fixed = [row for row in rows if row[3] == 'unaffected']
     start = lambda row: _trim(_low(row[0]) or ()) if not re.search('[<>]', row[0]) else ()
     clear = [start(row) for row, hit in hits if hit and row[3] == 'unaffected']
@@ -254,18 +272,20 @@ def check_version(data, value):
         return 'moeglich', 'Die Quelle macht widersprüchliche Angaben zu dieser Version'
     # Passen beide, gilt der später beginnende Bereich. Ein offenes „nicht betroffen ab 1.5.1“ hebt „betroffen ab 2.0“ nicht auf.
     if clear and (not hurt or max(clear) > max(hurt)):
+        if any(start(row) and start(row) >= max(clear) for row in vague):
+            return 'moeglich', 'Versionsangaben der Quelle fehlen, sind ungenau oder nicht vergleichbar'
         return 'nicht', 'Version {} gilt laut Datensatz als nicht betroffen'.format(value)
     for row, hit in sorted(hits, key=lambda x: not start(x[0])):  # Bereiche mit klarer Untergrenze zuerst
         if hit and row[3] == 'affected':
             branch = _branch(rows, mine) if not _low(row[0]) else True
             if branch:
                 return 'bestaetigt', 'Version {} liegt im betroffenen Bereich {}'.format(value, describe([row]))
-            if branch is None:
+            if branch is None or vague:
                 return 'moeglich', 'Mehrere Korrekturstände, der eigene Versionszweig ist nicht eindeutig'
             return 'nicht', 'Version {} enthält die Korrektur des eigenen Versionszweigs'.format(value)
     open_rows = [row for row, hit in hits if hit is None]
     past = [row for row in rows if row[3] == 'affected' and _upper(row) and _less(mine, _upper(row)) is False]
-    if data['default'] == 'affected' and past and not open_rows and all(row in past for row in rows if row[3] == 'affected'):
+    if data['default'] == 'affected' and past and all(row in vague for row in open_rows) and all(row in past for row in rows if row[3] == 'affected'):
         return 'moeglich', 'Neuer als alle genannten betroffenen Versionen, die Quelle bestätigt die Korrektur aber nicht'
     if data['default'] == 'affected' and fixed and all(row[3] == 'affected' for row in open_rows):
         return 'bestaetigt', 'Alle nicht ausgenommenen Versionen gelten als betroffen'
@@ -344,6 +364,23 @@ def vendor_hit(watch, vendor, product):
     return not known and any(has(n, parts[0]) for n in names)
 
 
+def extra_words(watch, product):
+    """Was ein gemeldetes Produkt mehr im Namen trägt als das eingetragene: „XE“ bei „IOS XE“. Leer, wenn beide dasselbe meinen."""
+    wanted, names = wanted_product(watch), vendor_names(watch['vendor'])
+    # „Adaptive Security Appliance (ASA) Software“ ist genau das Produkt „ASA“.
+    if any(norm_product(s) == wanted for s in re.findall(r'\(([^()]+)\)', product)):
+        return []
+    core = norm_product(product_core(product))  # „(ASA)“ hinter dem Namen macht kein anderes Produkt daraus.
+    return [t for t in (' ' + core + ' ').replace(' ' + wanted + ' ', ' ', 1).split()
+            if t not in NEUTRAL and not t.isdigit() and not re.fullmatch(r'\d\dh[12]', t) and not any(t in n.split() for n in names) and t not in wanted.split()]
+
+
+def same_product(watch, vendor, product, data):
+    """Meint die Angabe genau das eingetragene Produkt, kein verwandtes und keine andere Windows-Ausgabe?"""
+    hit = match_product(watch, vendor, product, data)
+    return bool(hit) and not hit[1].startswith('Betrifft eine andere Windows-Ausgabe') and not extra_words(watch, product)
+
+
 def match_product(watch, vendor, product, data):
     """Einen Watchlist-Eintrag mit einer strukturierten Produktangabe vergleichen. None heißt anderes Produkt."""
     if not vendor_hit(watch, vendor, product):
@@ -351,8 +388,6 @@ def match_product(watch, vendor, product, data):
     wanted, names = wanted_product(watch), vendor_names(watch['vendor'])
     if not wanted:
         return 'moeglich', 'Nur der Hersteller ist hinterlegt'
-    # „Adaptive Security Appliance (ASA) Software“ ist genau das Produkt „ASA“.
-    short = any(norm_product(s) == wanted for s in re.findall(r'\(([^()]+)\)', product))
     original, vendor, product = product, norm(vendor), norm_product(product)
     if not has_product(wanted, vendor + ' ' + product, names):
         return None
@@ -365,14 +400,11 @@ def match_product(watch, vendor, product, data):
             return None  # „Windows Server 2019“ ist ein anderes Produkt als „Windows Server 2022“.
         if years:
             return 'moeglich', 'Die Jahreszahl gehört zum Produktnamen, die Versionsnummer fehlt'
-    mine, build = version(value), re.search(r'"(10\.0\.\d{5})\.', data)
-    if wanted.startswith('windows') and build and mine and len(mine) > 2 and mine[:3] != version(build[1]) and mine[2] >= 10000:
-        return 'nicht', 'Betrifft eine andere Windows-Ausgabe (Build {})'.format(build[1])
+    mine, builds = version(value), list(dict.fromkeys(re.findall(r'"(10\.0\.\d{5})\.', data)))
+    if wanted.startswith('windows') and builds and mine and len(mine) > 2 and mine[:3] not in map(version, builds) and mine[2] >= 10000:
+        return 'nicht', 'Betrifft eine andere Windows-Ausgabe (Build {})'.format(', '.join(builds))
     state, reason = check_version(data, value)
-    core = norm_product(product_core(original))  # „(ASA)“ hinter dem Namen macht kein anderes Produkt daraus.
-    rest = [t for t in (' ' + core + ' ').replace(' ' + wanted + ' ', ' ', 1).split()
-            if t not in NEUTRAL and not t.isdigit() and not re.fullmatch(r'\d\dh[12]', t) and not any(t in n.split() for n in names) and t not in wanted.split()]
-    if state == 'bestaetigt' and rest and not short:
+    if state == 'bestaetigt' and extra_words(watch, original):
         return 'moeglich', 'Ähnliches Produkt „{}“ in betroffener Version'.format(product)
     return state, reason
 

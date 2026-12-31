@@ -55,6 +55,8 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(app.query({'days':'90'})['total'],2)
         app.prune()
         self.assertEqual(app.query({})['total'],2)
+        with app.datenbank.connect(app.DB) as db:
+            self.assertEqual([r[0] for r in db.execute('SELECT id FROM n ORDER BY id')],['2025-01-01','2025-01-30','2025-01-31'])
 
     def test_reports(self):
         raw = b"""<rss><channel><item><title>Reported cyberattack</title>

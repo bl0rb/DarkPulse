@@ -1,5 +1,62 @@
 # Änderungen
 
+## 2.6.0 (31.12.2026)
+
+Enthält auch die Versionen 2.1.0 bis 2.5.0, die nicht einzeln erschienen sind: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Angreifergruppen, Maßnahmen und Berichte.
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Der erste Abruf danach lädt die NVD-Daten der letzten 30 Tage einmal neu. Es gibt mehr mögliche Treffer als bisher, und die eigene Bedrohungsstufe kann sich gegenüber Vorabständen einmal verschieben.
+
+- **Drei Wege zum Start:** neben Docker jetzt auch ein [Helm-Chart](README.md#start-mit-helm) für Kubernetes und eine [macOS-App](README.md#start-als-macos-app) mit eigenem Fenster und Symbol in der Menüleiste, für Apple-Chips und Intel.
+- **Mitteilungen** bei neuen wichtigen Meldungen, auch ohne eigene Regel, in der macOS-App und im Browser. Läuft die Anmeldung ab, sagt eine letzte Mitteilung Bescheid.
+- **Schneller bei Änderungen:** Nach dem Speichern des Risikoprofils wird nur neu berechnet, was davon abhängt. Während eines Abrufs gilt der letzte fertige Stand.
+- **Übersichtliche Navigation:** vier Menüpunkte und drei Menüs statt einer langen Zeile.
+- **Sichern im Betrieb:** `python app.py sicherung ZIEL` schreibt eine vollständige, geprüfte und verschlüsselte Kopie der Datenbank, siehe [README](README.md#sichern).
+- **Störung im Vollbild:** Kommen keine neuen Daten an, steht oben der letzte Datenstand mit dem Grund.
+- **Länderliste** auf der Startseite immer neben der Weltkarte, auch mit der Tastatur bedienbar.
+- **Neue Dokumentation** zu [Dashboards](docs/DASHBOARD.md), [Bewertung](docs/BEWERTUNG.md) und [Technik](docs/TECHNIK.md).
+
+Nach einer Prüfung des ganzen Programms behoben:
+
+- **Quellen:** Ein beschädigtes Zeichen in einer Meldung legt keine Quelle mehr lahm. Schwachstellen, die zuerst über die CVE List kamen, erhalten ihre NVD-Bewertung. Dafür lädt der erste Abruf nach dem Update die NVD-Daten der letzten 30 Tage einmal neu. Wartezeiten der Anbieter gelten auch nach einem gescheiterten Abruf. Ein unlesbarer Eintrag hält die übrigen nicht mehr auf, hängende Einzelhinweise blockieren höchstens zehn Minuten, und eine nachgehende Uhr löscht nichts Neues.
+- **Watchlist:** Versionen wie „8.0 U3“ gelten als nicht prüfbar statt als „Kein Treffer“. Wer eine Version ergänzt, behält Kritikalität und Art. Nennt die NVD nur eine Vorabversion oder ein Update, ist die fertige Version ein möglicher, kein bestätigter Treffer. „Bis 7.6“ schließt 7.6.3 nicht mehr aus, auch das ist jetzt ein möglicher Treffer.
+- **Lieferanten:** „Mueller“ und „Müller“ gelten als derselbe Name. Tabellen enthalten alle Lieferanten. „keiner“ unter Ersatz zählt nicht mehr als Ersatz. Zugeordnete Firmen mit kurzem Namen erscheinen als Frage, wenn eine Schlagzeile sie nennt. Nach „Falsche Firma“ öffnet ein stärkerer Beleg einen neuen Fall. Gelöschte Lieferanten verschwinden auch aus dem Verlauf, und das Formular fragt nach, bevor ein Eintrag zu einer anderen Firma wird.
+- **Eigene Bedrohungsstufe:** Ein Vorfall zählt nur einmal, auch wenn ihn Berichte verschieden nennen. Veraltete oder leere Daten aus Tenable stehen als Lücke da und beenden kein Risiko mehr als „behoben“. Der Verlauf vergleicht alle Risiken, und das Archiv verliert nach 30 Tagen keine Angaben mehr. Bestätigte Treffer ohne CVSS-Wert zählen mit. Mehrere Sicherheitshinweise zu einem wichtigen Namen sind ein Risiko, ohne Mindestwert. „Nicht betroffen“ geht einem wichtigen Namen vor. Was nur Tenable kannte und nicht mehr meldet, heißt „Nicht mehr gemeldet“. Fehlen Daten von zu vielen Tagen, gibt es keinen Vergleich. Die Punkte gelten ab jetzt nach Fassung 2, ältere Tage sind gekennzeichnet.
+- **Mitteilungen im Browser:** Auch der allererste Hinweis meldet sich, mehrere Tabs melden nicht doppelt, und nach einer zurückgespielten Sicherung bleibt nichts stumm.
+- **Automatischer Abruf:** `LAGEBILD_INTERVAL=0` schaltet auch den ersten Abruf bei leerer Datenbank ab.
+- **Hinweise:** Die Ruhezeit gilt auch für neue Versuche. Für bestätigte Hinweise und auf ausgeschalteten Kanälen entfällt, was noch wartet. Lehnt der Mailserver einzelne Empfänger ab, steht das beim Hinweis.
+- **Oberfläche:** Ein Rechtsklick auf den Griff eines Widgets blockiert das Dashboard nicht mehr. Angefangene Eingaben überstehen eine Aktualisierung. Der Vergleich zur Vorwoche zählt nur volle Tage.
+- **Sicherheit:** Unter dem öffentlichen Namen nimmt der Server Änderungen nur über https an. Mitglieder sehen auch im PDF keine Fehlertexte von Tenable. Verschleiert geschriebene Rechnernamen gelten nicht mehr als eigenes Netz. Der Webserver begrenzt Verbindungen und Wartezeit.
+
+## 2.5.0 (mit 2.6.0 erschienen)
+
+- **Maßnahmen** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf. Ein akzeptiertes Risiko braucht eine Begründung.
+- **Sechs persönliche Briefings** aus den eigenen Daten, nach festen Regeln und ohne KI. Zusammenfassen darf sie nur ein Modell im eigenen Netz.
+- **Berichtsvorlagen** für Geschäftsführung, CISO, IT-Leitung, Informationssicherheit, DORA, NIS2, ISO 27001 und die eigene Branche, als PDF und JSON, dazu Tabellen für Excel.
+
+## 2.4.0 (mit 2.6.0 erschienen)
+
+- **Angreifergruppen:** Profil je Gruppe mit Aktivität, Branchen, Ländern, Belegstatus und eigener Relevanz. Gruppen lassen sich beobachten.
+- **Verlauf:** eigene und weltweite Stufe je Tag, Dauer offener Risiken, Vergleich zweier Stichtage. „Behoben“ steht nur dort, wo die Daten es belegen.
+- **Abhängigkeiten:** wie stark ihr an einem Lieferanten hängt, Konzerne mit mehreren Lieferanten und auslaufende Verträge.
+
+## 2.3.0 (mit 2.6.0 erschienen)
+
+- **Persönliche Relevanz** von 0 bis 100 an jeder Schwachstelle, Meldung und jedem Vorfall, mit Begründung, Filter und Sortierung. CVSS und EPSS bleiben getrennt sichtbar.
+- **Wichtige Namen und Firmen:** frei eintragen, was euch besonders betrifft. Treffer steigen nach oben und tragen den Namen als Markierung.
+- **„Was betrifft uns wirklich?“** fasst die wichtigsten eigenen Risiken mit Maßnahme und Quellen zusammen.
+- **Branchenradar** für 7 bis 365 Tage, soweit Daten vorliegen.
+- **Hinweise** nach eigenen Regeln mit UND und ODER, Ruhezeit und Eskalation, auf Wunsch per Browser, E-Mail, Teams oder Webhook.
+
+## 2.2.0 (mit 2.6.0 erschienen)
+
+- **Risikoprofil** mit Gewichten für Branchen, Länder, Angriffsarten und eigene Technik, dazu zehn Vorlagen, die sich vor dem Übernehmen ansehen lassen.
+- **Eigene Bedrohungsstufe** neben der weltweiten, mit offengelegter Berechnung, Veränderung und Datenlücken.
+
+## 2.1.0 (mit 2.6.0 erschienen)
+
+- **Eigene Dashboards:** Widgets verschieben, vergrößern und einstellen, mit Maus, Finger oder Tastatur. Die bisherige Startseite ist die Standardvorlage.
+- **Neun Vorlagen** von Executive bis Wallboard, Export und Import, Vollbild mit automatischem Wechsel.
+
 ## 2.0.1 (30.12.2026)
 
 - **Wichtige Meldungen auf der Startseite:** die zehn neuesten Vorfälle mit hoher Wichtigkeit, bewertet nach betroffenem Bereich (etwa Krankenhäuser, Verkehr, Wirtschaft), Folge, Zahl der Betroffenen, Nähe und Belegen.

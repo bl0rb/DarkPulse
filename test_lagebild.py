@@ -8,6 +8,8 @@ import io
 import json
 import os
 import re
+import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -17,6 +19,7 @@ import time
 import unittest
 import zipfile
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,9 +35,12 @@ import lieferanten
 import ki
 import konto
 import pdf
+import profil
+import regeln
 import sources
 import sprache
 import suche
+import tafeln
 import tenable
 import wichtig
 
@@ -86,6 +92,72 @@ class Base(unittest.TestCase):
         return dict(cvssMetricV31=[dict(type='Primary', cvssData=dict(baseScore=value))])
 
 
+# So viel Browser, wie die Skripte der Seite brauchen. $(id) legt fehlende Elemente an, Zeitgeber sammelt „timers“, ohne sie auszulösen,
+# und jede Anfrage beantwortet „answer(pfad, optionen)“ mit {status, data}. Ohne Antwort bleibt sie offen.
+BROWSER = r"""
+const parts=/^[a-z][a-z0-9]*|\.([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]|:not\(([^)]*)\)/gi,camel=k=>k.slice(5).replace(/-(.)/g,(_,c)=>c.toUpperCase())
+class Element{
+ constructor(tag){Object.assign(this,{tagName:tag.toUpperCase(),childNodes:[],attrs:{},dataset:{},parentNode:null,hidden:false,clientWidth:900,options:[],style:{setProperty(){}}})
+  const names=()=>(this.attrs.class||'').split(' ').filter(Boolean),set=list=>{this.attrs.class=list.join(' ')}
+  this.classList={contains:n=>names().includes(n),add:n=>set([...new Set([...names(),n])]),remove:n=>set(names().filter(x=>x!==n)),toggle:(n,on=!names().includes(n))=>this.classList[on?'add':'remove'](n)}}
+ get children(){return this.childNodes.filter(n=>n instanceof Element)}
+ get childElementCount(){return this.children.length}
+ get firstElementChild(){return this.children[0]||null}
+ get isConnected(){return this===document.body||!!this.fixed||!!this.parentNode?.isConnected}
+ get textContent(){return this.childNodes.map(n=>n instanceof Element?n.textContent:n.data).join('')}
+ set textContent(v){this.replaceChildren(String(v))}
+ get defaultValue(){return this.attrs.value??''}
+ get value(){return this.typed??this.defaultValue}
+ set value(v){this.typed=String(v)}
+ append(...list){for(const n of list)this.insertBefore(n,null)}
+ prepend(n){this.insertBefore(n,this.childNodes[0]||null)}
+ insertBefore(n,next){if(n instanceof Element)n.remove();else if(typeof n!=='object')n={data:String(n)};this.childNodes.splice(next?this.childNodes.indexOf(next):this.childNodes.length,0,n);n.parentNode=this}
+ replaceChildren(...list){for(const n of this.childNodes)n.parentNode=null;this.childNodes=[];this.append(...list)}
+ remove(){const p=this.parentNode;if(p){p.childNodes=p.childNodes.filter(n=>n!==this);this.parentNode=null}}
+ contains(n){for(;n;n=n.parentNode)if(n===this)return true;return false}
+ setAttribute(k,v){this.attrs[k]=String(v)}
+ getAttribute(k){return this.attrs[k]??null}
+ removeAttribute(k){delete this.attrs[k]}
+ matches(all){return all.split(',').some(one=>{const found=[...one.trim().matchAll(parts)]
+  return found.map(f=>f[0]).join('')===one.trim()&&found.every(([text,name,key,want,not])=>name?this.classList.contains(name):key?(v=>v!=null&&(want===undefined||v===want))(key.startsWith('data-')?this.dataset[camel(key)]:this.attrs[key]):not?!this.matches(not):this.tagName===text.toUpperCase())})}
+ closest(s){for(let n=this;n;n=n.parentNode)if(n.matches(s))return n;return null}
+ querySelectorAll(s){return this.children.flatMap(c=>[...(c.matches(s)?[c]:[]),...c.querySelectorAll(s)])}
+ querySelector(s){return this.querySelectorAll(s)[0]||null}
+ focus(){document.activeElement=this;this.onfocus?.()}
+ addEventListener(){}
+ setPointerCapture(){}
+ getBoundingClientRect(){return {left:0,top:0,right:0,bottom:0,width:0,height:0}}
+ showModal(){this.open=true}
+ close(){this.open=false;dSeq++}
+}
+const ids={},stock={},timers=new Map(),define=(name,value)=>Object.defineProperty(globalThis,name,{value,configurable:true,writable:true})
+let timerCount=0,answer=()=>new Promise(()=>{})
+define('document',{body:new Element('body'),documentElement:new Element('html'),activeElement:null,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t),createTextNode:t=>({data:String(t)}),addEventListener(){},querySelector:()=>new Element('div'),querySelectorAll:()=>[],
+ getElementById:id=>ids[id]??=Object.assign(new Element('div'),{fixed:true,id})})
+define('localStorage',{getItem:k=>stock[k]??null,setItem:(k,v)=>{stock[k]=String(v)}});define('sessionStorage',localStorage);stock.sprache='de'
+define('location',{hash:'',reload(){},replace(){}});define('CSS',{escape:t=>t});define('HTMLDialogElement',class{closedBy=''})
+define('Option',class extends Element{constructor(text,value){super('option');this.append(text);this.value=value}})
+define('matchMedia',()=>({matches:true}));define('IntersectionObserver',class{observe(){}});define('getComputedStyle',()=>({fontSize:'14px',columnGap:'10px',gridAutoRows:'20px'}))
+define('addEventListener',()=>{});define('removeEventListener',()=>{});define('innerWidth',1200);define('innerHeight',800);define('scrollY',0);define('requestAnimationFrame',()=>0);define('cancelAnimationFrame',()=>{})
+define('setTimeout',(run,ms)=>{timers.set(++timerCount,{run,ms});return timerCount});define('clearTimeout',id=>timers.delete(id));define('setInterval',()=>0);define('clearInterval',()=>{})
+define('fetch',async(path,options)=>{const {status=200,data={}}=await answer(path,options);return {ok:status<400,status,json:async()=>data}})
+const rest=()=>new Promise(done=>setImmediate(done)) // Bis alles erledigt ist, was schon beantwortet wurde
+"""
+
+
+def browser(script, **env):
+    """Führt script mit den echten Skripten der Seite aus und liefert, was es an show() übergibt. Ohne node wird der Test übersprungen."""
+    if not shutil.which('node'):
+        raise unittest.SkipTest('node fehlt')
+    files = [(app.ROOT / name).read_text(encoding='utf-8') for name in ('sprache.js', 'theme.js', 'symbole.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js', 'app.js')]
+    # Der eigene Block hält Namen im Test und in den Skripten auseinander.
+    code = '\n'.join(['(async()=>{', BROWSER, *files, 'const show=v=>{require("fs").writeSync(1,JSON.stringify(v));process.exit()}', '{', script, '}})()'])
+    done = subprocess.run(['node', '-'], input=code, capture_output=True, encoding='utf-8', env=dict(os.environ, **env))
+    if done.returncode or not done.stdout:
+        raise AssertionError(done.stderr[-3000:] or 'show() wurde nicht erreicht')
+    return json.loads(done.stdout)
+
+
 def span(start, end):
     return dict(version=start, lessThan=end, status='affected', versionType='custom')
 
@@ -113,6 +185,40 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(self.check('5.1', ['5.0', '', '*', 'unaffected'], default='affected'), 'nicht')
         self.assertEqual(self.check('1.5', ['>= 1.0, < 2.0', '', '', 'affected']), 'bestaetigt')
         self.assertEqual(self.check('2.0', ['>= 1.0, < 2.0', '', '', 'affected']), 'nicht')
+
+    def test_inclusive_end_may_mean_the_whole_branch(self):
+        """„Bis 7.6“ meint oft die ganze Reihe 7.6.x. 7.6.3 gilt deshalb nicht als ausgeschlossen."""
+        row = ['7.4', '', '7.6', 'affected']
+        for default in ('unaffected', 'unknown', 'affected'):
+            for value, expected in (('7.6.3', 'moeglich'), ('7.6.0.1', 'moeglich'), ('7.6', 'bestaetigt'), ('7.6.0', 'bestaetigt'), ('7.5.9', 'bestaetigt')):
+                self.assertEqual(self.check(value, row, default=default), expected, (default, value))
+        for value in ('7.7', '7.60', '8.0.1'):
+            self.assertEqual([self.check(value, row, default=d) for d in ('unaffected', 'unknown')], ['nicht'] * 2, value)
+        self.assertEqual([self.check(v, ['0', '', '12', 'affected']) for v in ('12.1.3', '12.0.0', '13')], ['moeglich', 'bestaetigt', 'nicht'])
+        for expression, value, expected in (('<= 12', '12.1.3', 'moeglich'), ('<= 12', '12.0', 'bestaetigt'), ('<= 12', '13.1', 'nicht'), ('> 1.0, <= 5.4', '5.4.2', 'moeglich'), ('> 1.0, <= 5.4', '5.5', 'nicht'),
+                                            ('< 7.6', '7.6.3', 'nicht'), ('>= 7.4, < 7.6', '7.6.3', 'nicht')):
+            self.assertEqual(self.check(value, [expression, '', '', 'affected']), expected, (expression, value))
+        self.assertEqual(self.check('7.6.3', ['7.4', '7.6', '', 'affected']), 'nicht', 'Eine ausschließende Grenze bleibt genau')
+        self.assertEqual(self.check('7.6.3', ['7.4', '', '7.6.0', 'affected']), 'nicht', 'Genauso genau angegeben')
+
+    def test_inclusive_end_with_other_rows(self):
+        """Nennt der Datensatz eine Korrektur im selben Zweig, war mit „bis 7.6“ nur 7.6 selbst gemeint."""
+        row = ['7.4', '', '7.6', 'affected']
+        for more, expected in ((['7.6.1', '', '*', 'unaffected'], 'nicht'), (['7.6.1', '', '', 'unaffected'], 'nicht'), (['7.0', '7.6.2', '', 'affected'], 'nicht'), (['7.6.5', '', '*', 'unaffected'], 'moeglich'),
+                               (['7.7', '', '*', 'unaffected'], 'moeglich'), (['7.0', '7.5.2', '', 'affected'], 'moeglich'), (['7.6.0', '', '7.6.0', 'unaffected'], 'moeglich')):
+            for default in ('unaffected', 'unknown'):
+                self.assertEqual(self.check('7.6.3', row, more, default=default), expected, (more, default))
+        self.assertEqual(self.check('7.6.3', row, ['5.0', '', '*', 'unaffected']), 'moeglich', 'Der später beginnende Bereich gilt')
+        # Eine Korrektur schließt nur den eigenen Zweig. 12.4.1 ist älter als 12.4.3, auch wenn 12.0.5 kleiner ist.
+        for one, two in ((['12.0.5', '', '', 'unaffected'], ['12.4.3', '', '', 'unaffected']), (['12.0.5', '12.1', '', 'unaffected'], ['12.4.3', '12.5', '', 'unaffected'])):
+            for default in ('unaffected', 'unknown'):
+                self.assertEqual([self.check(v, ['0', '', '12', 'affected'], one, two, default=default) for v in ('12.4.1', '12.0.6', '12.4.4')], ['moeglich', 'nicht', 'nicht'], default)
+        self.assertEqual(self.check('7.6.3', row, ['5.0', '', '*', 'unaffected'], ['1.0', '9.0', '', 'affected']), 'moeglich')
+        self.assertEqual(self.check('7.6.3', row, ['0', '7.5', '', 'affected'], ['0', '8.1', '', 'affected']), 'moeglich', 'Auch nicht über die Korrektur eines anderen Zweigs')
+        self.assertEqual(self.check('7.6.3', row, ['7.7', '', '*', 'unaffected'], default='affected'), 'moeglich', 'Auch nicht bestätigt')
+        # „Nicht betroffen bis 7.6“ lässt nur dort etwas offen, wo sonst alles als betroffen gilt.
+        rows = [['7.0', '7.5', '', 'affected'], ['7.5', '', '7.6', 'unaffected']]
+        self.assertEqual([self.check('7.6.3', *rows, default=d) for d in ('unaffected', 'unknown', 'affected')], ['nicht', 'nicht', 'moeglich'])
 
     def test_cisco_notation(self):
         self.assertEqual(analysis.version('9.16(4)14'), (9, 16, 4, 14))
@@ -196,6 +302,12 @@ class RealRecordTest(unittest.TestCase):
         self.assertEqual(find('Microsoft Corporation', '10.0.26100.100', *releases), 'bestaetigt')
         self.assertEqual(find('Microsoft', '26100.99999', *releases), 'nicht')
 
+    def test_several_windows_builds_in_one_record(self):
+        data = json.dumps(dict(default='unaffected', ranges=[['10.0.22621.0', '10.0.22621.5000', '', 'affected'], ['10.0.22631.0', '10.0.22631.5000', '', 'affected']], complete=True))
+        find = lambda version: analysis.match_product(dict(vendor='Microsoft', product='Windows 11', version=version), 'Microsoft', 'Windows 11', data)
+        self.assertEqual([find(v)[0] for v in ('10.0.22621.4000', '10.0.22631.4000', '10.0.22631.5000')], ['bestaetigt', 'bestaetigt', 'nicht'])
+        self.assertEqual(find('10.0.26100.100'), ('nicht', 'Betrifft eine andere Windows-Ausgabe (Build 10.0.22621, 10.0.22631)'))
+
     def test_zero_in_wildcard(self):
         self.assertEqual(self.check('7.4.1', ['7.0.0', '', '7.0.*', 'affected'], default='unaffected'), 'nicht')
         rows = [['7.0.13', '', '7.0.*', 'unaffected'], ['7.1.5', '', '7.1.*', 'unaffected']]
@@ -213,6 +325,15 @@ class RealRecordTest(unittest.TestCase):
         data = sources.cpe([dict(nodes=[dict(cpeMatch=[match])])])[0][2]
         self.assertEqual(analysis.check_version(data, '1.0')[0], 'moeglich')
         self.assertEqual(analysis.check_version(data, '1.5')[0], 'bestaetigt')
+
+    def test_cpe_update_is_not_the_release(self):
+        """„16.0:beta1“ betrifft nur die Beta, nicht die fertige 16.0."""
+        def ranges(criteria):
+            return sources.cpe([dict(nodes=[dict(cpeMatch=[dict(vulnerable=True, criteria='cpe:2.3:a:x:y:' + criteria + ':*:*:*:*:*:*')])])])[0][2]
+        for criteria, value, expected, shown in (('16.0:beta1', '16.0', 'moeglich', '16.0 beta1'), ('22.4:r1', '22.4', 'moeglich', '22.4 r1'), ('2019:cumulative_update_13', '2019', 'moeglich', '2019 cumulative update 13'),
+                                                 ('-:sp1', '6.1', 'moeglich', '* sp1'), ('*:1', '1', 'moeglich', '* 1'), ('16.0:*', '16.0', 'bestaetigt', '16.0'), ('16.0:-', '16.0', 'bestaetigt', '16.0')):
+            data = ranges(criteria)
+            self.assertEqual((analysis.check_version(data, value)[0], analysis.describe(json.loads(data)['ranges'])), (expected, shown), criteria)
 
     def test_product_names(self):
         data = json.dumps(dict(default='unaffected', ranges=[['1.0', '2.0', '', 'affected']], complete=True))
@@ -277,6 +398,12 @@ class SourceTest(unittest.TestCase):
         with patch.object(sources, 'MAX_UNPACKED', 10), self.assertRaises(ValueError):
             sources.gunzip(gzip.compress(b'x' * 100))
 
+    def test_domain_with_umlaut(self):
+        for value in ('bäder-süd.de', 'https://www.Bäder-Süd.de/', 'xn--bder-sd-5wa5t.de'):
+            self.assertEqual(sources.domain(value), eigene.domain('bäder-süd.de'), value)
+        for value in ('Müller GmbH', 'Dr. Müller', 'ü' * 80 + '.de', 'a..b', ''):
+            self.assertEqual(sources.domain(value), '', value)
+
     def test_epss(self):
         rows = ''.join('CVE-2020-{},0.0006,9e-05\n'.format(n) for n in range(10000, 11001))
         raw = gzip.compress(('#model_version:v1,score_date:2026-12-28T12:00:19Z\ncve,epss,percentile\n' + rows).encode())
@@ -318,6 +445,16 @@ class SourceTest(unittest.TestCase):
         found, = sources.msrc(json.dumps(doc))
         self.assertEqual(found['actions'][0][1], 'KB500: Windows Server 2022 (Build 10.0.1)')
         self.assertEqual(found['flags'][0][0], 'zeroday')
+
+    def test_msrc_drops_half_characters(self):
+        doc = dict(Vulnerability=[dict(CVE='CVE-2026-1000', Notes=[dict(Type=8, Value='Microsoft')], Remediations=[dict(Type=2, Description=dict(Value='Hinweis \ud83d'), FixedBuild='10.0\ud83d')])])
+        self.assertEqual(sources.msrc(json.dumps(doc))[0]['actions'][0][1], 'Hinweis (Build 10.0)')
+
+    def test_half_characters_in_packages_and_cpe(self):
+        note = dict(ghsa_id='GHSA-1', cve_id='CVE-2026-1000', summary='x', html_url='https://github.com/advisories/GHSA-1', published_at='2026-01-01T00:00:00Z', updated_at='2026-01-01T00:00:00Z',
+                    vulnerabilities=[dict(package=dict(name='paket\ud83d', ecosystem='npm'), first_patched_version='1.2\ud83d')])
+        self.assertEqual(sources.github(json.dumps([note]))[0]['actions'][0][2], 'paket (npm): korrigiert ab 1.2')
+        self.assertEqual(sources.cpe([dict(nodes=[dict(cpeMatch=[dict(vulnerable=True, criteria='cpe:2.3:a:firma\ud83d:werk\ud83d:1.0:*:*:*:*:*:*:*')])])])[0][:2], ('Firma', 'werk'))
 
 
 class CompareTest(Base):
@@ -446,6 +583,31 @@ class CompareTest(Base):
         self.assertTrue(app.cooling('ransomware.live'))
         self.assertFalse(app.cooling('CISA'))
 
+    def test_provider_limit_counts_failures(self):
+        calls = []
+
+        def broken(name):
+            calls.append(name)
+            raise app.FetchError('HTTP 429', 429)
+
+        def run(*modes):
+            for auto in modes:
+                self.assertTrue(app.start_sync(auto))
+                with app.lock:
+                    pass
+        with patch.object(app, 'SOURCES', ['ransomware.live', 'Cisco']), patch.dict(app.HANDLERS, {n: lambda n=n: broken(n) for n in ('ransomware.live', 'Cisco')}), patch('builtins.print'):
+            run(True, True)
+            self.assertEqual(app.status['errors'], {'ransomware.live': 'HTTP 429', 'Cisco': 'HTTP 429'})
+            run(False, False)
+            self.assertEqual((calls.count('ransomware.live'), calls.count('Cisco')), (1, 4), 'Nur wer Abrufe begrenzt, bekommt auch nach einem Fehler Ruhe')
+            note = app.status['notes']['ransomware.live']
+            self.assertEqual(note, 'Letzter Abruf gescheitert, der Anbieter erlaubt höchstens einen Abruf in 30 Minuten')
+            self.assertNotEqual(sprache.english(note), note)
+            self.assertEqual(self.sql("SELECT ok,error FROM fetches WHERE source='ransomware.live'"), [(None, 'HTTP 429')])
+            self.sql("UPDATE fetches SET tried=?", app.now(-31))
+            run(True)
+            self.assertEqual(calls.count('ransomware.live'), 2, 'Danach wird wieder gefragt')
+
     def test_day_archives(self):
         def archive(*records):
             out = io.BytesIO()
@@ -475,6 +637,94 @@ class CompareTest(Base):
             calls.clear()
             app.delta()
             self.assertEqual(len(calls), 3, 'Nur der fehlende Tag wird nachgeholt')
+
+    def test_old_records_count_as_read(self):
+        record = lambda key, day: json.dumps(dict(cveMetadata=dict(cveId=key, state='PUBLISHED', datePublished=day), containers=dict(cna=dict(descriptions=[]))))
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            for n in range(5):
+                z.writestr('CVE-2020-100{}.json'.format(n), record('CVE-2020-100{}'.format(n), '2020-01-01'))
+            z.writestr('CVE-2025-1000.json', '{}')
+        found = app.read_archive(out.getvalue())
+        self.assertEqual((found, len(found.bad)), ([], 1), 'Lesbar, nur zu alt')
+
+    def test_broken_record_in_the_day_archive(self):
+        def archive(*records):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w') as z:
+                for key, extra in records:
+                    z.writestr(key + '.json', extra if isinstance(extra, str) else json.dumps(dict(
+                        cveMetadata=dict(dict(cveId=key, state='PUBLISHED', datePublished='2025-01-10T00:00:00Z'), **extra), containers=dict(cna=dict(descriptions=[dict(lang='en', value='x')])))))
+            return out.getvalue()
+        release = json.dumps(dict(published_at='x', assets=[dict(name='a_delta_CVEs_b', browser_download_url='https://github.com/CVEProject/cvelistV5/releases/download/x.zip')]))
+        good = [('CVE-2025-100' + str(i), {}) for i in range(3)]
+        archives = {'2025-01-28': archive(*good, ('CVE-2025-1008', '{"cveMetadata": {}}'), ('CVE-2025-1009', '{kaputt')), '2025-01-29': archive(*good)}
+
+        def fetch(url, *_, **__):
+            return release if url == app.RELEASE else next((raw for day, raw in archives.items() if day in url), archive())
+        self.nvd(dict(id='CVE-2025-1009'))
+        day = "SELECT value FROM meta WHERE key='cvelist_day'"
+        with patch.object(app, 'missing_days', return_value=['2025-01-27', '2025-01-28', '2025-01-29']), patch.object(app, 'fetch', fetch), patch('builtins.print'):
+            app.delta()
+            self.assertEqual(self.sql(day), [('2025-01-29',)], 'Der Tag gilt als gelesen')
+            self.assertEqual([r[0][-1] for r in self.sql('SELECT id FROM n ORDER BY id')], ['0', '1', '2', '9'], 'Unlesbares löscht nichts')
+            self.assertEqual(app.status['notes'], {'CVE List': '2 Einträge nicht lesbar'})
+            self.sql("UPDATE meta SET value='2025-01-27' WHERE key='cvelist_day'")
+            for broken in (archive(*good, *((k + '1', '{}') for k, _ in good)), archive(('CVE-2025-1000', '{}')), archive(*good)[:-30]):
+                archives['2025-01-29'] = broken
+                with self.assertRaises((ValueError, zipfile.BadZipFile)):
+                    app.delta()
+                self.assertEqual(self.sql(day), [('2025-01-27',)], 'Ein geändertes Format oder beschädigtes Archiv fällt weiter auf')
+
+    def cve_list(self, **cna):
+        """Ein Abruf der CVE List mit einem einzigen Datensatz."""
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            z.writestr('CVE-2025-1000.json', json.dumps(dict(cveMetadata=dict(cveId='CVE-2025-1000', state='PUBLISHED', datePublished='2025-01-10T00:00:00Z', dateUpdated='2025-01-10T12:00:00.000Z'),
+                                                             containers=dict(cna=dict(dict(descriptions=[dict(lang='en', value='Text')]), **cna)))))
+        release = json.dumps(dict(published_at='x', assets=[dict(name='a_delta_CVEs_b', browser_download_url='https://github.com/CVEProject/cvelistV5/releases/download/x.zip')]))
+        with patch.object(app, 'missing_days', return_value=[]), patch.object(app, 'fetch', side_effect=lambda url, *_: release if url == app.RELEASE else out.getvalue()):
+            app.delta()
+
+    def test_first_nvd_record_always_counts(self):
+        """Die CVE List führt eine eigene Uhr. Ihr Zeitstempel darf den Score der NVD nicht verdrängen."""
+        for seen in ('2025-01-10T11:00:00.000', '2025-01-10T12:00:00.000'):
+            self.sql('DELETE FROM n')
+            self.cve_list()
+            self.assertEqual(self.sql('SELECT score FROM n'), [(None,)])
+            self.nvd(dict(id='CVE-2025-1000', lastModified=seen, metrics=self.score(9.8), affected=self.product('Muster', 'Produkt', span('1.0', '2.0'))))
+            self.cve_list()
+            self.assertEqual(self.sql('SELECT score,modified FROM n'), [(9.8, seen)])
+            self.nvd(dict(id='CVE-2025-1000', lastModified='2025-01-10T10:00:00.000', metrics=self.score(5)))
+            self.assertEqual(self.sql('SELECT score FROM n'), [(9.8,)], 'Ein älterer Stand der NVD zählt weiter nicht')
+
+    def test_cves_from_before_the_update_catch_up(self):
+        self.nvd(dict(id='CVE-2025-1001', lastModified='2025-01-10T12:00:00.000'))
+        self.sql("INSERT INTO n VALUES('CVE-2025-1000','2025-01-10','2025-01-10T12:00:00.000Z',NULL,'x')")
+        self.sql("INSERT OR REPLACE INTO meta VALUES('nvd_complete','x')")
+        app.init()
+        self.assertEqual(self.sql("SELECT id,modified FROM n ORDER BY id"), [('CVE-2025-1000', ''), ('CVE-2025-1001', '2025-01-10T12:00:00.000')])
+        self.assertTrue(app.needs_backfill(), 'Der nächste Abruf holt das ganze Zeitfenster nach')
+        self.sql("INSERT OR REPLACE INTO meta VALUES('nvd_complete','x')")
+        app.init()
+        self.assertEqual(self.sql("SELECT value FROM meta WHERE key='nvd_complete'"), [('x',)], 'Nur einmal')
+
+    def test_half_characters_stop_no_source(self):
+        """Ein mitten im Emoji gekürzter Text ist gültiges JSON, ließe sich aber nicht speichern."""
+        texts = dict(descriptions=[dict(lang='en', value='abc \ud83d')])
+        product = self.product('Muster', 'Produkt', dict(version='1.0\ud83d', lessThan='2.0\ud83d', status='affected', changes=[dict(at='1.5\ud83d', status='unaffected')]))
+        stored = 'SELECT description,data FROM n JOIN affected ON cve=id'
+        self.cve_list(affected=product[0]['affectedData'], **texts)
+        first = self.sql(stored)
+        self.assertEqual((first[0][0], json.loads(first[0][1])['ranges']), ('abc ', [['1.0', '1.5', '', 'affected'], ['1.5', '2.0', '', 'unaffected']]))
+        self.sql('DELETE FROM n')
+        self.sql('DELETE FROM affected')
+        self.nvd(dict(id='CVE-2025-1000', affected=product, **texts))
+        self.assertEqual(self.sql(stored), first)
+        app.ingest('CISA', json.dumps(dict(vulnerabilities=[dict(dict.fromkeys(('vendorProject', 'product', 'vulnerabilityName', 'shortDescription', 'requiredAction', 'knownRansomwareCampaignUse'), 'x\ud83d'),
+                                                                 cveID='CVE-2025-1000', dateAdded='2025-01-20')], dateReleased='x', count=1)))
+        self.assertEqual(self.sql('SELECT product,title,summary,action FROM k'), [('x x', 'x', 'x', 'x')])
+        self.assertEqual(self.sql('SELECT product,title,action FROM catalog'), [('x x', 'x', 'x')])
 
     def test_missing_archive_does_not_block(self):
         empty = io.BytesIO()
@@ -540,6 +790,21 @@ class CompareTest(Base):
             app.ransomware_live()
         self.assertEqual(urls, ['2024/12', '2025/01'])
 
+    def test_missing_month_keeps_its_cases(self):
+        """Am Monatsanfang darf die Datei fehlen. Schon gespeicherte Fälle dieses Monats ersetzt dann nichts."""
+        missing = set()
+
+        def fetch(url, *_):
+            month = url[-7:].replace('/', '-')
+            if month in missing:
+                raise app.FetchError('HTTP 404', 404)
+            return json.dumps([dict(victim='Fall ' + month, group='g', discovered='2025-02-01T00:00:00Z', attackdate=month + '-01', url='https://www.ransomware.live/id/' + month)])
+        with patch.object(app, 'window', lambda: ('2025-01-04', '2025-02-02')), patch.object(app, 'fetch', fetch), patch.object(app.time, 'sleep'):
+            app.ransomware_live()
+            missing.add('2025-02')
+            app.ransomware_live()
+        self.assertEqual({r[0] for r in self.sql('SELECT period FROM claims')}, {'2024-12', '2025-01', '2025-02'})
+
     def test_reading_never_blocks_writing(self):
         self.nvd(dict(id='CVE-2025-1000'))
         done, errors = threading.Event(), []
@@ -583,6 +848,25 @@ class CompareTest(Base):
         with patch.object(app, 'window', lambda: ('2025-01-05', '2025-02-03')):
             app.prune()
             self.assertEqual(app.overview({})['changes']['total'], 0)
+
+    def test_slow_clock_deletes_nothing_recent(self):
+        """Ein Rechner ohne Uhr startet womöglich mit einem alten Datum. Was danach kommt, holt später kein Abruf nach."""
+        self.nvd(*(dict(id='CVE-2025-10{:02}'.format(day), published='2025-01-{:02}'.format(day), metrics=self.score(9.8)) for day in range(1, 31)))
+        app.store_advisories('Fortinet', [self.advisory('FG-1', '2025-01-28')])
+        app.reports('BleepingComputer', NewSourceTest.feed(self, ('Cyberattack on hospital', 'https://www.bleepingcomputer.com/1', 'Tue, 28 Jan 2025 09:00:00 GMT', '')))
+        app.store_claims('RansomLook', [dict(id='1', source='RansomLook', victim='Firma', domain='', grp='g', sector='', country='DEU', discovered='2025-01-28T00:00:00Z', url='', press='', period='')])
+        self.sql("INSERT INTO k VALUES('CVE-2025-1029','2025-01-29','P','T','S','A',0)")
+        self.sql("INSERT INTO breaches(id,title,added,accounts,data) VALUES('B','B','2025-01-28T00:00:00Z',5,'')")
+        tables = ('n', 'k', 'advisories', 'reports', 'report_meta', 'claims', 'breaches', 'links')
+        before = {t: self.sql('SELECT count(*) FROM ' + t) for t in tables}
+        with patch.object(app, 'window', lambda: ('2024-12-17', '2025-01-15')), patch.object(app, 'deliver_soon'):
+            app.evaluate()
+            for path in ('/overview', '/data', '/ransomware', '/history', '/risiken', '/radar', '/verlauf', '/briefings', '/hinweise', '/akteure'):
+                app.API[path]({})
+        self.assertEqual({t: self.sql('SELECT count(*) FROM ' + t) for t in tables}, before)
+        with patch.object(app, 'window', lambda: ('2025-01-20', '2025-02-18')):
+            app.prune()
+        self.assertEqual(self.sql('SELECT min(pub),count(*) FROM n'), [('2025-01-20', 11)], 'Altes verschwindet weiterhin')
 
     def test_backfill_pages(self):
         page = lambda key: json.dumps(dict(totalResults=2, vulnerabilities=[dict(cve=dict(
@@ -631,6 +915,19 @@ class WatchTest(Base):
         app.watch_add(dict(vendor='Cisco', product='', version=''))
         with self.assertRaises(ValueError):
             app.watch_add(dict(vendor='cisco', product='', version=''))
+
+    def test_version_keeps_the_rating(self):
+        app.watch_add(dict(vendor='Fortinet', product='FortiOS', version=''))
+        app.watch_add(dict(vendor='Cisco', product='ASA', version='9.16'))
+        number = self.sql("SELECT id FROM watch WHERE vendor='Fortinet'")[0][0]
+        app.watch_rate(dict(id=number, weight=100, category='Netzwerkkomponente'))
+        app.watch_add(dict(id=number, vendor='Fortinet', product='FortiOS', version='7.4.3'))
+        self.assertEqual(self.sql("SELECT id,product,version,weight,category FROM watch WHERE vendor='Fortinet'"), [(number, 'FortiOS', '7.4.3', 100, 'Netzwerkkomponente')])
+        self.assertEqual(self.ids(watch='confirmed'), {'CVE-2025-1000'}, 'Der Abgleich gilt sofort für die neue Version')
+        for bad in (dict(id=number, vendor='Cisco', product='ASA', version='9.16'), dict(id=99, vendor='A'), dict(id=True, vendor='A'), dict(id='1', vendor='A')):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                app.watch_add(bad)
+        self.assertEqual(self.sql('SELECT count(*) FROM watch'), [(2,)])
 
     def test_suggestions(self):
         block = (app.ROOT / 'app.js').read_text(encoding='utf-8').split('const SUGGEST={')[1].split('}\n')[0]
@@ -808,6 +1105,25 @@ class WatchTest(Base):
         self.assertEqual(self.ids(q='Fortinet FortiOS'), {'CVE-2025-1000', 'CVE-2025-1001'})
         self.assertEqual(self.ids(q='Besonderer'), {'CVE-2025-1002'})
         self.assertEqual(self.ids(vendor='Fortinet Inc.'), {'CVE-2025-1000', 'CVE-2025-1001'})
+
+    def test_search_takes_every_character_literally(self):
+        with app.database() as db:
+            db.executemany('INSERT INTO names VALUES(?,?)', [('CVE-2025-1000', 'log4j_core Fehler'), ('CVE-2025-1001', 'log4j-core Fehler'), ('CVE-2025-1002', 'Überlauf zu 100% möglich')])
+        app.store_advisories('Fortinet', [self.advisory('A-1', ids=()), self.advisory('A-2', ids=(), title='Überlauf im Dienst_1'), self.advisory('A-3', ids=(), title='100 Pakete im Dienst-1')])
+        for q, cves, notes in (('log4j_core', {'CVE-2025-1000'}, 0), ('100%', {'CVE-2025-1002'}, 0), ('dienst_1', set(), 1), ('überlauf', {'CVE-2025-1002'}, 1), ('ÜBERLAUF', {'CVE-2025-1002'}, 1),
+                               ('fortinet fortios', {'CVE-2025-1000', 'CVE-2025-1001'}, 0), ('a\\', set(), 0), ('', {'CVE-2025-1000', 'CVE-2025-1001', 'CVE-2025-1002'}, 3)):
+            self.assertEqual((self.ids(q=q), app.query(dict(q=q))['advisory_count']), (cves, notes), q)
+
+    def test_version_that_cannot_be_compared_is_a_gap(self):
+        for value, gaps in (('8.0 U3', 1), ('aktuell', 1), ('2022', 1), ('', 1), ('8.0.3', 0)):
+            app.watch_add(dict(vendor='Andere', product='Software', version=value))
+            app.changed()
+            with app.database() as db:
+                own = app.own_facts(db)
+            self.assertEqual((own['entries'], own['unversioned']), (1, gaps), value)
+            self.assertEqual(app.overview({})['watch'][0]['checkable'], not gaps, value)
+            self.assertEqual('Bei einigen Produkten fehlt eine prüfbare Version' in app.load_risks()['level']['missing'], bool(gaps), value)
+            app.watch_delete(dict(id=self.sql('SELECT id FROM watch')[0][0]))
 
     def test_cards_match_their_lists(self):
         with app.database() as db:
@@ -1117,6 +1433,21 @@ class SupplyTest(Base):
             self.claim(victim, country=country)
             self.assertEqual(len(app.supply({})['alerts']), hits, (victim, country))
 
+    def test_short_name_counts_in_every_country_of_its_awards(self):
+        self.supply(self.notice('1-2020', ['Amt'], ['Qxo GmbH'], day='2020-01-10', country='CHE'), *(self.notice('{}-2025'.format(i), ['Klinik'], ['Qxo GmbH'], helpers=['Qyo GmbH']) for i in range(2, 9)))
+        for victim, country, hits in (('Qxo', 'DEU', ['Qxo GmbH']), ('Qxo', 'CHE', ['Qxo GmbH']), ('Qxo', 'USA', []), ('Qxo', '', []), ('Qyo', 'DEU', ['Qyo GmbH']), ('Qyo', 'CHE', [])):
+            self.claim(victim, country=country)
+            self.assertEqual([a['name'] for a in app.supply({})['alerts']], hits, (victim, country))
+
+    def test_umlauts_written_out(self):
+        self.assertEqual(ketten.forms('MÜLLER Elektronik Gesellschaft mit beschränkter Haftung'), {'muller elektronik', 'mueller elektronik'})
+        self.assertEqual(ketten.forms('Mu\u0308ller Elektronik'), {'muller elektronik', 'mueller elektronik'}, 'Auch mit einzeln gespeichertem Umlautzeichen')
+        self.assertEqual((ketten.forms('Böhm GmbH'), ketten.forms('Neue Quelle AG')), ({'bohm'}, {'neue quelle'}))
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Müller Elektronik GmbH']), self.notice('2-2025', ['Klinik A'], ['Muller Technik GmbH']))
+        for victim, hits in (('Mueller Elektronik GmbH', ['Müller Elektronik GmbH']), ('Müller Elektronik', ['Müller Elektronik GmbH']), ('Mueller Technik', [])):
+            self.claim(victim)
+            self.assertEqual([a['name'] for a in app.supply({})['alerts']], hits, victim)
+
     def test_common_words_stay_apart(self):
         self.supply(self.notice('1-2025', ['Klinik A'], ['Software AG']), self.notice('2-2025', ['Szpital'], ['Software Sp. z o.o.'], country='POL'))
         self.assertEqual(len(app.supply({})['rows']), 2)
@@ -1131,6 +1462,14 @@ class SupplyTest(Base):
         found = app.supply({'sector': 'Gesundheitswesen'})
         self.assertEqual({n['title'].split()[0]: [x['name'] for x in n['names']] for n in found['news']}, {'Vodafone': ['Vodafone'], 'Microsoft': ['Microsoft'], 'Klinikum': []})
         self.assertEqual([(a['name'], a['alerts'][0]['status']) for a in found['alerts']], [('Vodafone', 'berichtet')], 'Wer warnt, ist nicht das Opfer')
+
+    def test_headline_reaches_supplier_and_buyer_of_one_name(self):
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke Nord GmbH']), self.notice('2-2025', ['Musterwerke Nord'], ['Andere GmbH']))
+        self.sql('INSERT INTO reports VALUES(?,?,?,?,?)', 'Musterwerke Nord bestätigt Cyberangriff', '2025-01-20', 'https://x.example', 'X', 'Angriff')
+        app.changed()
+        found = app.supply({})
+        self.assertEqual(sorted((a['part'], a['key'], len(a['alerts'])) for a in found['alerts']), [('firms', 'musterwerke nord', 1), ('houses', 'musterwerke nord', 1)])
+        self.assertEqual(app.supply({'part': 'houses', 'id': 'klinik a'})['rows'][0]['warned'], 'berichtet')
 
     def test_headline_victim(self):
         for title, name in (('IT-Dienstleister Adesso Opfer eines Cyberangriffs (Dezember 2026)', 'adesso'), ('Sicherheitsvorfall/Datenabfluss bei Plusnet (Dez. 2026)', 'plusnet'), ('Cyberangriff auf US-Anbieter ZeroTier (21.12.2026)', 'zerotier'),
@@ -1536,6 +1875,166 @@ class NewSourceTest(Base):
             self.assertEqual([e['url'] for e in read(self.feed(('Titel', link, when, '')))], [expected])
         self.assertEqual(sources.nhs(self.feed(('CC-1 - Titel', 'https://digital.nhs.uk.example/cc-1', when, ''))), [])
 
+    def test_cert_eu_feed_stays_on_its_host(self):
+        when, own = 'Fri, 10 Jan 2025 11:00:00 +0000', 'https://cert.europa.eu/publications/security-advisories/2025-001/'
+        for link in ('https://192.168.1.1/admin?x=', 'https://cert.europa.eu.example/2025-001/', 'https://cert.europa.eu@192.168.1.1/', 'https://cert.europa.eu:8443/2025-001/', own):
+            self.assertEqual([e['url'] for e in sources.cert_eu(self.feed(('2025-001: Titel', link, when, '')))], [own] if link == own else [], link)
+
+    READERS = ((sources.bsi, 'https://wid.cert-bund.de/portal/wid/securityadvisory?name=WID-SEC-2025-{:04}', 'Titel'), (sources.cert_eu, 'https://cert.europa.eu/{}', '2025-{:03}: Titel'),
+               (sources.cert_at, 'https://www.cert.at/de/warnungen/2025/1/{}', 'Titel'), (sources.aws, 'https://aws.amazon.com/security/security-bulletins/2025-{:03}-aws/', 'Titel'),
+               (sources.nhs, 'https://digital.nhs.uk/{}', 'CC-{} - Titel'), (sources.cert_fr, 'https://www.cert.cyber.gouv.fr/avis/CERTFR-2025-AVI-{:04}/', 'Titel'),
+               (sources.cert_vde, 'https://certvde.com/de/advisories/VDE-2025-{:03}/', 'Titel'), (sources.cisco, 'https://sec.cloudapps.cisco.com/{}', 'Titel'),
+               (sources.fortinet, 'https://fortiguard.fortinet.com/psirt/FG-IR-25-{:03}', 'Titel'))
+
+    def listing(self, link, title, *dates):
+        return self.feed(*((title.format(i), link.format(i), when, 'Text') for i, when in enumerate(dates, 1)))
+
+    def test_one_broken_entry_stops_no_feed(self):
+        good = 'Fri, 10 Jan 2025 11:00:00 +0000'
+        for read, link, title in self.READERS:
+            for broken in ('', 'gestern'):
+                found = read(self.listing(link, title, broken, good, good))
+                self.assertEqual((len(found), len(found.bad)), (2, 1), read.__name__)
+                for dates in ((broken,), (broken, good), (broken, broken, good)):
+                    with self.assertRaisesRegex(ValueError, 'nicht lesbar'):
+                        read(self.listing(link, title, *dates))
+        # Was Lagebild ohnehin übergeht, zählt nicht mit. Sonst verdeckte es ein geändertes Format.
+        with self.assertRaises(ValueError):
+            sources.bsi(self.listing('https://wid.cert-bund.de/{}', 'Anderes', *[good] * 9).replace('</channel>', '<item><link>https://wid.cert-bund.de/?name=WID-SEC-2025-0001</link></item></channel>'))
+
+    def test_broken_package_advisory(self):
+        note = lambda n, **extra: dict(dict(ghsa_id='GHSA-' + str(n), cve_id='CVE-2025-1000', summary='x', html_url='https://github.com/advisories/GHSA-1', published_at='2025-01-10T00:00:00Z', updated_at='2025-01-10T00:00:00Z'), **extra)
+        rows = [note(i) for i in range(98)] + [note(98, published_at='2025-01-09T00:00:00Z'), note(99, summary=None, updated_at=None, published_at=None)]
+        urls, pages = [], [rows, [note(100), None, note(101), dict(withdrawn_at='x')]]
+        with patch.object(app, 'fetch', side_effect=lambda url, *_, **__: urls.append(url) or json.dumps(pages[len(urls) - 1])), patch('builtins.print'):
+            app.github()
+        self.assertTrue(urls[1].endswith('..2025-01-09T00:00:00Z'), 'Weiter geht es ab dem letzten lesbaren Eintrag')
+        self.assertEqual(self.sql('SELECT count(*) FROM advisories'), [(101,)])
+        self.assertEqual(app.status['notes'], {'GitHub Advisories': '2 Einträge nicht lesbar'})
+        with self.assertRaises(ValueError):
+            sources.github(json.dumps([dict(id=1), dict(id=2)]))
+
+    def test_unreadable_entries_are_shown(self):
+        good, link = 'Fri, 10 Jan 2025 11:00:00 +0000', self.READERS[0][1]
+        raw = self.listing(link, 'Titel', good, good, good)
+        answers = [raw, *['{}'] * 3, self.listing(link, 'Titel', good, 'kaputt', good), '{"vulnerabilities": 1}']
+        with patch.object(app, 'fetch', side_effect=lambda *_, **__: answers.pop(0)), patch('builtins.print'):
+            app.bsi()
+            self.assertEqual(app.status['notes'], {})
+            self.sql("UPDATE advisories SET detail=0 WHERE id='WID-SEC-2025-0003'")
+            app.bsi()
+        self.assertEqual(self.sql('SELECT id FROM advisories ORDER BY id'), [('WID-SEC-2025-000{}'.format(i),) for i in (1, 2, 3)], 'Der übersprungene Hinweis bleibt gespeichert')
+        note = app.status['notes']['BSI / CERT-Bund']
+        self.assertEqual(note, '1 Eintrag nicht lesbar · 1 Hinweise noch ohne CVE-Zuordnung, werden beim nächsten Abruf nachgeladen')
+        self.assertEqual(sprache.english(note), '1 entry could not be read · 1 advisory not yet linked to CVEs, they will be loaded with the next update')
+        self.assertEqual(sprache.english('Zu viele Einträge nicht lesbar: 3 von 4'), 'Too many entries could not be read: 3 of 4')
+
+    def test_only_the_newest_daily_report_counts(self):
+        good, link = 'Fri, 10 Jan 2025 11:00:00 +0000', 'https://www.cert.at/de/tagesberichte/{}'
+        found = sources.cert_at_daily(self.listing(link, 'Bericht', good, 'kaputt', 'kaputt'))
+        self.assertEqual(([e['url'][-1] for e in found], found.bad), (['1'], []), 'Ältere Berichte braucht niemand')
+        found = sources.cert_at_daily(self.listing(link, 'Bericht', 'kaputt', 'kaputt', good))
+        self.assertEqual(([e['url'][-1] for e in found], len(found.bad)), (['3'], 2))
+        with self.assertRaisesRegex(ValueError, '2 von 2'):
+            sources.cert_at_daily(self.listing(link, 'Bericht', 'kaputt', 'kaputt'))
+
+    def test_broken_report(self):
+        item = lambda n, when='Fri, 10 Jan 2025 11:00:00 GMT', link='https://www.bleepingcomputer.com/{}': ('Cyberattack on hospital ' + str(n), link.format(n), when, '')
+        with patch('builtins.print'):
+            app.reports('BleepingComputer', self.feed(item(1), item(2), item(3)))
+            self.assertEqual(app.status['notes'], {})
+            app.reports('BleepingComputer', self.feed(item(1), item(2, ''), item(4), item(5, link='https://[x/'), item(6), item(7, link='https://example.org/')))
+        self.assertEqual(self.sql('SELECT title FROM reports ORDER BY title'), [('Cyberattack on hospital {}'.format(n),) for n in (1, 2, 3, 4, 6)])
+        self.assertEqual(app.status['notes'], {'BleepingComputer': '2 Einträge nicht lesbar'})
+        self.assertEqual(json.loads(self.sql("SELECT value FROM meta WHERE key='feed:BleepingComputer'")[0][0]), dict(read=6, kept=3))
+        google = [self.feed(*(('Cyberangriff auf Klinik ' + str(n), 'https://news.google.com/' + str(n), when, '') for n in range(k, k + 3))) for k, when in ((10, item(1)[2]), (20, 'kaputt'), (30, item(1)[2]))]
+        with self.assertRaisesRegex(ValueError, '3 von 3'):
+            app.reports(app.GERMAN, *google)
+        self.assertEqual(self.sql("SELECT count(*) FROM reports WHERE title LIKE '%Klinik%'"), [(0,)], 'Ein ganz unlesbarer Feed fällt auch neben zwei guten auf')
+
+    @contextmanager
+    def curl(self, answer=b'', code=22):
+        """Statt curl: sammelt die Aufrufe als {Adresse: Aufruf}."""
+        calls = {}
+
+        class Done:
+            def __init__(self, command, **_):
+                calls[command[-1]] = command
+                self.stdout, self.stderr, self.returncode = io.BytesIO(answer), io.BytesIO(b''), code
+            __enter__ = lambda self: self
+            __exit__ = kill = lambda self, *_: None
+        with patch.object(app.subprocess, 'Popen', Done):
+            yield calls
+
+    def test_limits_per_source(self):
+        """Feeds und einzelne Hinweise bleiben klein. Die großen Datenbestände brauchen mehr."""
+        option = lambda command, name: int(command[command.index(name) + 1])
+        self.sql("INSERT INTO meta VALUES('nvd_complete','x')")
+        self.sql("INSERT INTO fetches VALUES('modified',?,NULL,NULL,NULL)", app.now())
+        with self.curl() as calls, patch('builtins.print'):
+            self.assertTrue(app.start_sync())
+            with app.lock:
+                pass
+        found = {url: option(command, '--max-filesize') for url, command in calls.items()}
+        large = {url for url, most in found.items() if most == 75000000}
+        self.assertEqual(large, {app.KEV, app.NVD.format('modified'), app.RELEASE, app.EPSS, app.MSRC + 'updates', app.BREACHES, app.RANSOMLOOK, app.ketten.TED,
+                                 app.GITHUB.format('2025-01-01', '2025-01-30T23:59:59Z'), app.RANSOMWARE_LIVE.format(2024, 12)})
+        small = {app.BSI, app.CERT_EU, app.CERT_AT, app.CERT_FR[0], app.CERT_VDE, app.AWS, app.NHS, app.CISCO, app.FORTINET, *app.RSS.values()}
+        self.assertEqual({url: most for url, most in found.items() if url not in large}, dict.fromkeys(small, 10000000))
+        # Entpackt gilt dieselbe Grenze. curl selbst zählt nur, was übertragen wird.
+        with self.curl(b'x' * 10000001, 0):
+            with self.assertRaisesRegex(app.FetchError, 'Antwort zu groß bei x.example'):
+                app.document('https://x.example/')
+            self.assertEqual(len(app.fetch('https://x.example/')), 10000001)
+        for left, expected in ((500, 120), (30.5, 30), (-5, 1)):
+            with self.curl(b'', 0) as calls:
+                app.document('https://x.example/', time.monotonic() + left + .4)
+            self.assertEqual(option(calls['https://x.example/'], '--max-time'), expected)
+
+    def test_hanging_documents_leave_time_for_other_sources(self):
+        link, when = self.READERS[0][1], 'Fri, 10 Jan 2025 11:00:00 +0000'
+        raw, order, hang = self.listing(link, 'CVE-2025-1000', *[when] * 40), [], True
+
+        def fetch(url, *_, **__):
+            if url == app.BSI:
+                return raw
+            order.append('WID-SEC-2025-' + url[-9:-5])
+            if hang:
+                time.sleep(.2)
+                raise app.FetchError('Zeitüberschreitung')
+            return '{}'
+        note = lambda n: {'BSI / CERT-Bund': str(n) + ' Hinweise noch ohne CVE-Zuordnung, werden beim nächsten Abruf nachgeladen'}
+        with patch.object(app, 'fetch', fetch), patch('builtins.print'), patch.object(app, 'postponed', {}):
+            with patch.object(app, 'DETAIL_TIME', .3):
+                started = time.monotonic()
+                app.bsi()
+                self.assertLess(time.monotonic() - started, 1)
+            first = set(order)
+            self.assertLess(len(first), 40)
+            self.assertEqual((self.sql('SELECT count(*),sum(detail) FROM advisories'), app.status['notes']), ([(40, 0)], note(40)), 'Offenes wird wie bisher gemeldet')
+            order.clear()
+            app.status['notes'].clear()
+            hang = False
+            with patch.object(app, 'ThreadPoolExecutor', lambda _, pool=app.ThreadPoolExecutor: pool(1)):  # Mit mehreren Threads ist die Reihenfolge Zufall.
+                app.bsi()
+            self.assertEqual((len(order), app.status['notes']), (40, {}))
+            self.assertFalse(first & set(order[:40 - len(first)]), 'Zuerst, wofür zuletzt keine Zeit blieb')
+        self.assertEqual(self.sql('SELECT sum(detail) FROM advisories'), [(40,)])
+
+    def test_no_time_left_keeps_known_details(self):
+        raw = self.listing('https://www.cert.cyber.gouv.fr/alerte/CERTFR-2025-ALE-{:03}/', 'Titel', 'Fri, 10 Jan 2025 11:00:00 +0000')
+        page = json.dumps(dict(cves=[dict(name='CVE-2025-1000')], affected_systems=[dict(product=dict(name='Tor'))]))
+        rows = 'SELECT summary,detail,(SELECT count(*) FROM links) FROM advisories'
+        with patch.object(app, 'fetch', side_effect=lambda url, *_, **__: raw if 'feed' in url else page), patch('builtins.print'), patch.object(app, 'postponed', {}):
+            app.cert_fr()
+            before = self.sql(rows)
+            self.assertEqual(before, [('Betroffen: Tor', 1, 1)])
+            self.sql("DELETE FROM meta WHERE key='certfr_full'")
+            with patch.object(app, 'DETAIL_TIME', 0):
+                app.cert_fr()
+            self.assertEqual((self.sql(rows), app.status['notes']), (before, {}))
+            self.assertEqual(self.sql("SELECT * FROM meta WHERE key='certfr_full'"), [], 'Der volle Durchgang wird nachgeholt')
+
     def test_broken_text_stays_fast(self):
         started = time.process_time()
         for part in ('<p>', '<script ', '<a', '</script '):
@@ -1609,6 +2108,15 @@ class AiTest(Base):
                 ki.update(saved, dict(self.GOOD, **change))
         for url in ('http://localhost:11434/v1', 'http://host.docker.internal:1234/v1', 'http://192.168.1.5/v1', 'http://ollama:11434/v1', 'http://[::1]:80/v1'):
             self.assertEqual(ki.check_url(url + '/'), url)
+
+    def test_encoded_host_is_not_local(self):
+        """curl löst %2e auf. Ohne sichtbaren Punkt sähe der Name sonst nach dem eigenen Netz aus."""
+        for host in ('ai%2eexample%2ecom', '8%2e8%2e8%2e8'):
+            self.assertFalse(ki.is_local(host), host)
+            for scheme in ('http', 'https'):
+                with self.subTest(host), self.assertRaisesRegex(ValueError, 'ungültige Zeichen'):
+                    ki.update(ki.DEFAULTS, dict(self.GOOD, url=scheme + '://' + host + '/v1', personal=True))
+        self.assertEqual(ki.check_url('http://mein_server-1:80/a%2eb'), 'http://mein_server-1:80/a%2eb')
 
     def test_file(self):
         self.assertEqual(ki.load(app.DB), ki.DEFAULTS)
@@ -1768,6 +2276,36 @@ class TenableTest(Base):
                 tenable.answer(code, raw, ('geheim-123', ''))
             self.assertNotIn('geheim', str(caught.exception))
 
+    def test_dripping_answer_ends_in_time(self):
+        body, clock, step = json.dumps(dict(response='x' * 3000, error_code=0)).encode(), [0], [0]
+
+        class Drip(io.RawIOBase):
+            def __init__(self, data):
+                self.data = io.BytesIO(data)
+
+            def readable(self):
+                return True
+
+            def readinto(self, target):
+                clock[0] += step[0]
+                return self.data.readinto(memoryview(target)[:1 if step[0] else 500])
+
+        def ask(head, data):
+            response = http.client.HTTPResponse(unittest.mock.Mock(makefile=lambda mode: io.BufferedReader(Drip(b'HTTP/1.1 200 OK\r\n' + head + b'\r\n' + data))))
+            response.begin()
+            clock[0] = 0
+            with patch.object(tenable, 'Connection', return_value=unittest.mock.Mock(getresponse=lambda: response)), patch.object(tenable.time, 'monotonic', lambda: clock[0]):
+                return tenable.request(dict(tenable.DEFAULTS, **self.GOOD), 'currentUser')
+
+        for head, data in ((b'Content-Length: %d\r\n' % len(body), body), (b'Transfer-Encoding: chunked\r\n', b'%x\r\n%s\r\n5\r\n%s\r\n0\r\n\r\n' % (len(body) - 5, body[:-5], body[-5:])), (b'', body)):
+            with self.subTest(head):
+                step[0] = 0
+                self.assertEqual(ask(head, data), 'x' * 3000)
+                step[0] = 10
+                with self.assertRaisesRegex(tenable.TenableError, 'Zeitüberschreitung'):
+                    ask(head, data)
+                self.assertLess(clock[0], 400, 'Die Grenze gilt während der Antwort, nicht erst an ihrem Ende')
+
     def test_who_is_affected(self):
         self.nvd(dict(id='CVE-2025-1000', metrics=self.score(9.8)), dict(id='CVE-2025-1001', metrics=self.score(7.5)), dict(id='CVE-2025-1002', metrics=self.score(4)))
         with app.database() as db:
@@ -1898,6 +2436,24 @@ class TenableTest(Base):
         start = dt.datetime.now()
         self.assertEqual((app.scan_systems({})['total'], app.scan_systems({'q': 'CVE-2025-10001'})['rows'][0]['total']), (3000, 1400))
         self.assertLess((dt.datetime.now() - start).total_seconds(), 5)
+
+    def test_incomplete_scan_fixes_nothing(self):
+        """Eine leere oder gekürzte Liste belegt keine Behebung."""
+        def log(*keys):
+            with app.database() as db:
+                app.log_risks(db, dict(level=dict(score=50), own=[dict(key=k, title=k, kind='cve', score=70, cve=k[4:]) for k in keys]))
+            return self.sql('SELECT reason FROM risk_log')
+        rows = self.row('CVE-2025-1000'), self.row('CVE-2021-44228', '10.0.0.2', 'srv2')
+        self.connect(*rows)
+        log('cve CVE-2021-44228')
+        self.connect()
+        self.assertEqual(log(), [(None,)], 'leer')
+        with patch.object(tenable, 'PAGE', 1), patch.object(tenable, 'MAX_PAGES', 1):
+            self.connect(*rows)
+        self.assertIn('Nur die ersten 1 von 2', self.sql("SELECT value FROM meta WHERE key='scan_note'")[0][0])
+        self.assertEqual(log(), [(None,)], 'gekürzt')
+        self.connect(rows[0])
+        self.assertEqual(log(), [('nicht mehr gemeldet',)], 'Auch ein akzeptiertes Risiko fehlt in der Liste')
 
     def test_new_urgent_cve_triggers_update(self):
         self.connect(self.row('CVE-2025-1005'))
@@ -2135,6 +2691,45 @@ class OwnTest(Base):
         app.own_delete(dict(id=number), self.USER)
         self.assertEqual([self.sql('SELECT count(*) FROM ' + t) for t in ('suppliers', 'supplier_links', 'supplier_cases', 'supplier_proofs')], [[(0,)]] * 4)
 
+    def test_another_company_in_the_form_needs_a_yes(self):
+        """Aus „Musterwerke Nord“ „Beispielhaus Süd“ zu machen, überträgt Zuordnung und Meldungen. Wie beim Einlesen fragt Lagebild vorher."""
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke Nord GmbH']))
+        number = self.add('Musterwerke Nord GmbH', ref='musterwerke nord')
+        self.report('Musterwerke Nord bestätigt Cyberangriff')
+        save = lambda name, **more: app.own_save(dict(id=number, name=name, changed=self.sql('SELECT changed FROM suppliers')[0][0], **more), self.USER)
+        for name in ('Beispielhaus Süd', 'Musterwerke', 'Musterwerke Nord Holding Süd'):
+            for more in ({}, dict(andere=False), dict(andere='ja')):
+                with self.assertRaisesRegex(konto.Denied, 'eine andere Firma') as refused:
+                    save(name, **more)
+        self.assertEqual((refused.exception.code, list(self.rows())), (409, ['Musterwerke Nord GmbH']))
+        self.assertTrue(sprache.english(str(refused.exception)).startswith('This is a different company'))
+        for name in ('MUSTERWERKE NORD AG', 'Musterwerke-Nord', 'MusterWerke Nord Deutschland GmbH', 'Musterwerke  nord', 'Muster Werke Nord'):
+            save(name)
+        save('Müller Nord', andere=True)
+        row = self.rows()['Müller Nord']
+        self.assertEqual((row['state'], row['links'][0]['key'], len(row['open'])), ('gemeldet', 'musterwerke nord', 1), 'Mit Ja geht alles über')
+        for name in ('Mueller Nord GmbH', 'Müller Nord AG', 'Müller Nord AG'):
+            save(name)
+
+    def test_form_asks_before_another_company(self):
+        """Das Ja gilt nur für den Namen, nach dem gefragt wurde."""
+        found = browser("""
+         globalThis.FormData=class{constructor(form){this.form=form}*[Symbol.iterator](){for(const e of this.form.querySelectorAll('input'))yield [e.attrs.name,e.value]}}
+         const sent=[],row={id:7,name:'Alt GmbH',changed:'x',links:[],proposals:[],past:[],open:[]}
+         answer=async(path,options)=>{if(path!=='/eigene/speichern')return {data:{rows:[],counts:{},stale:[],total:0}}
+          const d=JSON.parse(options.body);sent.push([d.name,d.andere??null]);return d.andere?{data:{id:7}}:{status:409,data:{error:'Das ist eine andere Firma als bisher'}}}
+         ownForm(row)
+         const form=$('info').querySelector('form'),name=form.querySelectorAll('input').find(e=>e.attrs.name==='name'),button=form.querySelectorAll('button').find(e=>e.attrs.type==='submit')
+         const label=()=>button.textContent,submit=async()=>{await form.onsubmit({preventDefault(){},submitter:button,target:form});await rest()}
+         const seen=[label()]
+         name.value='Neu GmbH';name.oninput();await submit();seen.push(label());const held=button.disabled
+         for(const t of [...timers.values()])if(!button.disabled)break;else if(/disabled/.test(t.run))t.run()
+         const freed=!button.disabled
+         name.value='Neuer GmbH';name.oninput();seen.push(label(),form.textContent.includes('andere Firma'));await submit();seen.push(label());await submit()
+         show({sent,seen,held,freed,open:$('detail').open})""")
+        self.assertEqual((found.pop('held'), found.pop('freed')), (True, True), 'Ein Doppelklick ist noch keine Antwort')
+        self.assertEqual(found, dict(sent=[['Neu GmbH', None], ['Neuer GmbH', None], ['Neuer GmbH', True]], seen=['Speichern', 'Ja, andere Firma', 'Speichern', False, 'Ja, andere Firma'], open=False))
+
     def test_nothing_is_matched_silently(self):
         self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke GmbH']), self.notice('2-2025', ['Klinik B'], ['Musterwerke Nord AG']))
         number = self.add('Musterwerke')
@@ -2149,6 +2744,42 @@ class OwnTest(Base):
         self.add('Software GmbH')
         self.add('Service AG', domain='service.example')
         self.assertEqual({n: r['state'] for n, r in self.rows().items() if n != 'Musterwerke'}, {'Unbekannt und Söhne': 'ruhig', 'Software GmbH': 'zuordnen', 'Service AG': 'ruhig'})
+
+    def test_linked_name_that_no_headline_can_match(self):
+        """Eine Zuordnung lässt auch kurze Namen gelten, als offene Frage. Bei Allerweltswörtern reicht der Name nie, der Hinweis bleibt."""
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Qxo GmbH', 'SAP AG', 'Musterwerke GmbH', 'Digital GmbH', 'RISE GmbH']))
+        for name in ('Qxo GmbH', 'SAP AG', 'Musterwerke GmbH', 'Digital GmbH', 'RISE GmbH'):
+            self.add(name, ref={'Digital GmbH': 'digital deu'}.get(name) or ketten.firm(name)[0])
+        self.add('Software GmbH')
+        for number, title in enumerate(('Cyberangriff auf Qxo GmbH', 'Digital attack on ministry', 'Cyberangriff auf Digital-Ministerium', 'Ransomware attacks on the rise', 'Cyberangriff auf Software GmbH')):
+            self.report(title, url='https://example.org/{}'.format(number))
+        self.assertEqual({n: (r['state'], r['vague']) for n, r in self.rows().items()},
+                         {'Qxo GmbH': ('pruefen', False), 'SAP AG': ('ruhig', False), 'Musterwerke GmbH': ('ruhig', False), 'Digital GmbH': ('ruhig', True), 'RISE GmbH': ('ruhig', True), 'Software GmbH': ('zuordnen', False)})
+
+    def test_short_name_needs_the_link(self):
+        """„Qxo“ allein beweist nichts. Erst mit Zuordnung wird daraus eine Frage, und ohne sie verschwindet auch die Frage."""
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Qxo GmbH']), self.notice('2-2025', ['Klinik A'], ['Software AG']))
+        short, general = self.add('Qxo GmbH'), self.add('Software AG')
+        self.report('Qxo bestätigt Cyberangriff')
+        self.report('Hackerangriff auf Software AG', url='https://example.org/2')
+        self.assertEqual([self.rows()[n]['open'] for n in ('Qxo GmbH', 'Software AG')], [[], []])
+        for _ in range(2):
+            app.own_assign(dict(id=short, ref='qxo', state='ja'), self.USER)
+            app.own_assign(dict(id=general, ref='software deu', state='ja'), self.USER)
+        self.assertEqual([(r['state'], [(c['sure'], c['count']) for c in r['open']], r['vague']) for r in map(self.rows().get, ('Qxo GmbH', 'Software AG'))], [('pruefen', [(False, 1)], False), ('pruefen', [(False, 1)], True)])
+        app.own_case(dict(case=self.rows()['Qxo GmbH']['open'][0]['id'], action='unsere'), self.USER)
+        self.report('Cyberangriff auf Qxo legt Werk lahm', '2025-01-22', 'https://example.org/3')
+        self.assertEqual([(c['kind'], c['count']) for c in self.rows()['Qxo GmbH']['open']], [('gemeldet', 2)])
+        app.own_assign(dict(id=general, ref='software deu', state='nein'), self.USER)
+        self.assertEqual(self.rows()['Software AG']['open'], [])
+        self.assertEqual(self.sql('SELECT count(*) FROM supplier_proofs WHERE supplier=?', general), [(0,)])
+
+    def test_short_words_in_headlines(self):
+        """Kurze Lieferantennamen sind oft gewöhnliche Wörter. Gemeint ist die Firma nur, wenn sie als Name dasteht."""
+        for name, title, wanted in (('Hays AG', 'Cyberangriff auf Hays legt Systeme lahm', True), ('Dürr AG', 'Dürr bestätigt Cyberangriff', True), ('Bull SAS', 'Hackers steal data from Bull', True), ('Software AG', 'Cyberangriff auf Software AG', True),
+                                    ('Das GmbH', 'Cyberangriff auf das Rathaus', False), ('Vier GmbH', 'Cyberangriff auf vier Kliniken', False), ('DNS a.s.', 'DNS Attack Hits Major Provider', False), ('Open GmbH', 'Data Breach at Open University', False),
+                                    ('Hub GmbH', 'Angriff auf hub der Bahn', False), ('Horn AG', 'Cyberangriff auf Horn-Bach', False), ('Software AG', 'Cyberangriff auf Software-Anbieter', False), ('S&IT', "Attack on Hospital's IT Systems", False), ('Hays AG', 'Hays meldet Gewinn', False)):
+            self.assertEqual(bool(eigene.brief(name)) and eigene.briefly(title, eigene.brief(name)), wanted, title)
 
     def test_confirm_all_exact(self):
         self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke GmbH']), self.notice('2-2025', ['Klinik B'], ['Beispielhaus AG']), self.notice('3-2025', ['Klinik B'], ['Siemens AG']))
@@ -2204,6 +2835,67 @@ class OwnTest(Base):
         self.assertEqual((self.rows()['Mustermann GmbH']['open'], self.rows()['Mustermann GmbH']['state']), ([], 'zuordnen'), 'Falsche Firma, falscher Vorfall')
         app.collect_cases()
         self.assertEqual(self.rows()['Mustermann GmbH']['open'], [], 'Ein Nein kommt nicht zurück')
+
+    def test_supplier_that_also_buys(self):
+        """Die Firma vergibt auch selbst Aufträge. Der Bericht gehört trotzdem zum zugeordneten Lieferanten."""
+        self.supply(*(self.notice('{}-2025'.format(i), ['Klinik A'], ['Musterdruckerei GmbH']) for i in range(1, 11)), *(self.notice('{}-2025'.format(i), ['Musterdruckerei GmbH'], ['Andere GmbH']) for i in range(11, 21)))
+        self.add('Musterdruckerei GmbH', ref='musterdruckerei')
+        self.report('Musterdruckerei bestätigt Cyberangriff')
+        self.assertEqual(self.rows()['Musterdruckerei GmbH']['state'], 'gemeldet')
+
+    def test_umlauts_written_out(self):
+        """Täter und englische Medien schreiben „Mueller“. Gemeint ist „Müller“."""
+        name = 'Müller Elektronik GmbH'
+        self.supply(self.notice('1-2025', ['Klinik A'], [name]))
+        number = self.add(name)
+        self.claims(('Mueller Elektronik GmbH', '2025-01-10'))
+        self.assertEqual(self.state(name), 'behauptet')
+        self.report('Cyberangriff auf Mueller Elektronik')
+        self.assertEqual(self.state(name), 'gemeldet')
+        app.own_assign(dict(id=number, ref='muller elektronik', state='ja'), self.USER)
+        self.assertEqual((self.state(name), len(self.rows()[name]['open'])), ('gemeldet', 1))
+        app.own_assign(dict(id=number, ref='muller elektronik', state='nein'), self.USER)
+        self.assertEqual(self.rows()[name]['open'], [], 'Das Nein gilt für beide Schreibweisen')
+
+    def test_umlauts_only_in_the_source(self):
+        """Listen aus älteren Systemen schreiben „Mueller“, die Presse schreibt „Müller“."""
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Mueller Elektronik GmbH']))
+        name = 'Mueller Elektronik GmbH'
+        number = self.add(name)
+        self.claims(('Müller Elektronik GmbH', '2025-01-10'))
+        self.assertEqual(self.state(name), 'behauptet')
+        self.report('Müller Elektronik bestätigt Cyberangriff')
+        self.assertEqual((self.state(name), len(self.rows()[name]['open'])), ('gemeldet', 1))
+        self.assertEqual([a['name'] for a in app.supply({})['alerts']], [name])
+        app.own_assign(dict(id=number, ref='mueller elektronik', state='nein'), self.USER)
+        self.assertEqual(self.rows()[name]['open'], [], 'Das Nein gilt für beide Schreibweisen')
+        self.report('Cyberangriff auf Müller Elektronik Schweden', url='https://example.org/3')
+        self.assertEqual(self.state(name), 'ruhig')
+
+    def test_umlauts_after_no_to_the_group(self):
+        self.supply(self.notice('1-2025', ['Klinik A'], ['Siemens AG']))
+        number = self.add('Siemens Müller GmbH')
+        app.own_assign(dict(id=number, ref='siemens', state='nein'), self.USER)
+        self.report('Siemens Mueller bestätigt Cyberangriff')
+        self.assertEqual(self.state('Siemens Müller GmbH'), 'gemeldet', 'Das Nein gilt dem Konzern, nicht der eigenen Firma')
+
+    def test_umlauts_with_website_and_longer_names(self):
+        self.supply()
+        self.add('Müller GmbH', domain='mueller.example')
+        self.claims(('Mueller Gruppe Nord', '2025-01-10', dict(domain='mueller.example')))
+        self.assertEqual(self.state('Müller GmbH'), 'behauptet', 'Webseite und Name passen')
+        app.own_case(dict(case=self.rows()['Müller GmbH']['open'][0]['id'], action='unsere'), self.USER)
+        self.report('Cyberangriff auf Mueller Energietechnik', url='https://example.org/2')
+        self.assertEqual(self.state('Müller GmbH'), 'behauptet', 'Eine Firma mit längerem Namen ist auch nach „Ja, unsere Firma“ nicht gemeint')
+
+    def test_website_with_umlaut(self):
+        self.supply()
+        self.add('Bäder Süd', domain='bäder-süd.de')
+        victim, = sources.ransomlook(json.dumps([dict(post_title='bäder-süd.de', group_name='g', discovered='2025-01-10 12:00:00')]))
+        app.store_claims('RansomLook', [victim], ['2025-01'])
+        app.changed()
+        app.collect_cases()
+        self.assertEqual(self.state('Bäder Süd'), 'behauptet')
 
     def test_sister_company_is_not_the_supplier(self):
         """„Siemens“ steht für viele Firmen. Ein Vorfall bei einer Schwester darf nicht wie einer beim eigenen Lieferanten aussehen."""
@@ -2270,6 +2962,62 @@ class OwnTest(Base):
         case, = self.rows()['Musterwerke Nord GmbH']['open']
         self.assertEqual((case['status'], case['count']), ('bestaetigt', 2), 'Derselbe Fall, jetzt mit Beleg')
 
+    def wrong(self, name):
+        for case in self.rows()[name]['open']:
+            app.own_case(dict(case=case['id'], action='falsch'), self.USER)
+
+    def test_wrong_company_does_not_hide_the_right_one(self):
+        """„Falsche Firma“ gilt für das, was jemand gesehen hat, und für nichts Stärkeres."""
+        name = 'Musterwerke Nord GmbH'
+        shown = lambda: ([(c['status'], c['count']) for c in self.rows()[name]['open']], [c['count'] for c in self.rows()[name]['past']])
+        self.supply()
+        self.add(name)
+        self.claims(('Musterwerke Nord LLC', '2025-01-08', dict(country='USA')))
+        self.assertEqual(self.state(name), 'behauptet')
+        self.wrong(name)
+        self.claims(('Musterwerke Nord LLC', '2025-01-08', dict(country='USA')), ('Musterwerke Nord LLC', '2025-01-09', dict(country='USA', grp='h')))
+        self.assertEqual(shown(), ([], [2]), 'Eine weitere Behauptung gleicher Stärke bleibt still')
+        self.report('Musterwerke Nord bestätigt Cyberangriff', '2025-01-25')
+        self.report('Cyberangriff auf Musterwerke Nord', '2025-01-24', 'https://example.org/2')
+        for _ in range(3):
+            app.collect_cases()
+        self.assertEqual(shown(), ([('bestaetigt', 2)], [2]))
+        self.wrong(name)
+        self.report('Musterwerke Nord meldet Cyberangriff auf eigene Systeme', '2025-01-26', 'https://example.org/3')
+        self.report('Musterwerke Nord bestätigt Hackerangriff', '2025-01-10', 'https://example.org/4')
+        app.collect_cases()
+        self.assertEqual(shown()[0], [], 'Weitere Schlagzeilen über die abgelehnte Firma bleiben still')
+
+    def test_wrong_company_in_any_order(self):
+        """Ob der stärkere Beleg vor oder nach dem schwächeren kommt: Es entsteht genau ein neuer Fall."""
+        name, reports = 'Musterwerke Nord GmbH', (('Musterwerke Nord bestätigt Cyberangriff', '2025-01-09', 'https://example.org/1'), ('Cyberangriff auf Musterwerke Nord', '2025-01-12', 'https://example.org/2'))
+        self.supply()
+        self.add(name)
+        for order in (reports, reports[::-1]):
+            for table in ('reports', 'claims', 'supplier_cases', 'supplier_proofs'):
+                self.sql('DELETE FROM ' + table)
+            self.claims(('Musterwerke Nord LLC', '2025-01-10'))
+            self.wrong(name)
+            for title, day, url in order:
+                self.report(title, day, url)
+            app.collect_cases()
+            self.assertEqual([c['status'] for c in self.rows()[name]['open']], ['bestaetigt'])
+
+    def test_wrong_company_keeps_its_strength(self):
+        """Bekommt die abgelehnte Behauptung selbst einen Bericht, bleibt sie abgelehnt. Ein anderer Bericht zählt trotzdem als neu."""
+        name = 'Musterwerke Nord GmbH'
+        self.supply()
+        self.add(name)
+        self.claims(('Musterwerke Nord LLC', '2025-01-08'))
+        self.wrong(name)
+        self.claims(('Musterwerke Nord LLC', '2025-01-08', dict(press='https://zeitung.example/a')))
+        self.assertEqual(self.rows()[name]['open'], [], 'Derselbe Beleg')
+        self.report('Cyberangriff auf Musterwerke Nord', '2025-01-10')
+        self.assertEqual([c['status'] for c in self.rows()[name]['open']], ['berichtet'])
+        app.own_case(dict(case=self.rows()[name]['past'][0]['id'], action='offen'), self.USER)
+        app.collect_cases()
+        self.assertEqual([c['status'] for c in self.rows()[name]['open']], ['berichtet', 'berichtet'], 'Wieder geöffnet gilt der heutige Stand')
+
     def test_same_listing_months_later(self):
         self.supply()
         self.add('Musterwerke Nord')
@@ -2332,6 +3080,13 @@ class OwnTest(Base):
         app.own_import(dict(text=text, digest=app.own_check({'text': text}, self.USER)['digest']), self.USER)
         self.assertEqual(set(self.rows()), {'Alt GmbH'})
 
+    def test_no_replacement_is_no_entry(self):
+        """„keiner“ unter Ersatz heißt: Es gibt keinen. Beim Fernzugang ist es dagegen eine Angabe."""
+        self.supply()
+        words = ('keine', 'Keiner', 'kein', 'keinen', 'nein', 'None', 'nicht vorhanden', '-')
+        found = app.own_check({'text': 'Firma;Webseite;Ersatz;Konzern;Fernzugang;Vertrauliche Daten\n' + '\n'.join('Firma {0};{1};{1};{1};keiner;nein'.format(i, w) for i, w in enumerate(words)) + '\nEcht;echt.example;Kein & Söhne;Nein AG;;'}, self.USER)['rows']
+        self.assertEqual([r.get('fields') for r in found], [dict(access='keiner', data='nein')] * len(words) + [dict(domain='echt.example', instead='Kein & Söhne', parent='Nein AG')])
+
     def test_hostile_names_stay_fast(self):
         start = time.perf_counter()
         for name in ('ab ' + 's a u ' * 19 + 'x', 'ab ' + 's a s ' * 19 + 'x', 'ab ' + 'deutschland dach ' * 7 + 'x', 'a ' * 60):
@@ -2369,7 +3124,7 @@ class OwnTest(Base):
         self.assertEqual((self.rows()['Musterwerke GmbH']['links'][0]['key'], self.rows()['Musterwerke GmbH']['matched']), (None, False))
 
     def test_stays_here(self):
-        """Weder KI noch Briefing, PDF, Übersicht oder Suchindex erfahren etwas über die eigene Liste."""
+        """Weder KI noch Security Briefing, dessen PDF oder der Suchindex erfahren etwas über die eigene Liste."""
         self.supply(self.notice('1-2025', ['Klinik A'], ['Musterwerke Nord GmbH']))
         self.add('Geheimlieferant Süd GmbH', domain='geheim-sued.example', contact='Geheimkontakt Qzwxy', service='Geheimdienst')
         self.report('Cyberangriff auf Geheimlieferant Süd')
@@ -2381,7 +3136,10 @@ class OwnTest(Base):
         app.evaluate()
         app.index_run()
         secret = re.compile(rb'geheim', re.I)
-        for data in (json.dumps(app.ai_facts(True)), json.dumps(app.overview({})), str(self.sql('SELECT data FROM briefings')), *(app.report_pdf(dict(kind=k)) for k in ('leitung', 'technik'))):
+        # Nur „mine“ nennt die Lieferanten: Die eigene Stufe zeigt, worauf sie beruht. Das bleibt in der Oberfläche.
+        shown = app.overview({})
+        self.assertIn('Geheimlieferant', json.dumps(shown.pop('mine')))
+        for data in (json.dumps(app.ai_facts(True)), json.dumps(shown), str(self.sql('SELECT data FROM briefings')), *(app.report_pdf(dict(kind=k)) for k in ('leitung', 'technik'))):
             self.assertIsNone(secret.search(data if isinstance(data, bytes) else data.encode()))
         self.assertEqual(app.suche.search(app.index_file(), 'geheimlieferant')['total'], 0)
         found = app.search({'q': 'geheimdienst'})
@@ -2390,10 +3148,97 @@ class OwnTest(Base):
         app.own_clear({'sure': True}, self.USER)
         self.assertEqual(app.search({'q': 'geheimlieferant'})['total'], 0)
 
+    def test_deleted_names_leave_the_history(self):
+        """Der Verlauf nennt eigene Fälle mit dem Namen des Lieferanten. Mit ihm verschwindet er auch dort, öffentliche Vorfälle bleiben."""
+        self.supply()
+        with app.database() as db:
+            app.track(db, 'CISA', {})
+        first, second = self.add('Geheimlieferant Süd GmbH'), self.add('Bleibt GmbH')
+        for number in (first, second):
+            app.own_case(dict(id=number, action='melden'), self.USER)
+        self.report('Cyberangriff auf Geheimlieferant Süd', '2025-01-03')
+        app.evaluate()
+        today = json.loads(self.sql('SELECT data FROM days')[0][0])
+        self.assertEqual(sorted(r['title'] for r in today['top']), ['Bleibt GmbH', 'Cyberangriff auf Geheimlieferant Süd', 'Geheimlieferant Süd GmbH'])
+        # Ein Tag aus einer älteren Fassung, einer mit über 50 Risiken und ein früherer Fall, dessen Lieferant schon fehlt.
+        hidden, = [r for r in today['top'] if r['title'] == 'Geheimlieferant Süd GmbH']
+        old = {k: v for k, v in today.items() if k != 'rest'}
+        many = dict(today, risks=4, top=[r for r in today['top'] if r != hidden], rest={hidden['key']: 7, 'cve CVE-2025-1': 3})
+        for day, data in (('2025-01-10', old), ('2025-01-11', many)):
+            self.sql('INSERT INTO days VALUES(?,?)', day, json.dumps(data, ensure_ascii=False))
+        self.sql("INSERT INTO risk_log VALUES('fall 99','2025-01-02','2025-01-05','2025-01-05','geklaert','Längst Gelöscht GmbH','vorfall',50,50,NULL),('fall 98','2025-01-02','2025-01-05','2025-01-05','geklaert','BLEIBT GmbH','vorfall',50,50,NULL)")
+        app.own_delete(dict(id=first), self.USER)
+        for _ in range(2):
+            log, days = self.sql('SELECT title FROM risk_log ORDER BY title'), dict(self.sql('SELECT day,data FROM days'))
+            self.assertEqual(log, [('BLEIBT GmbH',), ('Bleibt GmbH',), ('Cyberangriff auf Geheimlieferant Süd',)])
+            self.assertNotIn('Geheimlieferant Süd GmbH', ''.join(days.values()))
+            self.assertEqual([len(json.loads(days[d])['top']) for d in ('2025-01-10', '2025-01-11')], [2, 2])
+            self.assertEqual(json.loads(days['2025-01-11'])['rest'], {'cve CVE-2025-1': 3})
+            app.evaluate()
+        self.assertEqual({r['title'] for r in app.course(dict(a='2025-01-10', b='2025-01-11'))['compare']['removed']}, set(), 'Der ältere Tag bekommt nichts dazu')
+        app.own_clear({'sure': True}, self.USER)
+        self.assertEqual(self.sql('SELECT title FROM risk_log'), [('Cyberangriff auf Geheimlieferant Süd',)])
+        self.assertNotIn('Bleibt', str(self.sql('SELECT data FROM days')))
+
+    def test_names_deleted_before_the_update_go_once(self):
+        self.supply()
+        self.add('Bleibt GmbH')
+        row = "INSERT INTO risk_log VALUES('fall 77','2025-01-02','2025-01-05','2025-01-05','geklaert','Längst Gelöscht GmbH','vorfall',50,50,NULL)"
+        self.sql(row)
+        self.sql('INSERT INTO days VALUES(?,?)', '2025-01-10', json.dumps(dict(risks=1, top=[dict(key='fall 77', title='Längst Gelöscht GmbH', score=5)], rest={}), ensure_ascii=False))
+        self.sql("DELETE FROM meta WHERE key='names_cleared'")
+        app.init()
+        self.assertEqual((self.sql('SELECT count(*) FROM risk_log'), json.loads(self.sql('SELECT data FROM days')[0][0])['top']), ([(0,)], []))
+        self.sql(row)
+        app.init()
+        self.assertEqual(self.sql('SELECT count(*) FROM risk_log'), [(1,)], 'Nur einmal nach dem Update')
+
+    def test_parallel_rating_does_not_bring_a_name_back(self):
+        self.supply()
+        with app.database() as db:
+            app.track(db, 'CISA', {})
+        number = self.add('Geheimlieferant Süd GmbH')
+        app.own_case(dict(id=number, action='melden'), self.USER)
+        real, deleting = app.save_archive, []
+
+        def between(*args):
+            # Genau zwischen Berechnung und Speichern löscht jemand den Lieferanten.
+            deleting.append(threading.Thread(target=app.own_delete, args=(dict(id=number), self.USER)))
+            deleting[0].start()
+            deleting[0].join(.3)
+            return real(*args)
+        with patch.object(app, 'save_archive', between):
+            app.save_day()
+        deleting[0].join(10)
+        self.assertEqual(self.sql("SELECT title FROM risk_log WHERE title LIKE 'Geheim%'"), [])
+
+    def test_deleted_name_on_a_public_incident(self):
+        """Nach 30 Tagen fehlt der Bericht, dann trägt der öffentliche Vorfall den Namen des Lieferanten. Nach dem Löschen heißt er wieder wie zuvor."""
+        self.supply()
+        with app.database() as db:
+            app.track(db, 'CISA', {})
+        number = self.add('Geheimlieferant Süd GmbH')
+        self.report('Cyberangriff auf Geheimlieferant Süd', '2025-01-20')
+        app.evaluate()
+        with patch.object(app, 'window', lambda: ('2025-02-15', '2025-03-16')):
+            app.changed()
+            app.evaluate()
+            self.assertEqual(self.sql('SELECT title FROM risk_log'), [('Geheimlieferant Süd GmbH',)])
+            app.own_delete(dict(id=number), self.USER)
+            self.assertEqual(self.sql('SELECT title FROM risk_log'), [('Cyberangriff auf Geheimlieferant Süd',)])
+            self.assertNotIn('GmbH', str(self.sql('SELECT data FROM days')))
+
     def test_table(self):
         self.assertEqual(eigene.table('Lieferant;Webseite\r\n"Muster & Söhne; Nord";muster.de\r\n'), [['Lieferant', 'Webseite'], ['Muster & Söhne; Nord', 'muster.de']])
         self.assertEqual(eigene.table('Firma\tNr\nMuster\t1'), [['Firma', 'Nr'], ['Muster', '1']])
         self.assertEqual(eigene.table('Muster, Beispiel & Co. KG\nZweite GmbH'), [['Muster, Beispiel & Co. KG'], ['Zweite GmbH']], 'Ein Komma im Namen trennt keine Spalten')
+        # Excel kopiert Zellen mit Anführungszeichen am Anfang unverändert.
+        self.assertEqual(eigene.table('Firma\tOrt\n"Muster" GmbH\tKiel\nZwei GmbH\tBonn'), [['Firma', 'Ort'], ['"Muster" GmbH', 'Kiel'], ['Zwei GmbH', 'Bonn']])
+        self.assertEqual(eigene.table('Firma\n"Muster" GmbH'), [['Firma'], ['"Muster" GmbH']])
+        self.assertEqual(eigene.table('Firma\tOrt\n"Eins\nGmbH"\tKiel')[1], ['Eins\nGmbH', 'Kiel'])
+        for wrong in ('Firma\tOrt\n"Muster GmbH\tKiel', 'Firma\tOrt\n"Muster" GmbH\t"Kiel\nHafen"', 'Firma;Ort\n"Muster" GmbH;Kiel'):
+            with self.assertRaisesRegex(ValueError, 'Anführungszeichen'):
+                eigene.table(wrong)
         for wrong in ('', 'PK\x03\x04x', 'a;"b', 'x\n' * 1002, ';' * 70):
             with self.assertRaises(ValueError):
                 eigene.table(wrong)
@@ -2513,6 +3358,25 @@ class ServerTest(Web):
         self.assertEqual(self.call('POST', '/watch', '[]', Origin='http://' + self.host)[0], 400)
         self.assertEqual(self.call('POST', '/watch', 'x' * 5000, Origin='http://' + self.host)[0], 413)
 
+    def test_public_name_needs_https_origin(self):
+        self.server.allowed_hosts.add('lagebild.firma.example')
+        def send(path, origin, body=json.dumps(dict(vendor='Cisco'))):
+            code, data, _ = self.call('POST', path, body, Host='lagebild.firma.example', Origin=origin + '://lagebild.firma.example', Cookie=self.local.replace('lagebild', '__Host-lagebild'))
+            return code, json.loads(data).get('error', '')
+        for path in ('/watch', '/people', '/regeln/loeschen', '/login/ende'):
+            self.assertEqual(send(path, 'http'), (403, 'Anfrage abgelehnt'), path)
+        self.assertEqual(self.sql('SELECT vendor FROM watch'), [])
+        self.assertEqual(send('/watch', 'https')[0], 200)
+        # Wer sich über http anmelden will, erfährt weiterhin den Grund.
+        for path in ('/login/lokal', '/login/passwort', '/login/setup'):
+            code, error = send(path, 'http', '{}')
+            self.assertEqual((code, 'braucht die Anmeldung https' in error), (400, True), path)
+
+    def test_unreadable_address(self):
+        for method in ('GET', 'POST'):
+            code, body, _ = self.call(method, 'http://[')
+            self.assertEqual((code, json.loads(body)), (400, dict(error='Ungültige Anfrage')))
+
     def test_database_failure(self):
         with patch.dict(app.API, {'/data': lambda params: (_ for _ in ()).throw(app.sqlite3.OperationalError('disk full'))}), patch('builtins.print'):
             code, body, _ = self.call('GET', '/data')
@@ -2520,6 +3384,75 @@ class ServerTest(Web):
         self.assertIn('disk full', json.loads(body)['error'])
         with patch.object(app, 'DB', Path('/nicht/vorhanden.db')):
             self.assertEqual(self.call('GET', '/health')[0], 503)
+
+    def connect(self, server, *parts, pause=0.0):
+        """Eine Verbindung, die ihre Anfrage in Stücken schickt."""
+        connection = socket.create_connection(('127.0.0.1', server.server_port), timeout=10)
+        self.addCleanup(connection.close)
+        for part in parts:
+            connection.sendall(part)
+            time.sleep(pause)
+        return connection
+
+    def test_headers_have_a_deadline(self):
+        """Ein Byte alle paar Sekunden hielt eine Verbindung sonst beliebig lange offen, auch ohne Anmeldung."""
+        whole = [b'GET /health HTTP/1.1\r\n', b'Host: x\r\n', b'\r\n']
+        with patch.object(app.Handler, 'patience', .6):
+            for start in (b'', whole[0]):
+                connection, started = self.connect(self.server, start), time.monotonic()
+                with self.assertRaises(OSError):
+                    while time.monotonic() - started < 3:
+                        connection.sendall(b'x')
+                        time.sleep(.05)
+                self.assertLess(time.monotonic() - started, 2)
+            self.assertIn(b'200', self.connect(self.server, *whole, pause=.1).recv(100), 'Langsam, aber rechtzeitig')
+            # Für den Inhalt gilt weiter die eigene Frist.
+            body = json.dumps(dict(vendor='Cisco')).encode()
+            head = 'POST /watch HTTP/1.1\r\nHost: {0}\r\nOrigin: http://{0}\r\nCookie: {1}\r\nContent-Length: {2}\r\n\r\n'.format(self.host, self.local, len(body)).encode()
+            self.assertIn(b'200', self.connect(self.server, head + body[:3], body[3:], pause=.8).recv(100))
+
+    def test_connections_are_limited(self):
+        with patch.object(app.Server, 'most', 3):
+            server = app.Server(('127.0.0.1', 0), app.Handler)
+        server.daemon_threads, server.allowed_hosts = True, set()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def ask():
+            try:
+                return self.connect(server, b'GET /health HTTP/1.1\r\n\r\n').recv(100)
+            except ConnectionError:
+                return b''
+
+        def free():
+            for _ in range(200):
+                if server.slots._value == 3:
+                    return True
+                time.sleep(.01)
+        with patch('builtins.print') as log:
+            idle = [self.connect(server) for _ in range(3)]
+            for _ in range(5):
+                started = time.monotonic()
+                self.assertIn(b' 503 ', self.connect(server).recv(100))
+                self.assertLess(time.monotonic() - started, 1)
+            self.assertEqual(log.call_count, 1, 'Das Protokoll füllt sich nicht')
+            for connection in idle:
+                connection.close()
+            for _ in range(5):
+                self.assertTrue(free())
+                self.assertIn(b' 200 ', ask())
+            # Auch ein Fehler gibt den Platz frei, in der Verbindung wie beim Start ihres Threads.
+            with patch.object(app.Handler, 'handle', side_effect=RuntimeError), patch.object(server, 'handle_error'):
+                for _ in range(5):
+                    self.assertTrue(free())
+                    self.assertEqual(ask(), b'')
+            with patch.object(threading.Thread, 'start', side_effect=RuntimeError), patch.object(server, 'handle_error'):
+                for _ in range(5):
+                    self.assertTrue(free())
+                    self.assertEqual(ask(), b'')
+            self.assertTrue(free())
+            self.assertIn(b' 200 ', ask())
 
     def test_default_port(self):
         with patch.dict(app.os.environ, {'LAGEBILD_ALLOWED_HOSTS': '127.0.0.1:80,localhost:8080'}):
@@ -2775,6 +3708,14 @@ class LoginTest(Web):
             self.assertNotIn(b'geheimserver', self.call('GET', path, Cookie=ben)[1])
             self.assertIn(b'geheimserver', self.call('GET', path, Cookie=session)[1])
         self.assertEqual(app.status['errors']['Tenable'], 'geheimserver kaputt')
+        self.nvd(dict(id='CVE-2025-1000'))
+        self.sql("UPDATE fetches SET ok=tried WHERE source='Tenable'")
+        app.save_briefing()
+        for kind, lang in ((k, l) for k in ('leitung', 'technik') for l in ('', '&lang=en')):
+            path = '/briefing.pdf?kind=' + kind + lang
+            code, data, _ = self.call('GET', path, Cookie=ben)
+            self.assertEqual((code, b'geheimserver' in data, b'An administrator' in data if lang else b'Einzelheiten' in data), (200, False, True), path)
+            self.assertIn(b'geheimserver', self.call('GET', path, Cookie=session)[1])
 
     def test_deleted_during_sign_in(self):
         session = self.admin()
@@ -3081,6 +4022,88 @@ class StoreTest(Base):
         code = 'import sys,pathlib,datenbank;datenbank.prepare(pathlib.Path(sys.argv[1]))'
         return subprocess.Popen([sys.executable, '-B', '-c', code, str(folder / 'aktuell.sqlite')], cwd=str(app.ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=dict(os.environ, LAGEBILD_KEY_FILE=str(folder / 'k' / 'x.key')))
 
+    def command(self, *args, folder=None):
+        """„python app.py sicherung …“ in einem eigenen Prozess, während diese Verbindung offen ist wie im laufenden Lagebild."""
+        folder = folder or app.DB.parent
+        done = subprocess.run([sys.executable, '-B', '-W', 'ignore', 'app.py', 'sicherung', *map(str, args)], cwd=str(app.ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+                              env=dict(os.environ, LAGEBILD_DATA=str(folder), LAGEBILD_KEY_FILE=str(datenbank.KEY), LAGEBILD_BROWSER='0', LAGEBILD_PORT='0', PYTHONIOENCODING='utf-8'))
+        return done.returncode, done.stdout.decode(), done.stderr.decode()
+
+    def test_backup_while_running(self):
+        path = app.DB.with_name('aktuell.sqlite')
+        target = app.DB.with_name('ziel') / 'sicherung.sqlite'
+        target.parent.mkdir()
+        with patch.object(app, 'DB', path):
+            app.init()
+            with datenbank.closing(datenbank.connect(path)) as open_one:
+                open_one.execute('SELECT * FROM watch').fetchall()
+                app.watch_add(dict(vendor=self.WORD))
+                self.assertGreater(path.with_name(path.name + '-wal').stat().st_size, 0, 'Der Eintrag steht noch in der Nebendatei')
+                open_one.execute("INSERT INTO meta VALUES('offen','x')")  # Noch nicht abgeschlossen, hält die Sicherung nicht auf.
+                code, out, error = self.command(target)
+                self.assertEqual((code, error), (0, ''))
+                self.assertIn(str(target), out)
+                self.assertIn(str(datenbank.KEY), out)
+                open_one.rollback()
+            self.assertEqual([f.name for f in target.parent.iterdir()], [target.name])
+            self.assertEqual((target.stat().st_mode & 0o777, datenbank.state(target)), (0o600, 'zu'))
+            before = target.read_bytes()
+            self.assertNotIn(self.WORD.encode(), before)
+            code, out, error = self.command(target)
+            self.assertEqual((code, out, target.read_bytes() == before), (1, '', True))
+            self.assertIn('gibt es schon', error)
+        # Zurückgespielt startet sie wie jede andere Datenbank.
+        with patch.object(app, 'DB', target):
+            app.init()
+            self.assertEqual(self.sql('SELECT vendor FROM watch'), [(self.WORD,)])
+            self.assertEqual(self.sql("SELECT * FROM meta WHERE key='offen'"), [])
+
+    def test_failed_backup_leaves_nothing(self):
+        folder = app.DB.with_name('ziel')
+        folder.mkdir()
+        target = folder / 'sicherung.sqlite'
+        with patch.object(datenbank, 'contents', side_effect=[1, 2]), self.assertRaisesRegex(datenbank.StoreError, 'unvollständig'):
+            datenbank.backup(app.DB, target)
+        with patch.object(datenbank.os, 'replace', side_effect=OSError('voll')), self.assertRaisesRegex(datenbank.StoreError, 'voll'):
+            datenbank.backup(app.DB, target)
+        with patch.object(datenbank, 'contents', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            datenbank.backup(app.DB, target)
+        self.assertEqual(list(folder.iterdir()), [])
+        with self.assertRaises(datenbank.StoreError):
+            datenbank.backup(app.DB, folder / 'fehlt' / 'x.sqlite')
+        # Was inzwischen an der Stelle liegt, bleibt.
+        real = datenbank.contents
+        with patch.object(datenbank, 'contents', side_effect=lambda db: target.write_text('fremd') and real(db)), self.assertRaisesRegex(datenbank.StoreError, 'gibt es schon'):
+            datenbank.backup(app.DB, target)
+        self.assertEqual(([f.name for f in folder.iterdir()], target.read_text()), (['sicherung.sqlite'], 'fremd'))
+
+    def test_unusable_backup_targets(self):
+        for suffix in ('-wal', '-shm', '-journal'):
+            with self.assertRaisesRegex(datenbank.StoreError, 'Nebendatei'):
+                datenbank.backup(app.DB, app.DB.with_name(app.DB.name + suffix))
+        file = app.DB.with_name('datei')
+        file.write_text('x')
+        for target in (file / 'x.sqlite', app.DB.with_name('x' * 300)):
+            with self.assertRaisesRegex(datenbank.StoreError, 'es wurde nichts angelegt'):
+                datenbank.backup(app.DB, target)
+
+    def test_backup_never_creates_a_database(self):
+        empty = app.DB.with_name('leer')
+        empty.mkdir()
+        self.assertIn('Datenbank', self.command(app.DB.with_name('x.sqlite'), folder=empty)[2])
+        self.assertEqual(list(empty.iterdir()), [])
+        for args in ((), ('a', 'b')):
+            code, out, error = self.command(*args)
+            self.assertEqual((code, out), (1, ''))
+            self.assertIn('sicherung ZIEL', error)
+        old = app.DB.with_name('alt.db')
+        self.plain(old).close()
+        with self.assertRaisesRegex(datenbank.StoreError, 'unverschlüsselt'):
+            datenbank.backup(old, app.DB.with_name('y.sqlite'))
+        with patch.dict(datenbank.known, {datenbank.KEY: 'ab' * 32}), self.assertRaisesRegex(datenbank.StoreError, 'passt nicht'):
+            datenbank.backup(app.DB, app.DB.with_name('y.sqlite'))
+        self.assertFalse([f for f in app.DB.parent.iterdir() if f.name.lstrip('.')[:2] in ('x.', 'y.')])
+
     def test_two_starts_at_once(self):
         for turn in range(6):
             folder = app.DB.parent / str(turn)
@@ -3194,6 +4217,19 @@ class ImportanceTest(Base):
         self.assertEqual(len(wichtig.groups([self.report(t) for t in titles])), 4)
         self.assertEqual(len(wichtig.groups([self.report('Cyberangriff auf Musterwerke', '2025-01-01'), self.report('Cyberangriff auf Musterwerke gemeldet', '2025-01-20')])), 2, 'Zu lange her')
 
+    def test_common_words_with_umlauts_name_nobody(self):
+        for word in ('Badische', 'Schwäbische'):
+            titles = ('Cyberangriff auf {} Zeitung'.format(word), 'Hackerangriff auf {} Hüttenwerke'.format(word), 'Datenleck trifft {} Betriebe'.format(word.lower()))
+            self.assertEqual(len(wichtig.groups([self.report(t) for t in titles])), 3, word)
+
+    def test_umlaut_word_is_not_the_name_without_it(self):
+        """„über“ steht in fast jeder Überschrift und sagt nichts über das Unternehmen Uber."""
+        titles = ('Uber bestätigt Cyberangriff', 'Hackerangriff auf Uber: Fahrerdaten gestohlen', 'Angreifer gelangen über Lieferkette in Netzwerke')
+        self.assertEqual(sorted(len(g['reports']) for g in wichtig.groups([self.report(t) for t in titles])), [1, 2])
+
+    def test_general_words_with_umlauts_are_no_names(self):
+        self.assertEqual(wichtig.names('Cyberangriff auf Behörde in Österreich', set()), wichtig.names('Cyberangriff auf Polizei in Schweiz', set()))
+
     def test_nameless_bodies(self):
         same = [self.report('Cyberangriff in Tschechien: Innenministerium geht vom Netz', codes=['CZE']), self.report('Cyberattack on Czech Interior Ministry disrupts services', codes=['CZE'])]
         self.assertEqual(len(wichtig.groups(same)), 1)
@@ -3231,9 +4267,95 @@ class LayoutTest(unittest.TestCase):
         self.assertIsNone(re.search(r'\bt[hd]\s*\{[^}]*overflow-wrap:anywhere', style))
 
 
+class PageTest(unittest.TestCase):
+    """Verhalten der Seiten im Browser."""
+    WATCH = """
+     const card=(id,version='')=>({id,vendor:'Cisco',product:'ASA',version,confirmed:0,possible:0,excluded:0,mentions:0,known:true}),none={total:0,confirmed:0,no_version:0}
+     state={watch:[card(1),card(2)],metrics:{critical:none,kev:none,updates:none,new:none}};page='watchlist'
+     const input=id=>$('watchRows').querySelector('[data-key="Version'+id+'"]')
+    """
+
+    def test_late_overview_does_not_replace_newer(self):
+        found = browser("""
+         const open=[],seen=[];render=()=>seen.push(state.n);kioskStamp=()=>{}
+         answer=()=>new Promise((done,lost)=>open.push({done,lost}))
+         const all=[refreshOverview(),refreshOverview(),refreshOverview()]
+         await rest()
+         open[2].done({data:{n:3}});await rest()
+         open[0].done({data:{n:1}});open[1].lost(Error('zu spät'))
+         await Promise.all(all)
+         show([state.n,stale,seen,$('notice').textContent])""")
+        self.assertEqual(found, [3, False, [3], ''])
+
+    def test_started_version_survives_refresh(self):
+        found = browser(self.WATCH + """
+         watchPage(state);input(1).focus();input(1).value='9.16'
+         const before=input(1);watchPage(state)
+         const seen=[before===input(1),input(1).value,input(2).value,document.activeElement===input(1)]
+         state.watch=[card(2),card(3)];watchPage(state)
+         show([...seen,input(2).value,input(3).value])""")
+        self.assertEqual(found, [False, '9.16', '', True, '', ''])
+
+    def test_card_says_when_a_version_cannot_be_compared(self):
+        found = browser(self.WATCH + """
+         state.watch=[{...card(1,'8.0 U3'),checkable:false},{...card(2,'8.0.3'),checkable:true}];watchPage(state)
+         show([!!input(1),!!input(2),$('watchRows').textContent.includes('lässt sich nicht vergleichen')])""")
+        self.assertEqual(found, [True, False, True])
+
+    def test_saved_version_leaves_the_field(self):
+        """Nach „2022“ fragt die Karte nach der Buildnummer. Stünde 2022 noch im Feld, geriete es beim nächsten Klick in den Produktnamen."""
+        found = browser(self.WATCH + """
+         state.watch=[{...card(1),product:'Windows Server'}];render=()=>watchPage(state);render()
+         const sent=[],send=async value=>{input(1).value=value;await input(1).closest('form').onsubmit({preventDefault(){}});await rest()}
+         let works=false
+         answer=(path,o)=>{if(path!=='/watch')return {data:state};sent.push(JSON.parse(o.body));if(!works)return {status:400,data:{error:'Grund'}};state={...state,watch:[{...state.watch[0],...sent.at(-1)}]};return {data:{ok:true}}}
+         await send('2022');const kept=input(1).value
+         works=true;await send('2022');const empty=input(1).value
+         await send('2022');show([kept,empty,input(1).value,sent.map(s=>s.product+'/'+s.version)])""")
+        self.assertEqual(found, ['2022', '', '', ['Windows Server/2022', 'Windows Server/2022', 'Windows Server 2022/2022']])
+
+    def test_refresh_keeps_only_started_entries(self):
+        """Vorgegebene Werte kommen weiter aus den Daten, sonst bliebe nach „Verwerfen“ das Verworfene stehen."""
+        found = browser("""
+         const draw=(value,checked)=>fill('x',h('input',{value,data:{key:'a'}}),h('input',{type:'checkbox',checked,data:{key:'b'}})),field=()=>$('x').children[0]
+         draw('alt',true);field().value='getippt';draw('alt',false)
+         const seen=[field().value,$('x').children[1].getAttribute('value')]
+         draw('');field().value='getippt';draw('vom Server')
+         show([...seen,field().value,$('x').children[1].typed??null])""")
+        self.assertEqual(found, ['alt', None, 'vom Server', None])
+
+    def test_week_compares_only_complete_days(self):
+        """Der angebrochene Tag zählt in der großen Zahl mit, im Vergleich nicht. Sonst sänke jede Zahl morgens ohne Grund."""
+        found = browser("""
+         const days=(...last)=>[...Array(30-last.length).fill(10),...last]
+         show([trendOf(days(0)),trendOf(days(3)),trendOf(days(20,20,20,20,20,20,20,0)),trendOf(days(5,5,5,5,5,5,5,99)),trendOf([...Array(29).fill(0),4]),trendOf([])])""")
+        self.assertEqual([(t['now'], t['trend'], t['text']) for t in found], [(60, '', 'wie in der Vorwoche'), (63, '', 'wie in der Vorwoche'), (120, 'steigt', '▲ 100 % zur Vorwoche'), (129, 'sinkt', '▼ 50 % zur Vorwoche'), (4, '', 'in 7 Tagen'), (0, '', 'in 7 Tagen')])
+        # Zahl und Vergleich meinen verschiedene Tage. Das steht an der Karte, sobald sie vergleicht.
+        self.assertEqual([bool(t.get('title')) for t in found], [True, True, True, True, False, False])
+        self.assertIn('die 7 vollen Tage bis gestern', found[0]['title'])
+        self.assertIn('7 complete days up to yesterday', sprache.english(found[0]['title']))
+
+    def test_countries_are_listed_next_to_the_start_map(self):
+        """Die Karte selbst reagiert nur auf den Zeiger. Tastatur und Vorleseprogramm brauchen die Liste, auch ohne Auswahl."""
+        page = (app.ROOT / 'index.html').read_text(encoding='utf-8')
+        self.assertLess(page.index('id="aMap"'), page.index('id="aRank"'))
+        self.assertLess(page.index('id="aRank"'), page.index('id="aDetail"'))
+        found = browser("""
+         const names=['BEL','CHE','DEU','ESP','FRA','GBR','ITA','NLD','POL','USA'],asked=[]
+         world=Object.fromEntries(names.map(c=>[c,['Land '+c,'Land '+c,1,1,'M0 0']]));page='uebersicht'
+         const data={total:55,statuses:{},around:Object.fromEntries(names.map((c,i)=>[c,i+1])),start:'2026-12-01',end:'2026-12-30',daily:{},daily_reported:{},groups:[],sectors:[],rows:[]}
+         answer=path=>{asked.push(path);return {data}}
+         await loadAttacks()
+         const list=()=>$('aRank').children,seen=[$('aDetail').hidden,list().length,list()[0].tagName,list()[0].textContent,$('aRankTitle').textContent]
+         list()[0].focus();list()[0].onclick();await rest()
+         seen.push(asked[1].includes('country=USA'),$('aDetail').hidden,list()[0].getAttribute('aria-pressed'),document.activeElement===list()[0])
+         data.around={};await loadAttacks();show([...seen,$('aRank').textContent])""")
+        self.assertEqual(found, [True, 10, 'BUTTON', '01Land USA10', 'Vorfälle nach Land', True, False, 'true', True, 'Keine Länder in dieser Auswahl.'])
+
+
 class LanguageTest(unittest.TestCase):
     # Namen und technische Wörter, die im Englischen gleich bleiben oder nie auf der Seite stehen
-    SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News'}
+    SAME = {'CVE Monitor', 'Natural Earth', 'Access Key', 'Secret Key', 'KonBriefing', 'Shadowserver', 'Cloudflare Radar', 'WerkWorks', 'Content-Type', 'Enter', 'Escape', 'Workaround', 'Auto', 'noch nie', 'über 99', 'Google News', 'Microsoft Teams'}
     GERMAN = re.compile(r'[äöüßÄÖÜ]|\b(und|oder|der|die|das|den|dem|ist|sind|nicht|von|vom|mit|aus|bei|zum|zur|für|auf|keine?n?|noch|nur|wird|werden|seit|bis|als|eine?[nmr]?|alle|laut)\b|^[A-ZÄÖÜ][a-zäöüß]{3,}', re.M)
 
     def missing(self, texts):
@@ -3247,7 +4369,10 @@ class LanguageTest(unittest.TestCase):
             page = (app.ROOT / name).read_text(encoding='utf-8').split('<body')[1]
             page = re.sub(r'<select class="langSelect".*?</select>', '', page, flags=re.S)
             self.assertEqual(self.missing(html.unescape(a or b) for a, b in re.findall(r'>([^<]+)<|(?:placeholder|aria-label|title|alt)="([^"]+)"', page)), [], name)
-        for name in ('app.js', 'login.js'):
+        self.assertEqual(self.missing(t for w in tafeln.WIDGETS.values() for t in (w['name'], w['text'], w['gruppe'])), [], 'widgets.json')
+        self.assertEqual(self.missing(t for name, text, _ in tafeln.TEMPLATES.values() for t in (name, text)), [], 'Vorlagen')
+        self.assertEqual(self.missing([*profil.BRANCH_NAMES, *profil.KINDS, *profil.STEPS, *(t[k] for t in profil.templates() for k in ('name', 'text')), *(v[0] for v in regeln.FIELDS.values()), *(t['name'] for t in regeln.templates()), *(n for f in regeln.FIELDS.values() if f[1] == 'wahl' for n in f[2].values())]), [], 'Auswahllisten')
+        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js'):
             lines = [l for l in (app.ROOT / name).read_text(encoding='utf-8').split('\n') if not l.lstrip().startswith('//') and "mailto:" not in l]
             code = re.sub(r'const SUGGEST=\{.*?\n\}', '', '\n'.join(lines), flags=re.S)
             # Nur Texte mit Leerzeichen oder Umlaut, einzelne Wörter sind im Programm oft Schlüssel.
@@ -3268,6 +4393,12 @@ class LanguageTest(unittest.TestCase):
             self.assertEqual(sprache.english(german), wanted)
         for foreign in ('Cyberangriff auf Stadtwerke von Musterstadt', 'Neu: Firefox 150 ist da', 'Mehrere Schwachstellen in Cisco IOS', 'Rahmenvertrag inkl. Wartung und Support', '10.0.20348.2966', 'CVE-2026-1234', ''):
             self.assertEqual(sprache.english(foreign), foreign)
+
+    def test_only_real_months_are_dates(self):
+        for foreign in ('Fortinet FortiOS Pufferfehler (12.31.2024)', 'Foo (10.20.1000)', '10.15.2025', '10.00.2025'):
+            self.assertEqual(sprache.english(foreign), foreign)
+        self.assertEqual(sprache.english('Stand 12.31.2024'), 'As of 12.31.2024')
+        self.assertEqual(sprache.english('Stand 31.12.2024'), 'As of 31 Dec 2024')
 
 
 class PdfTest(unittest.TestCase):

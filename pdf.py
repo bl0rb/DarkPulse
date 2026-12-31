@@ -67,7 +67,11 @@ class Document:
         lines, line = [], b''
         for word in encode(value).split():
             while width(word, size, bold) > space:
-                cut = next(n for n in range(len(word), 0, -1) if width(word[:n], size, bold) <= space)
+                used, cut = 0, 0
+                while used + width(word[cut:cut + 1], size, bold) <= space:
+                    used += width(word[cut:cut + 1], size, bold)
+                    cut += 1
+                cut = max(cut, 1)
                 if line:
                     lines.append(line)
                     line = b''
@@ -160,6 +164,27 @@ def _updates(doc, rows, full):
             doc.text('Watchlist: ' + r['finding'], 9, indent=14, after=1)
         doc.text('Empfehlung: ' + r['advice'] + ('. ' + r['note'] if full and r['note'] else ''), 9.5, indent=14, after=1)
         doc.text('Quelle: ' + r['url'], 8.5, color=LINK, indent=14, url=r['url'], after=7)
+
+
+def report(title, organisation, sections, created, english=False):
+    """Bericht aus den Abschnitten von berichte.py."""
+    doc = Document('Lagebild – '+title, 'Lagebild · nach festen Regeln erstellt · erzeugt '+moment(created), english)
+    doc.text('Lagebild'+(' · '+organisation if organisation else ''), 10, True, MUTED, after=0)
+    doc.text(title, 19, True, after=2)
+    doc.text('Stand '+moment(created), 9.5, color=MUTED, after=8)
+    for s in sections:
+        doc.heading(s['title'])
+        if s['empty']:
+            doc.text(s['empty'], color=MUTED)
+        for i in s['items']:
+            doc.need(32)
+            doc.text(i['text'], 10, i['bold'], after=1)
+            if i['detail']:
+                doc.text(i['detail'], 9, color=MUTED, indent=14, after=1)
+            if i['url']:
+                doc.text((i['source'] or 'Quelle')+': '+i['url'], 8.5, color=LINK, indent=14, url=i['url'], after=1)
+            doc.y -= 4
+    return doc.output()
 
 
 def briefing(data, overview, kind, english=False):

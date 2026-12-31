@@ -20,6 +20,7 @@ NAME = 'tenable'
 DEFAULTS = dict(enabled=False, url='', access='', secret='', days=30, pin='')
 DAYS = (7, 30, 90, 365)
 PAGE, MAX_PAGES, MAX_ANSWER = 1000, 300, 60000000
+CUT = 'Nur die ersten '  # Daran erkennt app.log_risks eine gekürzte Liste.
 BATCH, DETAIL_PAGE, MAX_DETAIL_PAGES = 50, 500, 400
 
 
@@ -137,7 +138,7 @@ def request(settings, path, body=None, timeout=90):
         connection.request('GET' if body is None else 'POST', urlsplit(settings['url']).path + '/rest/' + path, body, headers)
         response = connection.getresponse()
         raw, end = io.BytesIO(), time.monotonic() + 300
-        for data in iter(lambda: response.read(65536), b''):
+        for data in iter(lambda: response.read1(65536), b''):
             raw.write(data)
             if raw.tell() > MAX_ANSWER:
                 raise TenableError('Antwort zu groß')
@@ -211,7 +212,7 @@ def findings(settings, progress=lambda text: None):
         progress('{} CVEs gelesen'.format(len(found)))
         if len(rows) < PAGE or len(found) == before:  # Wiederholt der Server eine Seite, ist hier Schluss.
             return found, ''
-    return found, 'Nur die ersten {} von {} CVEs gelesen'.format(MAX_PAGES * PAGE, total)
+    return found, CUT + '{} von {} CVEs gelesen'.format(MAX_PAGES * PAGE, total)
 
 
 def details(settings, wanted, progress=lambda text: None):

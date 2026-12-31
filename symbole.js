@@ -61,6 +61,6 @@ const SYMBOLS={
  kritisch:['flamme',RED],hoch:['sirene',AMBER],mittel:['sirene',BLUE],niedrig:['sirene',GREY],'ohne Stufe':['sirene',GREY],
  critical:['flamme',RED],kev:['auge',AMBER],updates:['update',GREEN],new:['funke',CYAN]
 }
-const PAGE_SYMBOLS={uebersicht:'tacho',briefing:'urkunde',meldungen:'zeitung',ransomware:'schloss',auswertung:'saeulen',lieferketten:'netz',watchlist:'auge',tenable:'server',ki:'funke',quellen:'sender',zugang:'schluessel'}
+const PAGE_SYMBOLS={uebersicht:'tacho',risikoprofil:'schild',radar:'raster',massnahmen:'haken',gruppen:'maske',verlauf:'verlauf',hinweise:'sirene',briefing:'urkunde',meldungen:'zeitung',ransomware:'schloss',auswertung:'saeulen',lieferketten:'netz',watchlist:'auge',tenable:'server',ki:'funke',quellen:'sender',zugang:'schluessel'}
 const HEAD_SYMBOLS=[[/lieferanten/i,'netz'],[/handeln/i,'blitz'],[/watchlist|treffer|einträge/i,'auge'],[/briefing/i,'urkunde'],[/neu/i,'funke'],[/karte|weltweit|länder|nach land|maptitle/i,'globus'],[/verlauf|seit 1999|je tag|charttitle/i,'verlauf'],[/branche/i,'raster'],[/gruppen/i,'maske'],[/hersteller/i,'wuerfel'],[/datenpannen/i,'leck'],[/zero-day|ausgenutzt/i,'kaefer'],
  [/opfer|vorfälle/i,'angriff'],[/wer beliefert/i,'netz'],[/meldungen|berichte|thema/i,'zeitung'],[/hinzufügen|einladen/i,'plus'],[/system|cves/i,'server'],[/person/i,'person'],[/anmeldung/i,'schluessel'],[/quelle/i,'sender'],[/endpunkt|gesendet/i,'funke'],[/liest|abdeckung|dringlichkeit/i,'buch']]

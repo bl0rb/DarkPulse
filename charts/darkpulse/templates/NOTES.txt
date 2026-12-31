@@ -1,0 +1,20 @@
+{{- $name := include "darkpulse.fullname" . -}}
+Lagebild {{ .Chart.AppVersion }} ist installiert.
+{{ if .Values.ingress.enabled }}
+Adresse: https://{{ .Values.ingress.host }}
+{{- else }}
+Öffnen, der Port 64411 muss dabei gleich bleiben:
+
+  kubectl -n {{ .Release.Namespace }} port-forward deploy/{{ $name }} 64411:64411
+
+Danach http://127.0.0.1:64411 im Browser.
+{{- end }}
+
+Beim ersten Mal das Admin-Konto anlegen. Den Einrichtungscode dafür zeigt das Protokoll:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $name }} | grep Einrichtungscode
+{{ if not .Values.persistence.key.existingSecret }}
+Den Schlüssel der Datenbank einmal an einem anderen Ort sichern. Ohne ihn ist auch eine Sicherung nicht lesbar:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ $name }} -- cat /schluessel/datenbank.key
+{{- end }}

@@ -20,3 +20,6 @@ login.json
 icon-options/
 /darkpulse.png
 /darkpulse.svg
+
+# Gebaute macOS-App
+/dist/

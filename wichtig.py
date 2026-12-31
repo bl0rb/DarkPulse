@@ -47,9 +47,9 @@ ENGLISH = [re.compile(p) for p in (
     r'^(?:[A-Z][\w-]+ (?:[Gg]iant|[Ff]irm|[Cc]ompany|[Cc]hain|[Mm]aker) )?' + deutsch.NAME + r' (?i:confirms?|says?|hit|discloses?|warns?|suffers?|takes|breached|breach|data breach|cyberattack|restoring|restricts|wrestles|declares|governor|delays|reports?|suspends|officials|links|disrupted|courts|loses|exposes|patches|urges|is|was)\b')]
 # Wörter, die in vielen Überschriften stehen und keine Stelle benennen.
 GENERIC = re.compile(r'(?:cyber|hacker|daten|sicherheits|ransomware|online|kunden|it$|ki$|ai$)\w*|\w*(?:angriff\w*|attacke\w*|leck|panne|vorfall|mitarbeiter\w*|dienstleister\w*|zulieferer|bank|banken|behörde\w*|kunden|nutzer\w*|minister\w*|konzern\w*|firma|firmen)|(?:uni)?klinik\w*|krankenhauser|krankenhaus|universitat\w*|hochschule\w*|schulen?|flughafen|sparkassen?|volksbank|stadtwerke\w*|gemeinde\w*|verwaltung|ministerium|praxis|airport|clinic|school|schools|college', re.I)
-STOP = set('der die das und von für mit bank stadt land kreis gruppe group giant global online cloud digital health hospital hospitals university state city county french german austrian swiss british japan china europe europa '
+STOP = {analysis.norm(w) for w in ('der die das und von für mit bank stadt land kreis gruppe group giant global online cloud digital health hospital hospitals university state city county french german austrian swiss british japan china europe europa '
            'deutschland frankreich spanien italien schweiz österreich nach december dezember january januar weihnachten christmas kunden daten hackers hacker breach confirms says data attack cyberattack security sicherheit '
-           'dienstleister behörde polizei nutzer app apps systems system service services company software network report news update recap public credentials customers zulieferer mutter konzern firmen energy energie solution department financial insurance bankdaten möglicher mail email used using were platform provider major grosste grosse unbekannt north south west east new'.split())
+           'dienstleister behörde polizei nutzer app apps systems system service services company software network report news update recap public credentials customers zulieferer mutter konzern firmen energy energie solution department financial insurance bankdaten möglicher mail email used using were platform provider major grosste grosse unbekannt north south west east new').split()}
 
 
 # „Omaha-Douglas County“ hat nichts mit der Parfümerie zu tun.
@@ -108,11 +108,15 @@ def groups(reports, excluded=frozenset()):
     """Berichte über denselben Vorfall zusammenlegen: gleicher Name der betroffenen Stelle, höchstens sieben Tage nach dem letzten Bericht."""
     # Ein Wort, das irgendwo klein geschrieben vorkommt, ist kein Eigenname.
     plain = {w for r in reports for w in re.findall(r'(?<![\w-])[a-zäöüß]{3,}(?![\w-])', r['title'])}
-    named = [(r, names(r['title'], plain | excluded) | bodies(r)) for r in sorted(reports, key=lambda r: (r['day'], r['title']))]
-    known = {w for _, found in named for w in found}
+    named = []
+    for r in sorted(reports, key=lambda r: (r['day'], r['title'])):
+        # Verglichen wird mit Umlaut, damit „über“ nicht den Namen Uber ausschließt.
+        common = {analysis.norm(w) for w in re.findall(r'\w+', r['title']) if w.lower() in plain}
+        named.append((r, common, names(r['title'], common | excluded) | bodies(r)))
+    known = {w for _, _, found in named for w in found}
     result = []
-    for r, found in named:
-        words = (set(analysis.norm(COUNTY.sub(' ', r['title'])).replace('-', ' ').split()) | found) & known
+    for r, common, found in named:
+        words = (set(analysis.norm(COUNTY.sub(' ', r['title'])).replace('-', ' ').split())-common | found) & known
         hit = next((g for g in reversed(result) if analysis._days(g['last'], r['day']) <= 7 and (found & g['words'] or words & g['names'])), None)
         if hit is None:
             hit = dict(names=set(), words=set(), last=r['day'], reports=[])
@@ -159,5 +163,6 @@ def top(reports, limit=10, excluded=frozenset()):
             at = max(r['published'] or r['day'] for r in g['reports'])
             rows.append(dict(rating, at=at, day=at[:10], de=lead(g['reports'], True), en=lead(g['reports'], False),
                              state='new' if any(r.get('state') == 'new' for r in g['reports']) else '',
+                             urls=[r['url'] for r in g['reports']],
                              reports=[{k: r[k] for k in ('title', 'url', 'source', 'day')} for r in reversed(g['reports'][-8:])]))
     return sorted(rows, key=lambda r: (r['at'], r['score'], r['de']['title']), reverse=True)[:limit]
