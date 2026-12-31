@@ -361,6 +361,7 @@ function showPage(focus){
 function render(){
  const d=state
  stampLine()
+ versionLine(d.version)
  tellApp({own:levelLine('Eigene Stufe',d.mine),world:levelLine('Weltweit',d.threat)})
  for(const el of document.querySelectorAll('[data-admin]'))el.hidden=!d.me.admin
  if(!d.me.admin&&(page==='ki'||page==='zugang'))return location.replace('#uebersicht')
@@ -383,6 +384,14 @@ function render(){
  if(page==='verlauf')coursePage()
  if(page==='quellen')sourcePage(d)
  if(!$('kiosk').hidden)kioskPage(d)
+}
+// Ausgeblendet bleibt nur diese eine Version, die nächste meldet sich wieder.
+function versionLine(v){
+ $('version').words=' · Version '+v.now
+ const box=$('update'),show=!!v.new&&localStorage.getItem('versionAus')!==v.new
+ box.hidden=!show
+ if(show)fill('update',h('span',{text:'Version '+v.new+' ist da, hier läuft '+v.now+'.'}),link('Was ist neu?',v.notes),link('So aktualisieren',v.guide),
+  h('button',{type:'button',cls:'linkish',onclick:()=>{localStorage.setItem('versionAus',v.new);box.hidden=true},text:'Ausblenden'}))
 }
 function stampLine(){
  const d=page==='meldungen'?current:page==='ransomware'?rCurrent:state

@@ -61,6 +61,7 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 | Teil | Aufgabe |
 | --- | --- |
 | `macos/DarkPulse.swift` | Fenster (WebKit), Menüs, Symbol in der Menüleiste, Mitteilungen, Sichern und Herunterladen |
+| `macos/Update.swift`, `macos/signieren.swift` | Suche nach Updates, Prüfung und Austausch; Signatur im Release-Ablauf |
 | `macos/start.py` | legt Datenordner und Port fest und startet `app.py` |
 | `macos/bauen.sh` | baut App und DMG für Apple-Chips und Intel, mit den Programmdateien aus `.dockerignore` |
 | `macos/pruefen.sh` | prüft ein fertiges DMG: Signatur, Start, Antwort, Sicherung, Ende |
@@ -68,7 +69,8 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Server und Fenster** sind zwei Prozesse. Der Server hängt an der Standardeingabe und endet mit der App, auch wenn sie abstürzt. Endet der Server von selbst, zeigt die App den Grund und bietet einen Neustart an.
 - **Python 3.15 und SQLCipher** kommen fertig aus dem Netz, beide mit fester Prüfsumme. `curl` ist das von macOS. Bei einer neuen Python-Version stehen Version, Stand und beide Prüfsummen oben in `bauen.sh`.
 - **Seite und App:** Die Seite meldet Stufen, offene Hinweise und Abruf über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an, nicht von einer Anmeldeseite. Fremde Links öffnet sie im Browser, nur die Anmeldung bei Microsoft bleibt im Fenster.
-- **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht. Die App aktualisiert sich nicht selbst.
+- **Update:** Die App lädt DMG und Signatur (Ed25519) vom Release auf GitHub. Vertraut wird allein der Signatur, der öffentliche Schlüssel steht als `UpdateKey` in der `Info.plist`. Danach prüft sie Kennung, Version (nur neuere), verlangtes macOS, die Signatur des Pakets und ob das neue Python startet. Erst dann sichert sie die Datenbank, beendet den Server und ersetzt sich in einem Schritt. Scheitert etwas, bleibt die alte Fassung.
+- **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht.
 
 ## Helm-Chart
 

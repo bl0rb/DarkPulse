@@ -1,5 +1,15 @@
 # Änderungen
 
+## 2.7.0 (31.12.2026)
+
+- **Versionscheck:** Lagebild fragt zweimal täglich nach, ob es eine neuere Version gibt, und zeigt Verwaltern einen Hinweis. Welche Version läuft, steht jetzt unten auf jeder Seite. Abschalten lässt sich das mit `LAGEBILD_VERSIONSCHECK=0`.
+- **Update aus der macOS-App:** **Nach Updates suchen …** lädt die neue Fassung, prüft ihre Signatur, sichert die Datenbank und startet neu. Wer noch 2.6.0 nutzt, ersetzt die App einmal von Hand, siehe [Aktualisieren](README.md#aktualisieren).
+- **Flaggen** neben den Ländernamen in Listen, Diagrammen und Auswahlfeldern. Windows zeigt an ihrer Stelle den Ländercode.
+- **Widget-Katalog:** Eine Skizze zeigt bei jedem Widget, wie es seinen Inhalt darstellt. Ein Klick daneben schließt den Katalog.
+- **macOS-App:** „Daten sichern …“ konnte manchmal ohne Meldung hängen bleiben, ohne eine Datei anzulegen. Das ist behoben.
+- **Länderflaggen** vor den Ländernamen in Listen, Karten und Meldungen, in Auswahlfeldern dahinter. Windows zeigt in Chrome und Edge statt der Flagge den Ländercode, etwa „DE“.
+- **Katalog der Widgets:** Eine Skizze zeigt, wie jedes Widget aussieht, statt einer orangenen Fläche. Ein Klick neben das Fenster schließt ihn.
+
 ## 2.6.0 (31.12.2026)
 
 Enthält auch die Versionen 2.1.0 bis 2.5.0, die nicht einzeln erschienen sind: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Angreifergruppen, Maßnahmen und Berichte.

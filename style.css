@@ -78,6 +78,7 @@ input::placeholder{color:var(--hint)}
 @media(max-width:48em){#rings{width:5.143rem;height:5.143rem;margin-block:0}.hero #state{min-height:3em}}
 #notice,.errorText{color:#ffb185;overflow-wrap:anywhere}
 #notice:empty,.errorText:empty{display:none}
+#update{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem 1rem}
 .warning{border-left:3px solid var(--warning);padding:.571rem 1rem;background:var(--note);border-radius:0 .5rem .5rem 0}
 
 .tag{font-weight:600;padding:3px .571rem;border-radius:var(--r-tag);display:inline-block;background:var(--tag);color:var(--tag-ink);white-space:nowrap}
@@ -597,7 +598,7 @@ textarea{width:100%;min-height:10rem;padding:.714rem;background:var(--inset);col
 .sketch .low{fill:var(--faint)}.sketch .hot{fill:var(--s1)}.sketch .line{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.sketch .thick{stroke-width:7}.sketch .line.low{stroke:var(--faint)}.sketch .line.hot{stroke:var(--s1)}
 textarea{background:var(--box);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-control);padding:.571rem var(--pad-control);font:500 var(--ui-size)/1.5 inherit;font-family:inherit;width:100%;resize:vertical}.aiForm .wide{grid-column:1/-1}.aiForm>label select{color:var(--ink);width:100%}
 /* Vollbild: nur das Dashboard, für den Büromonitor */
-body.wall header,body.wall .hero,body.wall .boardTools,body.wall .credit,body.wall #notice{display:none}body.wall main{width:calc(100% - 2.286rem);padding-block:calc(var(--stamp,0px) + 1.143rem) 1.143rem}
+body.wall header,body.wall .hero,body.wall .boardTools,body.wall .credit,body.wall #notice,body.wall #update{display:none}body.wall main{width:calc(100% - 2.286rem);padding-block:calc(var(--stamp,0px) + 1.143rem) 1.143rem}
 /* Leer nimmt der Stempel keinen Platz ein, bleibt aber da. Nur dann wird seine Änderung angesagt. */
 #wallStamp{position:fixed;inset:0 0 auto;z-index:7;margin:0}#wallStamp:not(:empty){padding:.571rem 1.143rem;background:var(--box);border-bottom:3px solid var(--warning);color:var(--warning);font-size:clamp(1.143rem,1.7vw,3rem);font-weight:600;line-height:1.3;text-align:center}
 #wallBar{position:fixed;right:1.143rem;bottom:1.143rem;z-index:7;opacity:.25}#wallBar:is(:hover,:focus-within){opacity:1}

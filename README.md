@@ -58,6 +58,18 @@ Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und au
 
 Alle drei enthalten dasselbe Programm. Ein Umzug ist jederzeit möglich, mit einer [Sicherung](#sichern) und dem Schlüssel der Datenbank.
 
+### Aktualisieren
+
+Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt, die macOS-App beim Start und alle sechs Stunden. Verwalter sehen dann oben auf der Seite einen Hinweis mit Links zu den Neuerungen und hierher. Welche Version läuft, steht ganz unten auf jeder Seite. Installiert wird nichts von selbst.
+
+| Weg | So geht es |
+| --- | --- |
+| **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --namespace lagebild --reset-then-reuse-values` |
+| **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
+
+Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
+
 ## Start mit Docker
 
 ```bash
@@ -74,7 +86,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | --- | --- |
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
-| Neue Programmversion | `git pull`, dann `docker compose pull && docker compose up -d` |
+| Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
 | Bestimmte Version | `LAGEBILD_VERSION=2.6.0 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
@@ -162,7 +174,7 @@ Alle Einstellungen stehen mit Erklärung in [values.yaml](charts/darkpulse/value
 - **Mitteilungen** unter **DarkPulse → Mitteilungen einrichten …** einschalten, siehe [Mitteilungen](#mitteilungen).
 - **Sichern:** **Ablage → Daten sichern …** schreibt eine geprüfte, verschlüsselte Kopie. Den Schlüssel einmal getrennt davon sichern, **Ablage → Schlüssel im Finder zeigen** führt hin.
 - **Ablage:** Daten in `~/Library/Application Support/DarkPulse`, Schlüssel in `~/.lagebild/datenbank.key`, Protokoll in `~/Library/Logs/DarkPulse`. Wer die App löscht, behält alle drei.
-- **Neue Version:** App beenden und durch die neue ersetzen.
+- **Neue Version:** Die App meldet sich und aktualisiert sich auf Wunsch selbst, siehe [Aktualisieren](#aktualisieren). Sie nimmt nur Fassungen an, die mit dem Schlüssel des Projekts signiert sind. Die letzten drei Sicherungen vor einem Update liegen im Datenordner unter `Sicherungen`. **Von 2.6.0 aus einmal von Hand:** App beenden und durch die neue aus dem DMG ersetzen, denn dort fehlte diese Funktion noch.
 - **Umzug von Docker oder Start.command:** App beenden, die Sicherung als `aktuell.sqlite` in den Datenordner legen, dort `aktuell.sqlite-wal` und `aktuell.sqlite-shm` löschen, falls vorhanden, und den zugehörigen Schlüssel an seinen Platz legen.
 - **Admin-Passwort vergessen:** App beenden und im Terminal ausführen:
 
@@ -476,6 +488,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 - Für andere Rechner einen Reverse-Proxy mit https verwenden, siehe [Zugriff von anderen Rechnern](#zugriff-von-anderen-rechnern).
 - Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne zusätzliche Rechte.
 - Links auf Leak-Seiten, Magnet-Links und Screenshots werden beim Einlesen verworfen.
+- Der Versionscheck fragt zweimal täglich bei GitHub nach, die macOS-App beim Start und alle sechs Stunden. Er nennt nichts über die Installation.
 - Abrufe enthalten keine Angaben zu eigenen Produkten. Die Watchlist verlässt den Rechner nur, wenn du sie für einen KI-Endpunkt freigibst.
 - Benachrichtigungen nach außen sind aus, bis ein Verwalter einen Kanal einrichtet. Ohne die Freigabe „Einzelheiten mitsenden“ nennen sie nur Anzahl und Stufe. Was wohin geht, steht unter [Datenschutz](docs/TECHNIK.md#datenschutz).
 
@@ -488,6 +501,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 | `LAGEBILD_PUBLIC_HOST` | leer, nur mit Docker Compose | Zusätzlich freigegebener Name für den Zugriff über einen Reverse-Proxy |
 | `LAGEBILD_ALLOWED_HOSTS` | `127.0.0.1:Port,localhost:Port` | Freigegebene Hostnamen |
 | `LAGEBILD_INTERVAL` | `15` | Minuten zwischen zwei automatischen Abrufen, `0` schaltet sie ab |
+| `LAGEBILD_VERSIONSCHECK` | leer | `0` schaltet die Frage nach einer neueren Version ab |
 | `LAGEBILD_VERSION` | `latest`, nur mit Docker Compose | Version des Images |
 | `LAGEBILD_BROWSER` | `1`, im Container `0` | Browser beim Start öffnen |
 
@@ -500,7 +514,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.7.0 (Datum)` ergänzen, in `charts/darkpulse/Chart.yaml` beide Versionen anpassen, mergen, dann das Tag `v2.7.0` auf `main` setzen und hochladen. Abschnitte mit „(mit 2.7.0 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.7.0 (Datum)` ergänzen, in `VERSION` und `charts/darkpulse/Chart.yaml` die Version anpassen, mergen, dann das Tag `v2.7.0` auf `main` setzen und hochladen. Abschnitte mit „(mit 2.7.0 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 

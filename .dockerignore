@@ -1,6 +1,7 @@
 # Nur Programmdateien gelangen ins Image, nie die lokale Datenbank mit der Watchlist.
 *
 !app.py
+!VERSION
 !datenbank.py
 !konto.py
 !requirements.txt

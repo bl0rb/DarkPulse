@@ -44,6 +44,7 @@
 <main>
 <div class="hero"><div><h1 id="pageTitle" tabindex="-1">Bedrohungslage</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div><div id="rings"><button type="button" id="ringStart" title="Alles aktualisieren" aria-label="Alles aktualisieren"><svg viewBox="0 0 120 120" aria-hidden="true"></svg></button><progress id="progress" class="sr" hidden aria-label="Fortschritt der Aktualisierung"></progress></div></div>
 <p id="notice" role="alert"></p>
+<p id="update" role="status" hidden></p>
 
 <section class="page" id="page-uebersicht">
   <div class="flex boardTools"><div class="flex" id="boardBar" role="group" aria-label="Dashboard"></div><span class="caption right" id="boardSaved" role="status"></span></div>
@@ -465,7 +466,7 @@
   <p>Nicht angebunden, aber zur Einordnung nützlich: <a href="https://konbriefing.com/en-topics/cyber-attacks-public-administration.html" target="_blank" rel="noopener">KonBriefing</a> (Angriffe auf Verwaltungen), <a href="https://www.shadowserver.org/statistics/" target="_blank" rel="noopener">Shadowserver</a> (Länderstatistiken), <a href="https://eurepoc.eu/database/" target="_blank" rel="noopener">EuRepoC</a> (dokumentierte Cybervorfälle, Datenstand März 2025) und <a href="https://radar.cloudflare.com/security/application-layer" target="_blank" rel="noopener">Cloudflare Radar</a> (Angriffsverkehr im Cloudflare-Netz).</p>
   <p>ENISA ist nicht angebunden. Die früheren Feeds sind abgeschaltet, und es gibt keinen offiziellen Ersatz für Trends und Lageberichte.</p></article>
 </section>
-<p class="credit">Eine Entwicklung von <a href="https://werkworks.de" target="_blank" rel="noopener">WerkWorks</a></p>
+<p class="credit">Eine Entwicklung von <a href="https://werkworks.de" target="_blank" rel="noopener">WerkWorks</a><span id="version"></span></p>
 </main>
 
 <section id="kiosk" hidden aria-label="Ansicht für den Büromonitor">

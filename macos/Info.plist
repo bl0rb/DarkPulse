@@ -19,6 +19,8 @@
 	<key>LSMultipleInstancesProhibited</key><true/>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>WerkWorks · MIT-Lizenz</string>
+	<!-- Öffentlicher Schlüssel für Updates, siehe Update.swift. Der geheime liegt als Secret UPDATE_SIGNING_KEY auf GitHub. -->
+	<key>UpdateKey</key><string>QI2EthwNTbZDaCM5TVPIXOZiQM6A4+GFVpVa+TX51oY=</string>
 	<!-- Der Server läuft auf diesem Rechner und spricht dort http. -->
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

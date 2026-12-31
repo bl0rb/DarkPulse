@@ -51,6 +51,8 @@ from datenbank import sqlite3
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('LAGEBILD_DATA') or ROOT) / 'aktuell.sqlite'
+VERSION = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
+PROJECT = 'bl0rb/DarkPulse'
 KEV = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
 NVD = 'https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-{}.json.gz'
 NVD_API = ('https://services.nvd.nist.gov/rest/json/cves/2.0?pubStartDate={}T00:00:00.000Z&pubEndDate={}T23:59:59.000Z'
@@ -2109,11 +2111,55 @@ def next_sync():
     return last and (dt.datetime.fromisoformat(last.replace('Z','+00:00'))+dt.timedelta(minutes=status['interval'])).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+# --- Versionscheck --------------------------------------------------------
+
+VERSION_PACE = 720  # Minuten
+
+
+def version_key(text):
+    """Vergleichbar gemacht, eine Vorabversion steht vor ihrer fertigen. Alles andere als 1.2.3 oder 1.2.3-rc.1 ist keine Version."""
+    found = re.fullmatch(r'v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(-[0-9A-Za-z.-]{1,40})?', text or '', re.A)
+    return (*(int(n) for n in found.groups()[:3]), not found[4]) if found else None
+
+
+def version_wanted():
+    return bool(status.get('interval')) and os.environ.get('LAGEBILD_VERSIONSCHECK') != '0'
+
+
+def version_check():
+    """Fragt GitHub zweimal täglich nach der neuesten Fassung. Die Anfrage enthält nichts über diese Installation."""
+    if not version_wanted():
+        return
+    with database() as db:
+        last = db.execute("SELECT value FROM meta WHERE key='version_checked'").fetchone()
+        if last and now(-VERSION_PACE) < last[0] <= now():
+            return
+        set_meta(db, 'version_checked', now())  # Vorher, damit auch ein gescheiterter Versuch die Pause einhält.
+    try:
+        tag = json.loads(fetch('https://api.github.com/repos/'+PROJECT+'/releases/latest', limit=1000000, until=time.monotonic()+20)).get('tag_name')
+        if not isinstance(tag, str) or not version_key(tag):
+            raise ValueError('unerwartete Antwort')
+    except (FetchError, ValueError, AttributeError) as exc:
+        return print('Versionscheck', exc, flush=True)
+    with database() as db:
+        set_meta(db, 'version_latest', tag.lstrip('v'))
+
+
+def version_state():
+    """Laufende Version und, falls es sie gibt, die neuere. Die Adressen entstehen hier und nicht aus der Antwort."""
+    with database() as db:
+        row = db.execute("SELECT value FROM meta WHERE key='version_latest'").fetchone()
+    new = row[0] if row and version_wanted() and (version_key(row[0]) or (0,)) > (version_key(VERSION) or (0,)) else ''
+    page = 'https://github.com/'+PROJECT
+    return dict(now=VERSION, new=new, notes=page+'/releases/tag/v'+new if new else '', guide=page+'/blob/v'+new+'/README.md#aktualisieren' if new else '')
+
+
 def scheduler():
     """Vergleicht mit der Uhrzeit, damit nach dem Ruhezustand des Rechners sofort aktualisiert wird."""
     checked = now()
     while not stopping.wait(10):
         try:
+            version_check()
             deliver_soon()  # Verschobenes nach der Ruhezeit und Eskalationen warten nicht auf den nächsten Abruf.
             if status['job']:
                 continue
@@ -4803,6 +4849,8 @@ def for_person(data, microsoft, user):
     """
     settings = entra.load(DB)
     admin = user['role'] == ADMIN
+    known = version_state()
+    data['version'] = known if admin else dict(now=known['now'], new='', notes='', guide='')  # Aktualisieren kann nur, wer die Installation betreut.
     data['me'] = dict({k: v for k, v in user.items() if k != 'owner'}, microsoft=microsoft, admin=admin, tenant=settings['tenant'] if admin else '', client=settings['client'] if admin else '', public=public_site() if admin else '')
     if not admin:
         data.update(scan=dict(data['scan'], error=HIDDEN if data['scan']['error'] else None), ai=dict(data['ai'], url='', model='', error=HIDDEN if data['ai']['error'] else '', errors={k: HIDDEN for k in data['ai']['errors']}), tenable=dict(data['tenable'], url='', fingerprint=''))

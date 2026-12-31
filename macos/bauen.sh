@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 PYTHON=3.15.3 STAND=20261215 MINDESTENS=13.0
 SUMME_arm64=84b278fa787bc1df60ca98b94e717170ac663718e63e0babaa5777d152578646
 SUMME_x86_64=db6b7cd50c3ef04829f2d188d1ca78c4c3a5779f3dc9818229d83d08686ad198
-VERSION="${1:-$(awk '/^## [0-9]/ {print $2; exit}' CHANGELOG.md)}"
+VERSION="${1:-$(cat VERSION)}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "Ungültige Version: $VERSION"; exit 1; }
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 KURZ="${PYTHON%.*}" LADEN="${DARKPULSE_DOWNLOADS:-dist/downloads}"
@@ -52,6 +52,7 @@ unzip -q "$BAU"/rad/*.whl -d "$LIB/site-packages"
 echo "== Lagebild $VERSION"
 # Dieselbe Liste wie für das Image: .dockerignore nennt alle Programmdateien.
 sed -n 's/^!//p' .dockerignore | while read -r datei; do cp -R "$datei" "$INHALT/Resources/lagebild/"; done
+echo "$VERSION" > "$INHALT/Resources/lagebild/VERSION"
 cp macos/start.py macos/LIZENZEN.txt "$INHALT/Resources/"
 cp LICENSE "$INHALT/Resources/LICENSE.txt"
 cp macos/DarkPulse.icns "$INHALT/Resources/"
@@ -60,8 +61,10 @@ cp macos/DarkPulse.icns "$INHALT/Resources/"
 sed "s/__VERSION__/$VERSION/" macos/Info.plist > "$INHALT/Info.plist"
 
 echo "== Programm"
-cp macos/DarkPulse.swift "$BAU/main.swift"
-uebersetze() { swiftc -O -swift-version 5 -target "$1-apple-macos$MINDESTENS" -o "$BAU/programm-$1" "$BAU/main.swift"; }
+mkdir "$BAU/quelle"
+cp macos/DarkPulse.swift "$BAU/quelle/main.swift"
+cp macos/Update.swift "$BAU/quelle/"
+uebersetze() { swiftc -O -swift-version 5 -target "$1-apple-macos$MINDESTENS" -o "$BAU/programm-$1" "$BAU"/quelle/*.swift; }
 uebersetze x86_64 & NEBENBEI=$!
 uebersetze arm64
 wait "$NEBENBEI"

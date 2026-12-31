@@ -50,7 +50,8 @@ def main(args):
     here = Path(__file__).resolve().parent
     sys.path.insert(0, str(here / 'lagebild' if (here / 'lagebild').is_dir() else here.parent))
     if not args:
-        os.environ.update(LAGEBILD_HOST='127.0.0.1', LAGEBILD_PORT=str(free_port()), LAGEBILD_BROWSER='0', LAGEBILD_ALLOWED_HOSTS='')
+        os.environ.update(LAGEBILD_HOST='127.0.0.1', LAGEBILD_PORT=str(free_port()), LAGEBILD_BROWSER='0', LAGEBILD_ALLOWED_HOSTS='',
+                          LAGEBILD_VERSIONSCHECK='0')  # Das übernimmt die App selbst, siehe Update.swift.
         threading.Thread(target=end_with_window, daemon=True).start()
     import app
     app.COOKIE = 'darkpulse_'  # Im selben Browser bleibt so auch ein Lagebild aus Docker angemeldet.
