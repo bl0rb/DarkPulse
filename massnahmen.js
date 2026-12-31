@@ -1,21 +1,27 @@
 'use strict'
 // Seite „Maßnahmen“, persönliche Briefings und Berichte.
-const M={page:0,seq:0,data:null},T_STATE={offen:['Offen','orange'],pruefung:['In Prüfung',''],arbeit:['In Bearbeitung',''],behoben:['Behoben','green'],akzeptiert:['Risiko akzeptiert','purple'],nicht:['Nicht betroffen','plain']},T_PRIO={kritisch:['Kritisch','red'],hoch:['Hoch','orange'],mittel:['Mittel','plain'],gering:['Gering','plain']},T_DUE={ueberfaellig:['Überfällig','red'],bald:['Bald fällig','orange'],vorlage:['Wiedervorlage','orange']}
+const M={page:0,shown:0,seq:0,data:null},T_STATE={offen:['Offen','orange'],pruefung:['In Prüfung',''],arbeit:['In Bearbeitung',''],behoben:['Behoben','green'],akzeptiert:['Risiko akzeptiert','purple'],nicht:['Nicht betroffen','plain']},T_PRIO={kritisch:['Kritisch','red'],hoch:['Hoch','orange'],mittel:['Mittel','plain'],gering:['Gering','plain']},T_DUE={ueberfaellig:['Überfällig','red'],bald:['Bald fällig','orange'],vorlage:['Wiedervorlage','orange']}
 const taskTags=t=>[tag(...T_STATE[t.status]),tag('Priorität '+T(T_PRIO[t.prioritaet][0]),T_PRIO[t.prioritaet][1]),t.frist?tag(...T_DUE[t.frist]):null]
 const taskLine=t=>[h('button',{type:'button',cls:'linkish',data:{key:'massnahme '+t.id},onclick:()=>taskOpen(t.id)},raw(t.titel)),h('small',null,t.verantwortlich?raw(t.verantwortlich):T('Ohne Verantwortliche'),t.faellig?' · '+T('fällig '+date(t.faellig)):''),h('span',{cls:'tags'},taskTags(t))]
 async function taskPage(reset){
  if(reset)M.page=0
  const token=++M.seq
+ $('tkPrev').disabled=$('tkNext').disabled=true
  try{
   const d=await get('/massnahmen',{q:$('tkQ').value,status:$('tkState').value,prioritaet:$('tkPrio').value,frist:$('tkDue').value,person:$('tkWho').value,page:M.page});if(token!==M.seq||page!=='massnahmen')return
+  M.shown=M.page
+  if(M.page&&M.page*30>=d.total){M.page=Math.max(0,Math.ceil(d.total/30)-1);return taskPage()}
   M.data=d
   const who=$('tkWho').value;$('tkWho').replaceChildren(option('Alle Verantwortlichen',''),...d.people.map(p=>new Option(p,p)));$('tkWho').value=d.people.includes(who)?who:''
   fill('tkCards',[['Aktiv',d.active,'aktiv',''],['Überfällig',d.late,'','ueberfaellig'],['Bald fällig',d.soon,'','bald'],['Wiedervorlage',d.again,'','vorlage']].map(([name,n,state,due],i)=>h('button',{type:'button',data:{key:name},style:'--tone:var(--'+['s1','critical','serious','warning'][i]+')','aria-pressed':String($('tkState').value===state&&$('tkDue').value===due),onclick:()=>{$('tkState').value=state;$('tkDue').value=due;taskPage(true)}},h('span',{text:name}),h('strong',{text:num(n)}),h('small',{text:['offen, in Prüfung oder in Arbeit','Frist verstrichen','in den nächsten 7 Tagen','erneut prüfen'][i]}))))
   fill('tkRows',d.rows.length?lines(d.rows.map(taskLine)):none(Object.keys(d.counts).length?'Keine Maßnahme in dieser Auswahl.':'Noch keine Maßnahme angelegt. Sie entsteht hier oder direkt aus einer Meldung, Schwachstelle oder einem Risiko.'))
   $('tkTotal').words=d.total?num(M.page*30+1)+'–'+num(M.page*30+d.rows.length)+' von '+num(d.total):'Keine Treffer';$('tkPrev').disabled=!M.page;$('tkNext').disabled=(M.page+1)*30>=d.total
- }catch(e){if(token===M.seq)fail(e)}
+ }catch(e){if(token===M.seq){M.page=M.shown;$('tkPrev').disabled=!M.page;$('tkNext').disabled=false;fail(e)}}
 }
-async function taskOpen(id){try{taskForm(await get('/massnahmen',{id}))}catch(e){fail(e)}}
+async function taskOpen(id){
+ const token=++dSeq
+ try{const t=await get('/massnahmen',{id});if(token===dSeq)taskForm(t)}catch(e){if(token===dSeq)fail(e)}
+}
 // Aus einer Meldung heraus: Titel und Verknüpfung sind schon ausgefüllt.
 const taskFrom=(titel,bezug,prioritaet='mittel')=>h('button',{type:'button',onclick:()=>taskForm({titel:titel.slice(0,200),prioritaet,bezug:[{...bezug,titel:bezug.titel.slice(0,400)}]}),text:'+ Maßnahme anlegen'})
 function taskForm(t={}){

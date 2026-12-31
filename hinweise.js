@@ -1,7 +1,7 @@
 'use strict'
 // Seite „Hinweise“: Meldungen der eigenen Regeln, Regel-Editor und Kanäle. Geprüft und ausgewertet wird auf dem Server in regeln.py.
-const N={info:null,all:false,last:+localStorage.getItem('hinweis')||0,dirty:false}
-const A_LEVEL={alarm:['■ Alarm','red'],warnung:['▲ Warnung','orange'],info:['● Hinweis','plain']},A_CHANNEL={email:'E-Mail',teams:'Microsoft Teams',webhook:'Webhook'},A_STATE={offen:'wartet',gesendet:'gesendet',fehler:'fehlgeschlagen'}
+const N={info:null,all:false,last:+localStorage.getItem('hinweis')||0,dirty:false,seq:0}
+const A_LEVEL={alarm:['■ Alarm','red'],warnung:['▲ Warnung','orange'],info:['● Hinweis','plain']},A_CHANNEL={email:'E-Mail',teams:'Microsoft Teams',webhook:'Webhook'},A_STATE={offen:'wartet',gesendet:'gesendet',teil:'teilweise gesendet',fehler:'fehlgeschlagen',entfallen:'entfallen'}
 const browserOn=()=>localStorage.getItem('hinweisBrowser')==='an'&&'Notification' in window&&Notification.permission==='granted'
 
 // Kommt mit jeder Statusabfrage. Beim ersten Mal zählt nur der Stand, sonst käme Altes als neu.
@@ -17,11 +17,14 @@ async function tellBrowser(from){
  }catch(e){console.error(e)}
 }
 async function alertPage(){
- try{N.info=await get('/hinweise')}catch(e){return fail(e)}
+ const token=++N.seq
+ try{const d=await get('/hinweise');if(token!==N.seq)return;N.info=d}catch(e){return token===N.seq&&fail(e)}
  if(page==='hinweise')alertDraw()
 }
 const alertOpen=r=>r.cve?showCve(r.cve):dialog(raw(r.title),h('p',{text:r.text||'Keine weiteren Angaben.'}),h('p',{cls:'caption'},T('Regel'),': ',raw(r.rule_name),' · '+stamp(r.created)),r.url?h('p',null,link('Quelle öffnen',r.url)):null)
-const alertLine=(r,after)=>[h('button',{type:'button',cls:'linkish',onclick:()=>alertOpen(r)},raw(/^Eigene Stufe|weitere Treffer/.test(r.title)?T(r.title):r.title)),h('small',null,raw(r.rule_name),' · '+stamp(r.created),r.done?' · '+T('bestätigt von')+' ':'',r.done?raw(r.done_by):''),h('span',{cls:'tags'},tag(...A_LEVEL[r.level]),r.sent.map(s=>h('span',{cls:'tag '+(s.state==='fehler'?'red':'plain'),title:s.error?T(s.error):s.tried?stamp(s.tried):null},(s.stage===2?T('Eskalation')+' ':'')+T(A_CHANNEL[s.channel])+': '+T(A_STATE[s.state])))),
+// Verschickt, aber mit Fehlertext: Der Mailserver hat einzelne Empfänger abgelehnt.
+const sentState=s=>s.state==='gesendet'&&s.error?'teil':s.state
+const alertLine=(r,after)=>[h('button',{type:'button',cls:'linkish',onclick:()=>alertOpen(r)},raw(/^Eigene Stufe|weitere Treffer/.test(r.title)?T(r.title):r.title)),h('small',null,raw(r.rule_name),' · '+stamp(r.created),r.done?' · '+T('bestätigt von')+' ':'',r.done?raw(r.done_by):''),h('span',{cls:'tags'},tag(...A_LEVEL[r.level]),r.sent.map(s=>h('span',{cls:'tag '+({fehler:'red',teil:'orange'}[sentState(s)]||'plain'),title:s.error?T(s.error):s.tried?stamp(s.tried):null},(s.stage===2?T('Eskalation')+' ':'')+T(A_CHANNEL[s.channel])+': '+T(A_STATE[sentState(s)])))),
  r.done?null:h('button',{type:'button',data:{key:'fertig '+r.id},'aria-label':'Bestätigen: '+r.title,onclick:()=>alertDone({id:r.id},after),text:'Bestätigen'})]
 async function alertDone(what,after=alertPage){try{await post('/hinweise/erledigt',what);pool=new Map();const d=await get('/hinweise');alertBadge(d);await after()}catch(e){fail(e)}}
 VIEWS.hinweise=async({o,tiny})=>{const d=await shared('/hinweise'),open=d.rows.filter(r=>!r.done);return tiny?big(d.open,'offene Hinweise',d.open?'offen':'gut'):[open.length?lines(open.slice(0,o.anzahl).map(r=>alertLine(r,()=>drawBoard()))):none(d.rules.length?'Keine offenen Hinweise.':'Noch keine Regel angelegt.'),h('a',{href:'#hinweise',text:'Alle Hinweise und Regeln'})]}
@@ -89,7 +92,7 @@ function bindAlerts(){
  $('hwForm').oninput=()=>{N.dirty=true}
  $('hwForm').onsubmit=e=>{e.preventDefault();channelSend('/melden',Object.fromEntries(Object.entries(C_FIELDS).map(([id,key])=>[key,$(id).type==='checkbox'?$(id).checked:$(id).type==='number'?+$(id).value:$(id).value])),'Gespeichert.')}
  for(const b of document.querySelectorAll('[data-test]'))b.onclick=()=>channelSend('/melden/test',{kanal:b.dataset.test},'Testnachricht verschickt.')
- for(const b of document.querySelectorAll('[data-forget]'))b.onclick=()=>sure('Kanal löschen?','Adresse und Zugangsdaten dieses Kanals werden gelöscht.','Löschen',()=>{N.dirty=false;channelSend('/melden',{vergessen:b.dataset.forget},'Kanal gelöscht.')})
+ for(const b of document.querySelectorAll('[data-forget]'))b.onclick=()=>sure('Kanal löschen?','Adresse und Zugangsdaten dieses Kanals werden gelöscht, wartende Nachrichten entfallen.','Löschen',()=>{N.dirty=false;channelSend('/melden',{vergessen:b.dataset.forget},'Kanal gelöscht.')})
  $('hwBrowser').onchange=async e=>{
   const on=e.target.checked&&await Notification.requestPermission()==='granted'
   if(e.target.checked&&!on)$('hwState').words='Der Browser erlaubt keine Benachrichtigungen. Das lässt sich in seinen Einstellungen zu dieser Seite ändern.'

@@ -1,7 +1,7 @@
 'use strict'
 // Seiten „Verlauf“ und „Angreifergruppen“ sowie Abhängigkeiten von Lieferanten.
 const V={span:'90',a:'',b:'',data:null,seq:0},G={q:'',id:'',seq:0,data:null}
-const REASON={behoben:['Behoben','green'],geklaert:['Geklärt','green'],entfernt:['Produkt entfernt','plain'],abgelaufen:['Nicht mehr im Datenbestand','plain'],'neu bewertet':['Neu bewertet','plain']}
+const REASON={behoben:['Behoben','green'],geklaert:['Geklärt','green'],entfernt:['Produkt entfernt','plain'],abgelaufen:['Nicht mehr im Datenbestand','plain'],'neu bewertet':['Neu bewertet','plain'],'nicht mehr gemeldet':['Nicht mehr gemeldet','plain']}
 async function coursePage(){
  const token=++V.seq
  try{const d=await get('/verlauf',{tage:V.span,...(V.a&&V.b&&{a:V.a,b:V.b})});if(token!==V.seq||page!=='verlauf')return;V.data=d;courseDraw()}
@@ -17,7 +17,7 @@ function courseDraw(){
  fill('veOpen',d.open.length?lines(d.open.slice(0,30).map(riskLine)):none('Zurzeit ist kein eigenes Risiko offen.'));fill('veGone',d.gone.length?lines(d.gone.slice(0,30).map(goneLine)):none('In diesem Zeitraum endete kein Risiko.'))
  $('veFresh').words=d.fresh?plural(d.fresh,'Risiko kam','Risiken kamen')+' in den letzten 7 Tagen dazu.':''
  for(const [id,v] of [['veA',V.a],['veB',V.b]]){$(id).min=d.first||'';$(id).max=d.end;if(document.activeElement!==$(id))$(id).value=v}
- const c=d.compare,arrow=(a,b)=>a==null||b==null?(a??'–')+' → '+(b??'–'):a+' → '+b+(b===a?'':' ('+(b>a?'+':'−')+Math.abs(b-a)+')'),list=(title,rows,view)=>rows.length?[h('h3',{text:title}),h('ul',{cls:'points'},rows.slice(0,20).map(r=>h('li',null,raw(r.title),' ',h('small',{text:view(r)}))))]:null
+ const c=d.compare,arrow=(a,b)=>a==null||b==null?(a??'–')+' → '+(b??'–'):a+' → '+b+(b===a?'':' ('+(b>a?'+':'−')+Math.abs(b-a)+')'),list=(title,rows,view)=>rows.length?[h('h3',{text:title}),h('ul',{cls:'points'},rows.slice(0,20).map(r=>h('li',null,raw(r.title),' ',h('small',{text:view(r)}))),rows.length>20?h('li',{text:'und '+num(rows.length-20)+' weitere'}):null)]:null
  fill('veCompare',c?[table(['Wert',date(c.old.day)+' → '+date(c.new.day)],[['Eigene Stufe',arrow(c.old.own,c.new.own)],['Weltweite Stufe',arrow(c.old.world,c.new.world)],['Eigene Risiken',arrow(c.old.risks,c.new.risks)],['Datenabdeckung',arrow(c.old.coverage,c.new.coverage)]]),c.same?null:h('p',{cls:'warning',text:'Zwischen beiden Tagen haben sich Risikoprofil oder Formel geändert. Die Werte sind nicht direkt vergleichbar.'}),
   list('Neu hinzugekommen',c.added,r=>'Relevanz '+r.score),list('Nicht mehr dabei',c.removed,r=>'Relevanz '+r.score),list('Verändert',c.moved,r=>arrow(r.before,r.score)),!c.added.length&&!c.removed.length&&!c.moved.length?note('Die Risiken sind an beiden Tagen gleich.'):null]:null)
  fill('veProfiles',d.profiles.length?[h('h3',{text:'Änderungen am Risikoprofil'}),h('ul',{cls:'points'},d.profiles.map(p=>h('li',null,date(p.day),p.author?[' · ',raw(p.author)]:null)))]:null)
@@ -30,7 +30,7 @@ async function groupPage(){
  catch(e){if(token!==G.seq)return;if(G.id){G.id='';$('grInfo').words=e.message;groupPage()}else fail(e)}
 }
 const groupOpen=id=>{G.id=id;if(page==='gruppen')groupPage().then(()=>$('pageTitle').focus({preventScroll:true}));else location.hash='#gruppen'}
-const groupSave=async change=>{try{await post('/akteure/merken',change);pool=new Map();await groupPage()}catch(e){$('grInfo').words=e.message}}
+const groupSave=async(change,field)=>{try{await post('/akteure/merken',change);if(field)field.value='';pool=new Map();await groupPage()}catch(e){$('grInfo').words=e.message}}
 const watchButton=a=>h('button',{type:'button',data:{key:'beobachten '+a.key},'aria-pressed':String(a.watched),'aria-label':(a.watched?'Nicht mehr beobachten: ':'Beobachten: ')+a.name,onclick:()=>groupSave({key:a.key,watched:!a.watched}),text:a.watched?'★ Beobachtet':'☆ Beobachten'})
 function groupList(d){
  $('grSearch').hidden=false;$('grBody').className='tiles'
@@ -39,7 +39,7 @@ function groupList(d){
 }
 function groupDraw(a){
  $('grSearch').hidden=true;$('grInfo').words='';$('grBody').className=''
- const rows=list=>list.map(x=>[x.name,x.now,x.sure==null?'':num(x.sure)+' '+T('belegt')]),chart=h('div'),merge=h('input',{maxlength:100,placeholder:'Andere Schreibweise','aria-label':'Andere Schreibweise dieser Gruppe'})
+ const rows=list=>list.map(x=>[x.name,x.now,x.sure==null?'':num(x.sure)+' '+T('belegt')]),chart=h('div'),merge=h('input',{maxlength:100,placeholder:'Andere Schreibweise','aria-label':'Andere Schreibweise dieser Gruppe',data:{key:'zuordnen '+a.key}})
  fill('grBody',h('p',null,h('button',{type:'button',data:{key:'zurueck'},onclick:()=>{G.id='';groupPage()},text:'← Alle Gruppen'})),
   h('article',{cls:'panel pad'},h('div',{cls:'flex'},h('h2',null,raw(a.name)),h('span',{cls:'right'},watchButton(a))),
    h('p',{cls:'warning',text:'Zuordnungen stammen von Leak-Seiten und Presseberichten. Ob eine Gruppe wirklich verantwortlich ist, ist damit nicht bewiesen.'}),
@@ -50,7 +50,7 @@ function groupDraw(a){
   h('article',{cls:'panel pad'},h('h2',{text:'Beobachtete Angriffsarten'}),barBox(rows(a.kinds)),note('Abgeleitet aus Themen und Überschriften. Einzelne Angriffstechniken nennen die angebundenen Quellen nicht, deshalb stehen hier keine.')),
   h('article',{cls:'panel pad'},h('h2',{text:'Vorfälle'}),lines(a.cases.map(c=>[h('span',null,link(raw(c.title),c.url)),h('small',{text:[c.exact?c.branches.map(T).join(', '):c.sector==='Unbekannt'?'':T(c.sector),c.countries.map(country).join(', '),date(c.day)].filter(Boolean).join(' · ')}),h('span',{cls:'tags'},tag(...STATUS[c.status]))]))),
   h('article',{cls:'panel pad'},h('h2',{text:'Schreibweisen zusammenlegen'}),h('p',{cls:'caption',text:'Führt eine Quelle dieselbe Gruppe unter einem anderen Namen, lässt sich dieser hier zuordnen. Das ist eure Entscheidung und wird als eigene Zuordnung gekennzeichnet.'}),
-   h('form',{cls:'inlineForm',onsubmit:e=>{e.preventDefault();groupSave({key:merge.value,target:a.key})}},merge,h('button',{type:'submit',text:'Zuordnen'})),a.aliases.length?h('p',{cls:'chips'},a.aliases.map(n=>h('button',{type:'button',cls:'chip','aria-label':'Zuordnung aufheben: '+n,onclick:()=>groupSave({key:n,target:''})},raw(n),' ✕'))):null))
+   h('form',{cls:'inlineForm',onsubmit:e=>{e.preventDefault();groupSave({key:merge.value,target:a.key},merge)}},merge,h('button',{type:'submit',text:'Zuordnen'})),a.aliases.length?h('p',{cls:'chips'},a.aliases.map(n=>h('button',{type:'button',cls:'chip','aria-label':'Zuordnung aufheben: '+n,onclick:()=>groupSave({key:n,target:''})},raw(n),' ✕'))):null))
  radarChart(chart,a,true)
 }
 
@@ -61,7 +61,7 @@ async function dependencyPanel(){try{const d=await shared('/abhaengigkeiten');if
 
 Object.assign(VIEWS,{
  risikoverlauf:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne});return d.course.length?[h('div',{cls:'figures'},[['offen',d.open.length],['neu in 7 Tagen',d.fresh],['beendet',d.gone.length]].map(([n,v])=>h('div',null,h('strong',{text:num(v)}),h('span',{text:n})))),d.open.length?lines(d.open.slice(0,o.anzahl).map(riskLine)):null,h('a',{href:'#verlauf',text:'Verlauf öffnen'})]:none('Der Verlauf beginnt mit dem ersten Abruf in dieser Version.')},
- behoben:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne}),fixed=d.gone.filter(r=>r.reason==='behoben'||r.reason==='geklaert');return fixed.length?lines(fixed.slice(0,o.anzahl).map(goneLine)):none('Im Zeitraum ist kein Risiko nachweislich behoben. Was nur aus dem Datenbestand fiel, zählt hier nicht.')},
+ behoben:async({o})=>{const d=await shared('/verlauf',{tage:o.spanne}),fixed=d.gone.filter(r=>r.reason==='behoben'||r.reason==='geklaert');return fixed.length?lines(fixed.slice(0,o.anzahl).map(goneLine)):none('Im Zeitraum ist kein Risiko nachweislich behoben. Was nur aus dem Datenbestand fiel oder was Tenable nicht mehr meldet, zählt hier nicht.')},
  beobachtet:async({o})=>{const d=await shared('/akteure'),list=d.rows.filter(a=>a.watched);return list.length?lines(list.slice(0,o.anzahl).map(a=>[h('button',{type:'button',cls:'linkish',onclick:()=>groupOpen(a.key)},raw(a.name)),h('small',{text:plural(a.month,'Vorfall','Vorfälle')+' in 30 Tagen · zuletzt '+date(a.last)})])):[none('Noch keine Gruppe beobachtet.'),h('a',{href:'#gruppen',text:'Gruppen ansehen'})]},
  abhaengig:async({o})=>dependencyBox(await shared('/abhaengigkeiten'),o.anzahl)
 })

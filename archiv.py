@@ -6,10 +6,13 @@ from collections import Counter
 from datetime import date, timedelta
 
 import profil
+import risiko
 
 SPANS = (7, 30, 90, 365)
 KEEP = {90: '3 Monate', 180: '6 Monate', 400: '13 Monate', 800: '26 Monate', 1830: '5 Jahre'}
 DEFAULT_KEEP = 400
+REACH = 30  # So viele Tage reicht jeder Abruf zurück, den laufenden mitgezählt.
+LEAKS = 'https://www.ransomware.live/'  # Verweis für Vorfälle ohne Pressebericht
 
 
 def shift(day, days):
@@ -18,6 +21,22 @@ def shift(day, days):
 
 def between(rows, start, end):
     return [r for r in rows if start <= r['day'] <= end]
+
+
+def update(old, new, lost):
+    """Einen Eintrag fortschreiben. Bekanntes weicht nur neuen Angaben, nie einer Lücke: Nach 30 Tagen fehlen die älteren Belege, und der Rest weiß oft weniger.
+
+    lost heißt, dass ein früherer Beleg nicht mehr gespeichert ist. Dann bleibt der stärkste Belegstatus, und die Listen ergänzen sich. Sonst gilt das Neue als Korrektur.
+    """
+    row = dict(new)
+    if lost and risiko.PROOF[new['status']] < risiko.PROOF[old['status']] or new['status'] == old['status'] and new['url'] == LEAKS:
+        row.update(status=old['status'], url=old['url'])
+    if new['sector'] == 'Unbekannt' or lost and new['sector'] == old['sector'] and old['exact'] and not new['exact']:
+        row.update({k: old[k] for k in ('sector', 'branches', 'exact')})
+    for field in ('countries', 'groups', 'kinds'):
+        if lost or not new[field]:
+            row[field] = list({plain(v): v for v in (*old[field], *new[field])}.values())
+    return row
 
 
 def fits(row, chosen):
@@ -29,27 +48,48 @@ def change(now, before):
     return dict(now=now, before=before, percent=round(100*(now/before-1)) if before else None)
 
 
-def activity(rows, end, since):
-    """Die letzten sieben Tage gegen den Wochenschnitt davor. Ohne zwei Wochen Vergleich oder mit weniger als fünf Vorfällen gibt es keine Aussage."""
+def gaps(days, end):
+    """Tage ohne Daten. days sind die Tage mit Tageswert, jeder deckt auch die 29 Tage davor ab.
+
+    Vor dem ersten Tageswert ist keine Lücke bekannt. Der laufende Tag zählt nicht, sonst fehlte jeden Morgen bis zum ersten Abruf der Vergleich."""
+    days, found = sorted(days), set()
+    for before, after in zip(days, [*(shift(d, 1-REACH) for d in days[1:]), end]):
+        day = shift(before, 1)
+        while day < after:
+            found.add(day)
+            day = shift(day, 1)
+    return found
+
+
+def sparse(missing, start, end):
+    """Fehlen Daten für mehr als jeden zehnten Tag, sagt ein Vergleich mehr über die Lücke als über die Lage."""
+    return 10*sum(start <= d <= end for d in missing) > (date.fromisoformat(end)-date.fromisoformat(start)).days+1
+
+
+def activity(rows, end, since, missing=()):
+    """Die letzten sieben Tage gegen den Wochenschnitt davor. Ohne zwei Wochen Vergleich, mit weniger als fünf Vorfällen oder zu vielen Tagen ohne Daten gibt es keine Aussage."""
     week = shift(end, -6)
     start = max(since, shift(end, -90))
     days = (date.fromisoformat(week)-date.fromisoformat(start)).days
     now, before = len(between(rows, week, end)), len(between(rows, start, shift(week, -1)))
-    if days < 14 or now+before < 5:
-        return dict(step=0, level='Zu wenige Daten', now=now, usual=None, days=max(0, days))
+    patchy = days >= 14 and (sparse(missing, week, end) or sparse(missing, start, shift(week, -1)))
+    if days < 14 or now+before < 5 or patchy:
+        return dict(step=0, level='Zu wenige Daten', now=now, usual=None, days=max(0, days), sparse=patchy)
     usual = before*7/days
     ratio = now/usual if usual else 9
     step, level = (4, 'Stark erhöht') if ratio >= 2 else (3, 'Erhöht') if ratio >= 1.3 else (1, 'Ruhiger als üblich') if ratio <= .7 else (2, 'Wie üblich')
-    return dict(step=step, level=level, now=now, usual=round(usual, 1), days=days)
+    return dict(step=step, level=level, now=now, usual=round(usual, 1), days=days, sparse=False)
 
 
-def radar(rows, chosen, span, since, end):
-    """rows: Vorfälle aus dem Archiv. since ist der erste Tag, für den es Daten gibt."""
+def radar(rows, chosen, span, since, end, days=()):
+    """rows: Vorfälle aus dem Archiv. since ist der erste Tag, für den es Daten gibt, days sind die Tage mit Tageswert."""
     wanted = shift(end, 1-span)
     start = max(wanted, since)
     length = (date.fromisoformat(end)-date.fromisoformat(start)).days+1
     earlier = shift(start, -length)
-    comparable = start == wanted and earlier >= since
+    missing, comparable = gaps(days, end), start == wanted and earlier >= since
+    patchy = comparable and (sparse(missing, start, end) or sparse(missing, earlier, shift(start, -1)))
+    comparable = comparable and not patchy
     mine = [r for r in rows if fits(r, chosen)]
     now, before = between(mine, start, end), between(mine, earlier, shift(start, -1)) if comparable else []
     count = lambda rows, field: Counter(v for r in rows for v in r[field] if v)
@@ -68,7 +108,7 @@ def radar(rows, chosen, span, since, end):
     marks = [shift(end, -step*n) for n in range((length-1)//step, -1, -1)]
     series = [dict(day=m, sure=sum(r['status'] != 'behauptet' for r in part), claimed=sum(r['status'] == 'behauptet' for r in part)) for m in marks for part in [between(now, shift(m, 1-step), m)]]
     states = Counter(r['status'] for r in now)
-    return dict(span=span, start=start, end=end, since=since, complete=start == wanted, comparable=comparable, total=change(len(now), len(before) if comparable else None), states=states, activity=activity(mine, end, since),
+    return dict(span=span, start=start, end=end, since=since, complete=start == wanted, comparable=comparable, sparse=patchy, total=change(len(now), len(before) if comparable else None), states=states, activity=activity(mine, end, since, missing),
                 groups=table(groups, old_groups, 10), kinds=table(kinds, old_kinds, 10), countries=Counter(c for r in now for c in r['countries']).most_common(12), unknown=sum(not r['countries'] for r in now),
                 victims=[{k: r[k] for k in ('key', 'title', 'day', 'status', 'groups', 'countries', 'branches', 'url', 'headline')} for r in sorted(now, key=lambda r: (r['day'], r['key']), reverse=True)[:30]],
                 notable=sorted(notable, key=lambda n: -n['now'])[:6], sectors=sorted(compared, key=lambda c: -c['now']), series=series, step=step)

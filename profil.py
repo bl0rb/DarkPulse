@@ -5,6 +5,7 @@ Das Profil bestimmt nur die eigene Bewertung. Die weltweite Bedrohungsstufe und 
 import re
 
 import analysis
+import deutsch
 import wichtig
 
 VERSION = 1
@@ -288,6 +289,23 @@ def named(terms, text):
     return next((t for t in terms if analysis.has(analysis.norm(t), value)), '')
 
 
+# Mehrzahlen auf s, die auch in deutschen Texten stehen. „Teams“ meint nicht die Firma Team.
+# Dazu Namen aus der Herstellerliste, die nur durch das s ein anderer Name sind: „Canvas“ ist nicht Canva, „Junos“ nicht Juno.
+ORDINARY = set('assets boards brands canvas epages events flags forms forums frames icons images junos knowns lines minis motors novus omnis pandas panels polls popups rhinos sails slims solis spaces spikes stacks themes vibes views wheels wings autos babys blogs chats chips clouds clubs codes deals decks demos euros files fonds fotos games hacks handys infos klicks kontos leaks links logos mails parks partys phones posts radios scams scans shops teams tests tipps '
+               'tokens tools trends tricks users videos'.split())
+ENGLISH = re.compile(r'\b(?:the|of|to|for|and|with|by|from|after|over|into|is|are|its|as|at)\b', re.I)
+
+
+def genitive(text):
+    """Kleingeschriebene Wörter, deren letztes s in „Ciscos Firewalls“ den Besitz anzeigt. Für Namen unter sechs Zeichen, längere sind auch ohne diese Prüfung eindeutig.
+
+    Ein s ohne Apostroph kennt nur das Deutsche, im Englischen ist es die Mehrzahl. Drei Buchstaben genügen nur einer Abkürzung wie „SAPs“, sonst träfe „Buns“ den Namen Bun und „Axis“ den Namen Axi."""
+    words = analysis.norm(text, False).split()
+    foreign = not deutsch.german(text) and (ENGLISH.search(text) or len(words) > 2 and not any(w[0].islower() for w in words))
+    # Das typografische Apostroph entfernt norm(), aus „Okta’s“ würde sonst ein fremdes Wort.
+    return {analysis.norm(w)+'s' for w in re.findall(r'([^\W_]+)’s\b', text)} | {w.lower() for w in words if w.endswith('s') and len(w) > 3 and (w[:-1].isupper() or not foreign and len(w) > 4 and not w.islower() and w.lower() not in ORDINARY)}
+
+
 def finder(profile):
     """Suche nach den wichtigen Namen: Text -> [(Gewicht, Name)], das höchste Gewicht zuerst. „HanseMerkur“, „Hanse Merkur“ und „HanseMerkurs“ sind dasselbe, Teile anderer Wörter treffen nie."""
     known = {}
@@ -305,6 +323,10 @@ def finder(profile):
         flat = ''.join(words)
         if not any(key in flat for key in known):
             return []
+        for word in genitive(text):
+            for weight, name, value in known.get(word[:-1], ()):
+                if value == word[:-1]:
+                    hits[name] = max(weight, hits.get(name, 0))
         for i in range(len(words)):
             for size in range(1, longest+1):
                 span = words[i:i+size]

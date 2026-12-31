@@ -2,6 +2,7 @@ import io
 import os
 import re
 import signal
+import socket
 import time
 import zipfile
 import datetime as dt
@@ -179,6 +180,13 @@ def init():
         for column, form in (('weight', 'INTEGER'), ('category', "TEXT DEFAULT ''")):
             if column not in {r[1] for r in db.execute('PRAGMA table_info(watch)')}:
                 db.execute(f'ALTER TABLE watch ADD COLUMN {column} {form}')
+        # Bis 2.0.1 stand hier auch der Zeitstempel der CVE List, erkennbar am Z. Er hielt die Daten der NVD auf, deshalb einmal alles nachladen.
+        if db.execute("UPDATE n SET modified='' WHERE modified LIKE '%Z'").rowcount:
+            db.execute("DELETE FROM meta WHERE key='nvd_complete'")
+        # Wer vor dieser Fassung gelöscht wurde, steht noch im Verlauf. Einmal nachholen.
+        if not get_meta(db, 'names_cleared'):
+            own_unname(db, 0)
+            set_meta(db, 'names_cleared', now())
     datenbank.adopt(DB, (ki.NAME, tenable.NAME, entra.NAME))
 
 
@@ -270,22 +278,25 @@ CURL = {6: 'Server nicht gefunden', 7: 'Keine Verbindung', 28: 'Zeitüberschreit
         63: 'Antwort zu groß'}
 
 
-MAX_RESPONSE = 100000000
+# Entpackt. Ein RSS-Feed oder einzelner Hinweis braucht viel weniger als die großen Datenbestände und beim Einlesen ein Vielfaches an Speicher.
+MAX_RESPONSE, MAX_DOCUMENT = 100000000, 10000000
 stopping = threading.Event()
 
 
-def fetch(url, compressed=False, accept=None, body=None):
+def fetch(url, compressed=False, accept=None, body=None, limit=MAX_RESPONSE, until=None):
+    """until ist der Zeitpunkt nach time.monotonic(), zu dem auch ein laufender Abruf endet."""
     if stopping.is_set():
         raise FetchError('Abgebrochen, das Programm wird beendet')
-    command = ['curl','-q','-fsSL','--globoff','--proto','=https','--max-time','120','--max-filesize','75000000',
-               '--retry','2','--retry-delay','3','--retry-max-time','60']
+    seconds = 120 if until is None else max(1, min(120, int(until-time.monotonic())))
+    command = ['curl','-q','-fsSL','--globoff','--proto','=https','--max-time',str(seconds),'--max-filesize',str(min(limit, 75000000)),
+               '--retry','2','--retry-delay','3','--retry-max-time',str(min(60, seconds))]
     command += ['--compressed'] if compressed else []
     command += ['-H','Accept: '+accept] if accept else []
     command += ['-H','Content-Type: application/json','--data-raw',body] if body else []
     # --max-filesize zählt nur übertragene Bytes, daher hier zusätzlich eine Grenze für entpackte Daten.
     with subprocess.Popen(command+[url], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as done:
-        data = done.stdout.read(MAX_RESPONSE+1)
-        if len(data) > MAX_RESPONSE:
+        data = done.stdout.read(limit+1)
+        if len(data) > limit:
             done.kill()
             raise FetchError('Antwort zu groß bei '+(urlparse(url).hostname or ''))
         errors = done.stderr.read().decode(errors='replace')
@@ -298,6 +309,11 @@ def fetch(url, compressed=False, accept=None, body=None):
     return data
 
 
+def document(url, until=None):
+    """Ein RSS-Feed oder ein einzelner Hinweis."""
+    return fetch(url, True, None, None, MAX_DOCUMENT, until)
+
+
 def parse_cve(item):
     c = item['cve']
     metrics = c.get('metrics', {})
@@ -307,7 +323,7 @@ def parse_cve(item):
         if entries:
             score = next((e for e in entries if e.get('type') == 'Primary'), entries[0])['cvssData']['baseScore']
             break
-    desc = next((d['value'] for d in c['descriptions'] if d['lang'] == 'en'), '')
+    desc = sources.whole(next((d['value'] for d in c['descriptions'] if d['lang'] == 'en'), ''))
     return c['id'], c['published'][:10], c['lastModified'], score, desc
 
 
@@ -341,6 +357,7 @@ def ingest(name, raw, extra=()):
     stamp = data['dateReleased' if kev else 'timestamp']
     start, end = window()
     if kev:
+        items = [{k: sources.whole(v) if isinstance(v, str) else v for k, v in c.items()} for c in items]
         with database() as db:
             # Für den Abgleich mit Tenable zählt der ganze Katalog, auch alte Lücken werden weiter ausgenutzt.
             db.execute('DELETE FROM catalog')
@@ -421,26 +438,24 @@ def cve_record(c):
     if m['state'] != 'PUBLISHED' or not start <= m.get('datePublished', '')[:10] <= end:
         return None
     a = c['containers']['cna']
-    desc = next((d['value'] for d in a.get('descriptions', []) if d['lang'].startswith('en')), '')
+    desc = sources.whole(next((d['value'] for d in a.get('descriptions', []) if d['lang'].startswith('en')), ''))
     metrics = a.get('metrics', [])+[x for extra in c['containers'].get('adp', []) for x in extra.get('metrics', [])]
     score = next((metric[v]['baseScore'] for v in ('cvssV4_0','cvssV3_1','cvssV3_0')
                   for metric in metrics if v in metric), None)
-    row = (key, m['datePublished'][:10], m['dateUpdated'], score, desc)
+    # Der Änderungsstand bleibt leer. Er gehört der NVD, und deren erster Datensatz soll immer zählen.
+    row = (key, m['datePublished'][:10], '', score, desc)
     return (key, row, sources.text(a.get('title'), 200))+sources.cna_details(key, a)
 
 
 def read_archive(raw):
-    records = {}
+    def read(content):
+        if content is None:
+            raise ValueError('CVE-Datensatz zu groß')
+        return cve_record(json.loads(content))
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        for entry in archive.infolist():
-            if not re.fullmatch(r'(.*/)?CVE-\d{4}-\d+\.json', entry.filename):
-                continue
-            if entry.file_size > 8000000:
-                raise ValueError('CVE-Datensatz zu groß')
-            record = cve_record(json.loads(archive.read(entry)))
-            if record:
-                records[record[0]] = record
-    return records
+        # Das Entpacken bleibt außerhalb von read: Ein beschädigtes Archiv ist ein Fehler und wird noch einmal geholt.
+        return sources.each((archive.read(entry) if entry.file_size <= 8000000 else None for entry in archive.infolist()
+                             if re.fullmatch(r'(.*/)?CVE-\d{4}-\d+\.json', entry.filename)), read, old=True)
 
 
 def missing_days():
@@ -457,7 +472,7 @@ def delta():
     url = next(a['browser_download_url'] for a in release['assets'] if '_delta_CVEs_' in a['name'])
     if not url.startswith('https://github.com/CVEProject/cvelistV5/releases/download/'):
         raise ValueError('Ungültige Release-Adresse')
-    days, records, complete = missing_days(), {}, ''
+    days, records, bad, complete = missing_days(), {}, [], ''
 
     def load(day):
         try:
@@ -474,9 +489,13 @@ def delta():
             if found is None and day != days[-1]:
                 status['notes']['CVE List'] = 'Der Anbieter hat für den {} kein Tagesarchiv, einzelne Angaben können fehlen'.format(day)
             if found is not None or day != days[-1]:
-                records.update(found or {})
+                if found:
+                    records.update((r[0], r) for r in found)
+                    bad += found.bad
                 complete = day
-    records.update(read_archive(fetch(url)))
+    newest = read_archive(fetch(url))
+    records.update((r[0], r) for r in newest)
+    note_unread('CVE List', bad+newest.bad)
     accepted = [r for r in records.values() if r[1]]
     with database() as db:
         known, _ = tracked_ids(db)
@@ -540,6 +559,25 @@ def msrc():
         db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', ('Microsoft', max(d[1] for d in documents)))
 
 
+def add_note(source, text):
+    """Ein Hinweis verdrängt keinen anderen derselben Quelle."""
+    status['notes'][source] = ' · '.join(filter(None, (status['notes'].get(source), text)))
+
+
+def note_unread(source, bad):
+    """Übersprungene Einträge bei der Quelle nennen, siehe sources.each."""
+    if bad:
+        print(source, len(bad), 'nicht lesbar, zuerst:', repr(bad[0]), flush=True)
+        add_note(source, '{} {} nicht lesbar'.format(len(bad), 'Eintrag' if len(bad) == 1 else 'Einträge'))
+
+
+def feed(source, read, *urls):
+    """Hinweise aus den RSS-Feeds einer Quelle."""
+    lists = [read(document(url)) for url in urls]
+    note_unread(source, [exc for found in lists for exc in found.bad])
+    return [e for found in lists for e in found]
+
+
 def store_advisories(source, entries, withdrawn=()):
     start, end = window()
     entries = [e for e in entries if start <= e['updated'][:10] <= end]
@@ -568,6 +606,11 @@ def store_advisories(source, entries, withdrawn=()):
         db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', (source, max((e['updated'] for e in entries), default=now())))
 
 
+# So lange lädt eine Quelle Einzeldokumente, in Sekunden. Antwortet ihr Server nicht, warten sonst alle anderen Quellen.
+DETAIL_TIME = 600
+postponed = {}  # Quelle -> Hinweise, für die beim letzten Abruf keine Zeit blieb
+
+
 def load_details(source, entries, address, apply, limit=260, renew=lambda e: False, own=()):
     """Einzeldokumente nur für neue oder geänderte Hinweise laden. Was offen bleibt, wird gemeldet und später nachgeholt.
 
@@ -593,24 +636,34 @@ def load_details(source, entries, address, apply, limit=260, renew=lambda e: Fal
             e['detail'] = 0
             todo.append(e)
     order = {'kritisch': 0, 'hoch': 1, 'mittel': 2, 'niedrig': 3}
-    todo.sort(key=lambda e: order.get(e['severity'], 4))
-    batch = todo[:limit]
+    # Was zuletzt liegen blieb, kommt zuerst. Sonst käme es hinter immer denselben hängenden Dokumenten nie an die Reihe.
+    late = postponed.pop(source, set())
+    todo.sort(key=lambda e: (e['id'] not in late, order.get(e['severity'], 4)))
+    batch, until, left = todo[:limit], time.monotonic()+DETAIL_TIME, set()
 
     def load(e):
-        try:
-            apply(e, fetch(address(e), compressed=True))
-            e['detail'] = 1
-        except Exception as exc:  # Ein kaputtes Dokument darf nicht die ganze Quelle aufhalten. Es wird gemeldet und später erneut gelesen.
-            print(source, e['id'], repr(exc), flush=True)
-            # Der gespeicherte Stand ist besser als ein Hinweis ohne Einzelheiten.
-            e['skip'] = renew(e) and bool(stored.get(e['id'], {}).get('detail'))
+        if time.monotonic() < until:
+            e['until'] = until
+            try:
+                apply(e, document(address(e), until))
+                e['detail'] = 1
+                return
+            except Exception as exc:  # Ein kaputtes Dokument darf nicht die ganze Quelle aufhalten. Es wird gemeldet und später erneut gelesen.
+                print(source, e['id'], repr(exc), flush=True)
+        else:
+            left.add(e['id'])
+        # Der gespeicherte Stand ist besser als ein Hinweis ohne Einzelheiten.
+        e['skip'] = renew(e) and bool(stored.get(e['id'], {}).get('detail'))
 
     with ThreadPoolExecutor(6) as pool:
         for i, _ in enumerate(pool.map(load, batch), 1):
             status['detail'] = 'Einzelhinweis {} von {}'.format(i, len(batch))
+    if left:
+        postponed[source] = left
+        print(source, len(left), 'Einzelhinweise aus Zeitgründen verschoben', flush=True)
     missing = sum(not e['detail'] and not e.get('skip') for e in todo)
     if missing:
-        status['notes'][source] = '{} Hinweise noch ohne CVE-Zuordnung, werden beim nächsten Abruf nachgeladen'.format(missing)
+        add_note(source, '{} Hinweise noch ohne CVE-Zuordnung, werden beim nächsten Abruf nachgeladen'.format(missing))
     return [e for e in entries if not e.get('skip')]
 
 
@@ -624,24 +677,25 @@ def apply_cert_eu(entry, raw):
 
 
 def bsi():
-    store_advisories('BSI / CERT-Bund', load_details('BSI / CERT-Bund', sources.bsi(fetch(BSI, True)),
+    store_advisories('BSI / CERT-Bund', load_details('BSI / CERT-Bund', feed('BSI / CERT-Bund', sources.bsi, BSI),
                                                      lambda e: sources.bsi_csaf_url(e['id']), apply_csaf))
 
 
 def cert_eu():
-    store_advisories('CERT-EU', load_details('CERT-EU', sources.cert_eu(fetch(CERT_EU, True)),
+    store_advisories('CERT-EU', load_details('CERT-EU', feed('CERT-EU', sources.cert_eu, CERT_EU),
                                              lambda e: e['url'].rstrip('/')+'/json', apply_cert_eu))
 
 
 def cert_at():
-    entries, daily = sources.cert_at(fetch(CERT_AT, True)), sources.cert_at_daily(fetch(CERT_AT_DAILY, True))
+    entries, daily = sources.cert_at(document(CERT_AT)), sources.cert_at_daily(document(CERT_AT_DAILY))
+    note_unread('CERT.at', entries.bad+daily.bad)
     store_advisories('CERT.at', entries)
     with database() as db:
-        set_meta(db, 'cert_at_daily', json.dumps(daily, ensure_ascii=False))
+        set_meta(db, 'cert_at_daily', json.dumps(daily[0] if daily else None, ensure_ascii=False))
 
 
 def cert_fr():
-    entries = [e for url in CERT_FR for e in sources.cert_fr(fetch(url, True))]
+    entries = feed('CERT-FR', sources.cert_fr, *CERT_FR)
     # Der Feed behält bei Nachträgen das erste Datum. Warnungen werden daher jedes Mal neu gelesen, gewöhnliche Hinweise alle sechs Stunden.
     with database() as db:
         full = (get_meta(db, 'certfr_full') or '') <= now(-6*60)
@@ -654,34 +708,34 @@ def cert_fr():
 
 
 def apply_cert_vde(entry, raw):
-    address, document = sources.cert_vde_document(raw), None
+    address, content = sources.cert_vde_document(raw), None
     try:
-        document = address and fetch(address, compressed=True)
+        content = address and document(address, entry['until'])
     except FetchError as exc:
         if exc.code != 404:
             raise
-    if not document:
+    if not content:
         # Einzelne Hersteller stellen kein Dokument bereit. Dann gelten die Nummern auf der Seite.
         found = sources.cves(raw.decode('utf-8', 'replace'))
         if not found:
             raise ValueError('Seite ohne CSAF-Dokument und ohne CVE')
         entry['cves'] = sorted({*entry['cves'], *found})
         return
-    apply_csaf(entry, document)
-    entry['severity'], first = sources.csaf_rating(document)
+    apply_csaf(entry, content)
+    entry['severity'], first = sources.csaf_rating(content)
     entry['published'] = first or entry['published']  # Der Feed nennt nur die letzte Änderung.
 
 
 def cert_vde():
-    store_advisories('CERT@VDE', load_details('CERT@VDE', sources.cert_vde(fetch(CERT_VDE, True)), lambda e: e['url'], apply_cert_vde, own=('severity',)))
+    store_advisories('CERT@VDE', load_details('CERT@VDE', feed('CERT@VDE', sources.cert_vde, CERT_VDE), lambda e: e['url'], apply_cert_vde, own=('severity',)))
 
 
 def aws():
-    store_advisories('AWS', sources.aws(fetch(AWS, True)))
+    store_advisories('AWS', feed('AWS', sources.aws, AWS))
 
 
 def nhs():
-    store_advisories('NHS England', sources.nhs(fetch(NHS, True)))
+    store_advisories('NHS England', feed('NHS England', sources.nhs, NHS))
 
 
 def breaches():
@@ -698,27 +752,34 @@ def breaches():
 
 
 def fortinet():
-    store_advisories('Fortinet', load_details('Fortinet', sources.fortinet(fetch(FORTINET, True)),
+    store_advisories('Fortinet', load_details('Fortinet', feed('Fortinet', sources.fortinet, FORTINET),
                                               lambda e: e['csaf'] if e['csaf'].startswith('https://filestore.fortinet.com/') else '', apply_csaf))
 
 
 def cisco():
-    store_advisories('Cisco', sources.cisco(fetch(CISCO, True)))
+    store_advisories('Cisco', feed('Cisco', sources.cisco, CISCO))
 
 
 def github():
     start, end = window()
-    until, entries, withdrawn, limit = end+'T23:59:59Z', {}, set(), 15
+    until, rows, limit, more = end+'T23:59:59Z', [], 15, False
     for page in range(1, limit+1):
         raw = json.loads(fetch(GITHUB.format(start, until), True, 'application/vnd.github+json'))
-        entries.update({e['id']: e for e in sources.github(json.dumps(raw))})
-        withdrawn |= {a['ghsa_id'] for a in raw if a.get('withdrawn_at')}
-        status['detail'] = '{} Hinweise gelesen'.format(len(entries))
-        if len(raw) < 100 or raw[-1]['published_at'] == until:
+        rows += raw
+        status['detail'] = '{} Hinweise gelesen'.format(len(rows))
+        # Weiter geht es ab dem letzten Eintrag mit lesbarem Datum.
+        last = next((a['published_at'] for a in reversed(raw) if isinstance(a, dict) and re.fullmatch(r'\d{4}-\d\d-\d\dT[\d:.]+Z', str(a.get('published_at')))), until)
+        if len(raw) < 100 or last == until:
             break
-        until = raw[-1]['published_at']
+        until = last
     else:
-        status['notes']['GitHub Advisories'] = 'Nur die neuesten {} Hinweise geladen'.format(len(entries))
+        more = True
+    # Erst zusammen ausgewertet, sonst wöge ein unlesbarer Eintrag auf einer kurzen letzten Seite zu schwer.
+    found = sources.github(json.dumps(rows))
+    entries, withdrawn = {e['id']: e for e in found}, {a['ghsa_id'] for a in rows if isinstance(a, dict) and a.get('withdrawn_at') and a.get('ghsa_id')}
+    if more:
+        add_note('GitHub Advisories', 'Nur die neuesten {} Hinweise geladen'.format(len(entries)))
+    note_unread('GitHub Advisories', found.bad)
     # Maßgeblich ist hier die Veröffentlichung. Spätere Änderungen verschieben den Eintrag nicht aus dem Fenster.
     store_advisories('GitHub Advisories', entries.values(), withdrawn)
 
@@ -746,19 +807,20 @@ def ransomware_live():
     while day <= end:
         months.append((day.year, day.month))
         day = (day+dt.timedelta(days=32)).replace(day=1)
-    entries = []
+    entries, read = [], []
     for i, (year, month) in enumerate(months):
         if i:
             time.sleep(3)
         try:
             entries += sources.ransomware_live(fetch(RANSOMWARE_LIVE.format(year, month), True))
+            read.append('{:04}-{:02}'.format(year, month))
         except FetchError as exc:
             # Am Monatsanfang gibt es noch keine Datei.
             if exc.code != 404 or (year, month) != (end.year, end.month) or end.day > 3:
                 raise
     if not entries:
         raise ValueError('Leere Antwort von ransomware.live')
-    store_claims('ransomware.live', entries, ['{:04}-{:02}'.format(*m) for m in months])
+    store_claims('ransomware.live', entries, read)
 
 
 def ransomlook():
@@ -801,16 +863,21 @@ TOPICS = [
 
 def reports(name, *feeds):
     start, end = window()
-    rows, items = [], [i for raw in feeds for i in sources.rss(raw)]
-    newest = ''
-    for item in items:
-        title = ' '.join(html.unescape(item.findtext('title','')).replace('\u00ad','').split())[:300]
+
+    def read(item):
         url = item.findtext('link','').strip()
         parsed = urlparse(url)
         if parsed.scheme != 'https' or parsed.hostname != urlparse(RSS[name]).hostname and not (
                 name == 'The Hacker News' and parsed.hostname == 'thehackernews.com'):
-            continue
-        published = sources.iso(item.findtext('pubDate'))
+            return None
+        return item, url, sources.iso(item.findtext('pubDate'))
+
+    items = [sources.rss(raw) for raw in feeds]
+    lists = [sources.each(i, read) for i in items]
+    note_unread(name, [exc for found in lists for exc in found.bad])
+    rows, newest = [], ''
+    for item, url, published in (entry for found in lists for entry in found):
+        title = ' '.join(html.unescape(item.findtext('title','')).replace('\u00ad','').split())[:300]
         newest = max(newest, published)
         day = published[:10]
         source = item.findtext('source',name)
@@ -851,18 +918,19 @@ def reports(name, *feeds):
         db.executemany("INSERT OR IGNORE INTO links VALUES('report',?,?)",((r[0],c) for r in rows for c in r[6]))
         track(db, name, {r[0]: '' for r in rows}, known)
         db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)',(name,newest or end))
-        set_meta(db, 'feed:'+name, json.dumps(dict(read=len(items), kept=len(rows))))
+        set_meta(db, 'feed:'+name, json.dumps(dict(read=sum(map(len, items)), kept=len(rows))))
 
 
 def prune():
+    """Nur Altes löschen. Einträge nach heute heißen, dass die Uhr nachgeht, und kein Abruf holte sie später nach."""
     start, end = window()
     with database() as db:
         for table,col in [('k','added'),('reports','day')]:
-            db.execute(f'DELETE FROM {table} WHERE {col} NOT BETWEEN ? AND ?',(start,end))
-        db.execute('DELETE FROM n WHERE pub NOT BETWEEN ? AND ? AND id NOT IN (SELECT id FROM k)',(start,end))
-        db.execute('DELETE FROM advisories WHERE substr(updated,1,10) NOT BETWEEN ? AND ?',(start,end))
-        db.execute('DELETE FROM claims WHERE substr(discovered,1,10) NOT BETWEEN ? AND ?',(start,end))
-        db.execute('DELETE FROM breaches WHERE substr(added,1,10) NOT BETWEEN ? AND ?',(start,end))
+            db.execute(f'DELETE FROM {table} WHERE {col}<?',(start,))
+        db.execute('DELETE FROM n WHERE pub<? AND id NOT IN (SELECT id FROM k)',(start,))
+        db.execute('DELETE FROM advisories WHERE substr(updated,1,10)<?',(start,))
+        db.execute('DELETE FROM claims WHERE substr(discovered,1,10)<?',(start,))
+        db.execute('DELETE FROM breaches WHERE substr(added,1,10)<?',(start,))
         db.execute('DELETE FROM report_meta WHERE title NOT IN (SELECT title FROM reports)')
         db.execute("""DELETE FROM links WHERE kind='report' AND ref NOT IN (SELECT title FROM reports)
                       OR kind='advisory' AND ref NOT IN (SELECT id FROM advisories)""")
@@ -1088,7 +1156,10 @@ def products(params):
 
 
 def watch_add(data):
-    values = []
+    """Eintrag anlegen. Mit id wird ein vorhandener geändert: Er behält Kritikalität und Art, auch wenn die Version erst später dazukommt."""
+    values, number = [], data.get('id')
+    if number is not None and type(number) is not int:
+        raise ValueError('Ungültiger Eintrag')
     for field, limit in (('vendor', 80), ('product', 80), ('version', 40)):
         value = data.get(field, '')
         if not isinstance(value, str) or len(value) > limit or re.search(r'[\x00-\x1f\x7f]', value):
@@ -1102,10 +1173,13 @@ def watch_add(data):
         raise ValueError('Eine Version braucht auch ein Produkt')
     with watch_lock:
         with database() as db:
-            if db.execute('SELECT count(*) FROM watch').fetchone()[0] >= 100:
+            if number is None and db.execute('SELECT count(*) FROM watch').fetchone()[0] >= 100:
                 raise ValueError('Die Watchlist ist auf 100 Einträge begrenzt')
             try:
-                db.execute('INSERT INTO watch(vendor,product,version,created) VALUES(?,?,?,?)', (*values, now()))
+                if number is None:
+                    db.execute('INSERT INTO watch(vendor,product,version,created) VALUES(?,?,?,?)', (*values, now()))
+                elif not db.execute('UPDATE watch SET vendor=?,product=?,version=? WHERE id=?', (*values, number)).rowcount:
+                    raise ValueError('Dieser Eintrag ist nicht mehr vorhanden')
             except sqlite3.IntegrityError:
                 raise ValueError('Dieser Eintrag ist bereits vorhanden')
         refresh_matches()
@@ -1240,14 +1314,14 @@ def load_supply():
     for case in incidents():
         if case.get('headline'):
             continue  # Schlagzeilen ohne bekanntes Opfer folgen unten mit eigener Prüfung.
-        called = {ketten.bare(case['victim'])}
+        called = ketten.forms(case['victim'])
         site = re.fullmatch(r'(?:www\.)?([\w-]{5,})\.(?:[a-z]{2,3}\.)?[a-z]{2,}', case['victim'].strip().lower())
         if site:
             called.add(ketten.bare(site[1]))
         for e in {id(e): e for name in called for e in names.get(name, ())}.values():
             # „BWI Group“ aus China ist nicht die BWI der Bundeswehr: Auch bei kurzen Namen muss das Land passen, außer bei bekannten Konzernen.
             short = e['key'] not in ketten.LABELS and all(len(n) <= 4 for n in called & e['called'])
-            if (short or e['common'] or called & ketten.GENERIC) and case['country'] != e['land']:
+            if (short or e['common'] or called & ketten.GENERIC) and case['country'] not in (e['country'] or {e['land']}):
                 continue
             # Eine Schlagzeile, die den Namen nur erwähnt, macht aus der Behauptung der Täter keinen Bericht.
             reports = [r for r in case['reports'] if any(ketten.victim(r['title'], n) for n in e['called'])]
@@ -1265,14 +1339,16 @@ def load_supply():
     for key, found in cves.items():
         firms[key]['critical'] = len(found)
     # In Überschriften zählen nur unverwechselbare Namen: mehrere Wörter, bekannte Konzerne oder Lieferanten mit vielen Vergaben.
-    telling = {name: e for name, found in names.items() for e in found if name not in ketten.GENERIC and name not in analysis.COMMON and name not in ('rise', 'epic') and
-               (' ' in name and len(name) >= 8 or len(name) >= 3 and e['key'] in ketten.LABELS or len(name) >= 5 and len(e['notices']) >= 10)}
+    # Ein Name kann für mehrere Einträge stehen: Manche Lieferanten vergeben auch selbst Aufträge.
+    telling = {name: [e for e in found if ' ' in name and len(name) >= 8 or len(name) >= 3 and e['key'] in ketten.LABELS or len(name) >= 5 and len(e['notices']) >= 10]
+               for name, found in names.items() if name not in ketten.GENERIC and name not in analysis.COMMON and name not in ('rise', 'epic')}
     news = []
     for title, day, url, source, topic, sector in headlines:
-        tokens = analysis.norm(title).split()
-        spans = [(i, i+size, telling[' '.join(tokens[i:i+size])]) for size in range(1, 7) for i in range(len(tokens)-size+1) if ' '.join(tokens[i:i+size]) in telling and ' '.join(tokens[i:i+size+1]) not in ketten.WHOLE]
+        # Beide Schreibweisen haben dieselben Wörter an denselben Stellen, deshalb zählen ihre Treffer zusammen.
+        spans = [(i, i+size, e, ' '.join(tokens[i:i+size])) for tokens in (analysis.norm(t).split() for t in ketten.spellings(title)) for size in range(1, 7) for i in range(len(tokens)-size+1)
+                 if ' '.join(tokens[i:i+size+1]) not in ketten.WHOLE for e in telling.get(' '.join(tokens[i:i+size]), ())]
         # „CompuGroup Medical“ schlägt einen kürzeren Namen, der darin steckt.
-        found = {(e['part'], e['key']): (e, ' '.join(tokens[a:b])) for a, b, e in spans if not any(c <= a and b <= d and d-c > b-a for c, d, _ in spans)}
+        found = {(e['part'], e['key']): (e, name) for a, b, e, name in spans if not any(c <= a and b <= d and d-c > b-a for c, d, _, _ in spans)}
         if topic in ('Ransomware','Datenabfluss','Angriff'):
             for e, name in found.values():
                 if ketten.victim(title, name) and not any(title == s.get('title') for a in e['alerts'] for s in a['sources']):
@@ -1418,12 +1494,12 @@ def own_proposals(name, rejected):
 
 
 def names_itself(p, own, entry):
-    """Nennt der Beleg den Lieferanten mit vollem Namen, obwohl der abgelehnte Eintrag anders heißt? Dann gilt das Nein nicht für ihn."""
-    if not own or own == entry['key'] or entry['key'] not in ketten.LABELS and own in entry['called']:
+    """Nennt der Beleg den Lieferanten mit vollem Namen, obwohl der abgelehnte Eintrag anders heißt? Dann gilt das Nein nicht für ihn. own sind seine Schreibweisen."""
+    if not own or entry['key'] in own or entry['key'] not in ketten.LABELS and own & entry['called']:
         return False
     if p['victim']:
-        return ketten.bare(p['victim']) == own
-    return ketten.victim(p['title'], own) and not any(n != own and ' '+own+' ' in ' '+n+' ' and ketten.victim(p['title'], n) for n in entry['called'])
+        return bool(ketten.forms(p['victim']) & own)
+    return any(ketten.victim(p['title'], o) and not any(n != o and ' '+o+' ' in ' '+n+' ' and ketten.victim(p['title'], n) for n in entry['called']) for o in own)
 
 
 def own_meant(p, names, home):
@@ -1435,37 +1511,44 @@ def own_meant(p, names, home):
 
 def own_evidence(supplier, links, claims, reports):
     """Belege aus den laufenden Meldungen: {Kennung: Beleg}. via nennt den Weg der Zuordnung und wie sicher er ist: 0 fraglich, 1 sicher, 2 auch die Webseite passt."""
-    firms, own, bare, found = cached('supply', load_supply)['firms'], eigene.comparable(supplier['name']), ketten.bare(supplier['name']), {}
+    firms, own, forms, found = cached('supply', load_supply)['firms'], eigene.comparable(supplier['name']), ketten.forms(supplier['name']), {}
+    called = forms if own else set()
 
     def add(item, way, sure):
         kept = found.setdefault(item['ref'], dict(item, via={}))
         kept['via'][way] = max(int(sure), kept['via'].get(way, 0))
 
-    blocked, named_home = set(), ketten.lands(supplier['name'])
+    blocked, named_home, brief = set(), ketten.lands(supplier['name']), ''
     for link in links:
         key = own_resolve(link['ref'], link['name'])
         if not key:
             continue
         home = named_home or {c for c, _ in firms[key]['country'].most_common(1)} or {'DEU'}
+        # Bei einem bekannten Konzern prüft load_supply seinen kurzen Namen schon selbst.
+        if link['state'] == 'ja' and not own and not (key in ketten.LABELS and forms & firms[key]['called']):
+            brief = eigene.brief(supplier['name'])
         for alert in firms[key]['alerts']:
             for p in alert['proof']:
                 if link['state'] == 'nein':
-                    if not names_itself(p, own, firms[key]):
+                    if not names_itself(p, called, firms[key]):
                         blocked.add(p['ref'])
                     continue
                 # Hinter einem Konzern stehen viele Firmen. Ein Vorfall bei einer Schwester ist kein Vorfall beim eigenen Lieferanten.
                 group = key in ketten.LABELS
-                names = {bare, key} if group else firms[key]['called'] | {bare}
-                add(p, 'link '+link['ref'], not alert.get('unsure') and own_meant(p, names, home) and not (group and p['victim'] and ketten.bare(p['victim']) not in names))
+                names = forms | ({key} if group else firms[key]['called'])
+                add(p, 'link '+link['ref'], not alert.get('unsure') and own_meant(p, names, home) and not (group and p['victim'] and not ketten.forms(p['victim']) & names))
     # Mehrere Wörter sind unverwechselbar genug. Ein einzelnes Wort kann eine gleichnamige Firma sein.
     telling, site, home = ' ' in own and len(own) >= 8, supplier['data']['domain'], named_home or {'DEU'}
-    for p in {id(p): p for p in [*(claims['name'].get(own, ()) if own else ()), *(claims['domain'].get(site, ()) if site else ())]}.values():
-        named, hosted = bool(own) and ketten.bare(p['victim']) == own, bool(site) and p['domain'] == site
+    for p in {id(p): p for p in [*(p for n in called for p in claims['name'].get(n, ())), *(claims['domain'].get(site, ()) if site else ())]}.values():
+        named, hosted = bool(ketten.forms(p['victim']) & called), bool(site) and p['domain'] == site
         if p['ref'] not in blocked:
-            add(p, 'name', 2 if hosted and (named or set(ketten.bare(p['victim']).split()) & set(bare.split())) else named and telling and own_meant(p, (own,), home))
+            add(p, 'name', 2 if hosted and (named or set(' '.join(ketten.forms(p['victim'])).split()) & set(' '.join(forms).split())) else named and telling and own_meant(p, called, home))
     for text, p in reports if own else ():
-        if ' '+own+' ' in text and p['ref'] not in blocked and ketten.victim(p['title'], own):
-            add(p, 'name', telling and own_meant(p, (own,), home))
+        if p['ref'] not in blocked and any(' '+n+' ' in text and ketten.victim(p['title'], n) for n in called):
+            add(p, 'name', telling and own_meant(p, called, home))
+    for text, p in reports if brief else ():
+        if p['ref'] not in blocked and ' '+brief+' ' in text and eigene.briefly(p['title'], brief):
+            add(p, 'name', False)
     return found
 
 
@@ -1483,9 +1566,10 @@ def collect_cases(only=None):
         for r in db.execute('SELECT * FROM claims'):
             p = claim_proof(r['id'], r['source'], r['victim'], r['grp'], r['discovered'][:10], r['url'], r['press'])
             p['domain'] = re.sub(r'^www\.', '', (r['domain'] or '').strip().lower())
-            claims['name'][ketten.bare(r['victim'])].append(p)
+            for name in ketten.forms(r['victim']):
+                claims['name'][name].append(p)
             claims['domain'][p['domain']].append(p)
-        reports = [(' '+analysis.norm(r['title'])+' ', report_proof(r)) for r in db.execute('SELECT * FROM reports WHERE topic IN ('+in_list(OWN_TOPICS)+')')]
+        reports = [(''.join(' '+analysis.norm(t)+' ' for t in ketten.spellings(r['title'])), report_proof(r)) for r in db.execute('SELECT * FROM reports WHERE topic IN ('+in_list(OWN_TOPICS)+')')]
         def reopen(case, level, sure):
             """Aus einer geklärten Behauptung der Täter ist ein Bericht geworden. Es zählt der ganze Fall, nicht der einzelne Beleg."""
             if case['state'] == 'geklaert' and case['level'] == 1 < level and (sure > 0 or case['sure'] <= 0):
@@ -1502,6 +1586,9 @@ def collect_cases(only=None):
                 case.update(sure=max([case['sure'], *(v for w, v in p['via'].items() if w != 'eigene')]), level=max(case['level'], p['level']))
             for ref, p in sorted(found.items(), key=lambda x: (x[1]['day'], x[0])):
                 old, sure = known.get(ref), max(p['via'].values())
+                # Was jemand als falsche Firma abgelehnt hat, behält seine Stärke von damals. Sonst verschluckte es später auch stärkere Belege.
+                if old and cases[old['fall']]['state'] == 'falsch':
+                    continue
                 # Dieselbe Gruppe nennt dieselbe Firma lange nach dem Klären erneut: ein neuer Vorfall unter alter Kennung.
                 if old and cases[old['fall']]['state'] == 'geklaert' and eigene.days(p['day'], old['day']) > eigene.SPAN:
                     db.execute("UPDATE supplier_proofs SET ref=ref||' '||day WHERE supplier=? AND ref=?", (s['id'], ref))
@@ -1557,7 +1644,7 @@ def own_list(params):
             found = proofs[c['id']]
             # Nach „Ja, unsere Firma“ zählen auch spätere Belege, die genau diesen Namen nennen.
             ours = any('bestaetigt' in p['via'] for p in found)
-            sure = [p for p in found if p['sure'] or ours and 'name' in p['via'] and (p['ref'].startswith('taeter ') or not ketten.sister(p['title'], ketten.bare(s['name']), ketten.lands(s['name']) or {'DEU'}))]
+            sure = [p for p in found if p['sure'] or ours and 'name' in p['via'] and (p['ref'].startswith('taeter ') or not any(ketten.sister(p['title'], n, ketten.lands(s['name']) or {'DEU'}) for n in ketten.forms(s['name'])))]
             listed.append(dict(id=c['id'], first=c['first'], last=max((p['day'] for p in found), default=c['first']), state=c['state'], settled=c['settled'], settled_by=c['settled_by'], sure=bool(sure),
                                status=eigene.LEVELS[max((p['level'] for p in sure or found), default=1)], count=len(found),
                                proofs=[{k: p[k] for k in ('day','medium','title','url','level')} for p in found[:6]]))
@@ -1573,7 +1660,10 @@ def own_list(params):
         # Ohne passenden öffentlichen Eintrag gibt es nichts zu entscheiden. Dann zählen Name und Webseite, sofern sie etwas taugen.
         matched = linked or not proposals and bool(s['data']['domain'] or eigene.comparable(s['name']))
         state = opened[0]['kind'] if opened else 'ruhig' if matched else 'zuordnen'
-        rows.append(dict(s, **s.pop('data'), links=confirmed, matched=matched, named=bool(eigene.comparable(s['name'])), proposals=proposals, state=state, open=opened, past=[c for c in listed if c['state']]))
+        named = bool(eigene.comparable(s['name']))
+        # Zugeordnet, aber in Schlagzeilen kaum zu erkennen. Bei einem bekannten Konzern zählt dessen Name.
+        vague = linked and eigene.vague(s['name']) and not any(l['key'] in ketten.LABELS for l in confirmed)
+        rows.append(dict(s, **s.pop('data'), links=confirmed, matched=matched, named=named, vague=vague, proposals=proposals, state=state, open=opened, past=[c for c in listed if c['state']]))
     weight = {'hoch': 0, 'mittel': 1, '': 2, 'gering': 3}
     rows.sort(key=lambda r: (order.index(r['state']), weight[r['weight']], analysis.norm(r['name'])))
     result = dict(total=len(rows), counts={**dict.fromkeys(order, 0), **Counter(r['state'] for r in rows)}, unmatched=sum(not r['matched'] for r in rows),
@@ -1617,15 +1707,19 @@ def own_link(db, number, ref, state='ja'):
 
 
 def own_save(data, user):
-    number, ref, changed = data.pop('id', None), data.pop('ref', None), data.pop('changed', None)
+    number, ref, changed, other = data.pop('id', None), data.pop('ref', None), data.pop('changed', None), data.pop('andere', None)
     name, fields = eigene.check(data)
     cached('supply', load_supply)  # vorab, damit die Schreibsperre kurz bleibt
     with watch_lock:
         with database() as db:
             if number is not None:
                 number = own_id(db, {'id': number})
-                if db.execute('SELECT changed FROM suppliers WHERE id=?', (number,)).fetchone()[0] != changed:
+                before, stamp = db.execute('SELECT name,changed FROM suppliers WHERE id=?', (number,)).fetchone()
+                if stamp != changed:
                     raise ValueError('Dieser Lieferant wurde inzwischen geändert. Bitte neu öffnen')
+                # An der 409 erkennt das Formular, dass es nachfragen soll.
+                if other is not True and not eigene.same(before, name):
+                    raise konto.Denied('Das ist eine andere Firma als bisher. Zuordnung und Meldungen gehen auf sie über. Stimmt das?', 409)
             # Der Knopf auf der öffentlichen Karte schickt nur Name und Eintrag. Steht die Firma schon in der Liste, bestätigt er die Zuordnung.
             same = db.execute('SELECT id FROM suppliers WHERE plain=?', (ketten.plain(name),)).fetchone() if ref is not None and number is None and not any(fields.values()) else None
             number = same[0] if same else own_store(db, number, name, fields)
@@ -1641,8 +1735,44 @@ def own_delete(data, user):
 
 
 def own_forget(db, number=None):
+    own_unname(db, number)
     for table, column in (('supplier_proofs','supplier'),('supplier_cases','supplier'),('supplier_links','supplier'),('suppliers','id')):
         db.execute(f'DELETE FROM {table}'+(f' WHERE {column}=?' if number else ''), (number,) if number else ())
+
+
+def own_unname(db, number):
+    """Der Verlauf nennt eigene Risiken beim Namen des Lieferanten. Was es nur seinetwegen gab, verschwindet dort, ein öffentlicher Vorfall behält seinen öffentlichen Titel."""
+    names = dict(db.execute('SELECT id,name FROM suppliers').fetchall())
+    gone, others = {n for i, n in names.items() if number in (None, i)}, {ketten.plain(n) for i, n in names.items() if number not in (None, i)}
+    cases = {'fall {}'.format(i): s in names and number not in (None, s) for i, s in db.execute('SELECT id,supplier FROM supplier_cases')}
+    # Ist der Bericht aus dem Zeitraum gefallen, steht der Name auch an einem öffentlichen Vorfall, nach einer Umbenennung womöglich noch der alte.
+    linked = {k for k, s in db.execute('SELECT key,supplier FROM archive_refs JOIN supplier_proofs USING(ref)') if s not in names or number in (None, s)}
+
+    def rename(key, title):
+        """Titel ohne den Namen, None heißt: ganz entfernen."""
+        if key.startswith('fall '):
+            # Fälle ohne Eintrag gehören zu Gelöschten, außer der Titel nennt jemanden aus der Liste.
+            return title if cases.get(key, ketten.plain(title) in others) else None
+        if key.startswith(('vorfall ','meldung ')) and (key in linked or title in gone) and ketten.plain(title) not in others:
+            known = db.execute('SELECT data FROM archive WHERE key=?', (key,)).fetchone()
+            return json.loads(known[0])['title'] if known else None if title in gone else title
+        return title
+    titles = {}
+    for key, first, title in db.execute('SELECT key,first,title FROM risk_log ORDER BY first').fetchall():
+        titles[key], now_ = title, rename(key, title)
+        if now_ is None:
+            db.execute('DELETE FROM risk_log WHERE key=? AND first=?', (key, first))
+        elif now_ != title:
+            db.execute('UPDATE risk_log SET title=? WHERE key=? AND first=?', (now_, key, first))
+    for day, raw in db.execute('SELECT day,data FROM days').fetchall():
+        data = json.loads(raw)
+        top = [dict(r, title=t) for r, t in ((r, rename(r['key'], r['title'])) for r in data['top']) if t is not None]
+        rest = {k: s for k, s in data.get('rest', {}).items() if rename(k, titles.get(k, '')) is not None}
+        if (top, rest) != (data['top'], data.get('rest', {})):
+            # Tageswerte bis Version 2.6 ergänzt day_risks aus risk_log, wenn Risiken fehlen. Hier fehlt nur das eben Entfernte.
+            if 'rest' in data or data['risks'] <= len(data['top']):
+                data['rest'] = rest
+            db.execute('UPDATE days SET data=? WHERE day=?', (json.dumps(dict(data, top=top), ensure_ascii=False), day))
 
 
 def own_clear(data, user):
@@ -1674,7 +1804,7 @@ def own_assign(data, user):
                 for old, name in db.execute("SELECT ref,name FROM supplier_links WHERE supplier=? AND state='ja'", (number,)).fetchall():
                     key = own_resolve(old, name)
                     if data['state'] == 'nein' and ref in (old, key) or data['state'] == 'ja' and key is None:
-                        own_unlink(db, number, old, key)
+                        own_unlink(db, number, old, key, data['state'] == 'ja')
                         db.execute('DELETE FROM supplier_links WHERE supplier=? AND ref=?', (number, old))
                         ref, gone = key if key and data['state'] == 'nein' else ref, gone+1
                 public = ref in cached('supply', load_supply)['firms'] if isinstance(ref, str) else False
@@ -1689,13 +1819,16 @@ def own_assign(data, user):
         collect_cases(number)
 
 
-def own_unlink(db, number, ref, key):
-    """Belege, die nur über diesen Eintrag kamen, gehören nicht zum Lieferanten. Alles andere bleibt. key ist der heutige Schlüssel des Eintrags oder None."""
-    firms, own = cached('supply', load_supply)['firms'], eigene.comparable(db.execute('SELECT name FROM suppliers WHERE id=?', (number,)).fetchone()[0])
+def own_unlink(db, number, ref, key, followed=False):
+    """Belege, die nur über diesen Eintrag kamen, gehören nicht zum Lieferanten. Alles andere bleibt. key ist der heutige Schlüssel des Eintrags oder None. followed heißt: Ein neuer Eintrag tritt an seine Stelle."""
+    firms, name = cached('supply', load_supply)['firms'], db.execute('SELECT name FROM suppliers WHERE id=?', (number,)).fetchone()[0]
+    own = ketten.forms(name) if eigene.comparable(name) else set()
     foreign = {p['ref'] for a in firms[key]['alerts'] for p in a['proof'] if not names_itself(p, own, firms[key])} if key else set()
-    for proof, via in db.execute('SELECT ref,via FROM supplier_proofs WHERE supplier=?', (number,)).fetchall():
+    # Einen Namen aus eigene.brief() darf nur eine Zuordnung in Schlagzeilen suchen. Mit der letzten gehen auch diese Belege.
+    brief = '' if own or followed or db.execute("SELECT 1 FROM supplier_links WHERE supplier=? AND state='ja' AND ref<>?", (number, ref)).fetchone() else eigene.brief(name)
+    for proof, title, via in db.execute('SELECT ref,title,via FROM supplier_proofs WHERE supplier=?', (number,)).fetchall():
         via = json.loads(via)
-        left = {w: s for w, s in via.items() if w != 'link '+ref and not (w == 'name' and proof in foreign)}
+        left = {w: s for w, s in via.items() if w != 'link '+ref and not (w == 'name' and (proof in foreign or brief and proof.startswith('bericht ') and eigene.briefly(title, brief)))}
         if not left:
             db.execute('DELETE FROM supplier_proofs WHERE supplier=? AND ref=?', (number, proof))
         elif left != via:
@@ -1931,7 +2064,7 @@ HANDLERS = {'modified': nvd, 'Microsoft': msrc, 'GitHub Advisories': github, 'Ci
             'Have I Been Pwned': breaches, 'FIRST EPSS': epss, 'ransomware.live': ransomware_live, 'RansomLook': ransomlook, 'TED': awards}
 SOURCES = ['CISA','modified','CVE List','Microsoft','GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England','FIRST EPSS',
            'ransomware.live','RansomLook','Have I Been Pwned','TED',*RSS]
-# Diese Anbieter begrenzen Abrufe. Innerhalb der Frist gilt der letzte Stand als aktuell.
+# Diese Anbieter begrenzen Abrufe. Innerhalb der Frist gilt der letzte Stand als aktuell. Auch ein gescheiterter Abruf zählt.
 COOLDOWN = {'ransomware.live': 30, 'RansomLook': 30, 'GitHub Advisories': 15}
 
 
@@ -1945,8 +2078,9 @@ def cooling(name, limits=COOLDOWN):
     if name not in limits:
         return False
     with database() as db:
-        row = db.execute('SELECT ok FROM fetches WHERE source=?', (name,)).fetchone()
-    return bool(row and row[0] and row[0] > now(-limits[name]))
+        row = db.execute('SELECT ok,tried FROM fetches WHERE source=?', (name,)).fetchone()
+    last = row and max(row[0] or '', row[1] or '' if name in COOLDOWN else '')
+    return bool(last and last > now(-limits[name]))
 
 
 def start_sync(auto=False):
@@ -2007,9 +2141,11 @@ def sync(auto=False):
                 for kind in ('errors', 'notes'):
                     status.setdefault(kind, {}).pop(name, None)
                 if not auto and cooling(name):
-                    status['notes'][name] = 'Noch aktuell, der Anbieter erlaubt höchstens einen Abruf in {} Minuten'.format(COOLDOWN[name])
+                    with database() as db:
+                        failed = db.execute('SELECT error FROM fetches WHERE source=?', (name,)).fetchone()[0]
+                    status['notes'][name] = ('Letzter Abruf gescheitert' if failed else 'Noch aktuell')+', der Anbieter erlaubt höchstens einen Abruf in {} Minuten'.format(COOLDOWN[name])
                 elif name in RSS:
-                    reports(name,*map(fetch,[RSS[name],*MORE.get(name,[])]))
+                    reports(name,*(fetch(url,limit=MAX_DOCUMENT) for url in [RSS[name],*MORE.get(name,[])]))
                 elif name=='CVE List':
                     delta()
                 elif name in HANDLERS:
@@ -2019,7 +2155,7 @@ def sync(auto=False):
                 status['errors'].pop(name,None)
             except Exception as exc:
                 status['errors'][name] = str(exc)
-                print(name,exc,flush=True)
+                print(name,exc,exc.__cause__ or '',flush=True)
                 with database() as db:
                     db.execute("""INSERT INTO fetches VALUES(?,NULL,NULL,?,?) ON CONFLICT(source) DO UPDATE SET
                         tried=excluded.tried,error=excluded.error""", (name, now(), str(exc)[:300]))
@@ -2430,7 +2566,7 @@ def query(params):
     shown = window() if params.get('day') else (start,until)
     kind = params.get('filter','all')
     offset = max(0,int(params.get('page',0)))*30
-    q = '%'+params.get('q','')[:100]+'%'
+    wanted = params.get('q','')[:100].casefold()
     state = {'':'','new':"='new'",'changed':"='changed'",'any':"<>''"}[params.get('state','')]
     watch = params.get('watch','')
     if watch and watch not in STATES:
@@ -2447,12 +2583,14 @@ def query(params):
             db.execute('CREATE TEMP TABLE rank(id TEXT PRIMARY KEY, value INTEGER)')
             db.executemany('INSERT INTO rank VALUES(?,?)', ((k, v['score']) for part in (ratings, risks['by_note']) for k, v in part.items()))
             db.commit()
+        # LIKE kennt Platzhalter und unterscheidet bei Umlauten Groß und Klein. So gilt überall dieselbe Regel wie bei den Meldungen.
+        db.create_function('contains', -1, lambda *texts: any(wanted in t.casefold() for t in texts if t))
         db.execute('BEGIN')
         feeds = dict(db.execute('SELECT name,stamp FROM feeds').fetchall())
-        base = """ FROM combined c LEFT JOIN epss USING(id) LEFT JOIN names USING(id) WHERE coalesce(added,pub) BETWEEN ? AND ?
-                  AND (id LIKE ? OR product LIKE ? OR title LIKE ? OR description LIKE ? OR summary LIKE ? OR name LIKE ?
-                       OR id IN (SELECT cve FROM affected WHERE vendor LIKE ? OR product LIKE ? OR vendor||' '||product LIKE ?))"""
-        args = [start,until]+[q]*9
+        base = """ FROM combined c LEFT JOIN epss USING(id) LEFT JOIN names USING(id) WHERE coalesce(added,pub) BETWEEN ? AND ?"""
+        if wanted:
+            base += " AND (contains(id,product,title,description,summary,name) OR id IN (SELECT cve FROM affected WHERE contains(vendor||' '||product)))"
+        args = [start,until]
         # Alle Filter gelten immer für ihre Gruppe, damit jede Kachel die Zahl zeigt, die ein Klick darauf liefert.
         base += {'':'','9':' AND score>=9','7':' AND score>=7','4':' AND score>=4',
                  'none':' AND score IS NULL'}[params.get('score','')]
@@ -2478,7 +2616,6 @@ def query(params):
         publishers = [r[0] for r in db.execute('SELECT source FROM reports WHERE day BETWEEN ? AND ? GROUP BY source COLLATE NOCASE ORDER BY source COLLATE NOCASE',(start,until))]
         news = """ FROM reports LEFT JOIN report_meta USING(title) WHERE day BETWEEN ? AND ?"""
         values=[*shown]
-        wanted=params.get('q','')[:100].casefold()
         if kind=='news' and params.get('source'):
             news+=' AND source=? COLLATE NOCASE'
             values.append(params['source'])
@@ -2523,9 +2660,10 @@ def query(params):
         else:
             locations=Counter(code for r in articles for code in r['place'])
         counts.append(len(articles))
-        advisory = """ FROM advisories WHERE substr(updated,1,10) BETWEEN ? AND ? AND (id LIKE ? OR title LIKE ? OR summary LIKE ? OR source LIKE ?
-                      OR id IN (SELECT ref FROM links WHERE kind='advisory' AND cve LIKE ?))"""
-        advisory_args=[start,until]+[q]*5
+        advisory = """ FROM advisories WHERE substr(updated,1,10) BETWEEN ? AND ?"""
+        if wanted:
+            advisory += " AND (contains(id,title,summary,source) OR id IN (SELECT ref FROM links WHERE kind='advisory' AND contains(cve)))"
+        advisory_args=[start,until]
         for field in ('severity',)+(('source',) if kind=='advisory' else ()):
             if params.get(field):
                 advisory+=' AND '+field+'=?'
@@ -2675,6 +2813,20 @@ def threat_facts(db):
                            news=bool(fresh & (set(RSS)-{GERMAN})) and (not missing['news'] or sum(news)>=10), ransom=bool(fresh & {'ransomware.live','RansomLook'})))
 
 
+def scan_gap(db):
+    """Warum die Daten von Tenable fehlen oder nicht aktuell sind. Leer ohne Lücke und ohne Verbindung."""
+    if not tenable.ready(tenable.load(DB)):
+        return ''
+    ok, error = db.execute('SELECT ok,error FROM fetches WHERE source=?', (SCAN,)).fetchone() or (None, None)
+    if not ok:
+        return 'Tenable hat noch keine Daten geliefert'
+    if SCAN not in fresh_sources(db):
+        return 'Der letzte Abgleich mit Tenable ist vom {} und muss erneuert werden'.format('.'.join(reversed(ok[:10].split('-'))))
+    if not db.execute('SELECT 1 FROM scan LIMIT 1').fetchone():
+        return 'Tenable liefert keine CVEs'
+    return 'Der letzte Abgleich mit Tenable ist gescheitert' if error else ''
+
+
 def own_facts(db):
     """Zählwerte zur eigenen Betroffenheit aus Watchlist und Tenable, samt dem, was sich nicht prüfen ließ."""
     one = lambda statement, *args: db.execute(statement, args).fetchone()[0]
@@ -2684,7 +2836,7 @@ def own_facts(db):
             watch[name+'_'+state] = one('SELECT count(DISTINCT ref) FROM ('+matched('cve', state)+') WHERE '+condition)
     scanned = db.execute('SELECT ok FROM fetches WHERE source=?', (SCAN,)).fetchone()
     return dict(entries=one('SELECT count(*) FROM watch'), **watch,
-                unversioned=one("SELECT count(*) FROM watch WHERE product='' OR version='' OR version GLOB '19[0-9][0-9]' OR version GLOB '20[0-9][0-9]'"),
+                unversioned=sum(not analysis.checkable(*r) for r in db.execute('SELECT product,version FROM watch')),
                 current={'CISA', 'modified'} <= fresh, scan=tenable.ready(tenable.load(DB)), scan_ok=scanned[0] if scanned else None, scan_stale=SCAN not in fresh,
                 scan_cves=one('SELECT count(*) FROM scan'), scan_kev=one('SELECT count(*) FROM scan WHERE hosts>0 AND cve IN (SELECT id FROM catalog)'))
 
@@ -2831,7 +2983,7 @@ def build_overview():
         reported, excluded = press_reports(db)
         start, end = window()
         return dict(start=start, end=end, threat=analysis.threat(threat_facts(db)), own=analysis.exposure(own_facts(db)), metrics=watch_metrics(db),
-                    watch=[dict(w, known=any(n in analysis.KNOWN for n in analysis.vendor_names(w['vendor']))) for w in rows_of(db, """SELECT watch.*,(SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='bestaetigt') confirmed,
+                    watch=[dict(w, checkable=analysis.checkable(w['product'], w['version']), known=any(n in analysis.KNOWN for n in analysis.vendor_names(w['vendor']))) for w in rows_of(db, """SELECT watch.*,(SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='bestaetigt') confirmed,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='moeglich') possible,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind='cve' AND status='nicht') excluded,
                         (SELECT count(*) FROM matches WHERE watch=watch.id AND kind<>'cve' AND status<>'nicht') mentions
@@ -3004,11 +3156,11 @@ def save_briefing():
     changed()
 
 
-def report_pdf(params):
+def report_pdf(params, user=None):
     kind = params.get('kind','technik')
     if kind not in ('leitung','technik'):
         raise ValueError('Unbekannte Fassung')
-    data = overview({})
+    data = for_person(overview({}), False, user) if user else overview({})
     if not data['briefing']:
         raise LookupError('Noch kein Briefing vorhanden. Bitte zuerst aktualisieren.')
     return pdf.briefing(data['briefing'], data, kind, params.get('lang') == 'en')
@@ -3215,6 +3367,9 @@ def profile_save(data, user):
     return dict(mark=mark)
 
 
+NOTES = 'hinweis name '  # Schlüssel des Risikos aus allen Sicherheitshinweisen zu einem wichtigen Namen
+
+
 def case_key(i):
     return 'vorfall '+(i['sources'][0]['id'] if i['sources'] else digest(i['victim'], i['first']))
 
@@ -3235,18 +3390,23 @@ def load_risks():
         for r in db.execute("SELECT watch,ref,status FROM matches WHERE kind='cve'"):
             w = watch[r['watch']]
             found[r['ref']].append((r['status'], w['weight'], name_of(w), w['id']))
+        listed = defaultdict(list)
+        for r in db.execute("SELECT cve,vendor,product,data FROM affected WHERE cve IN (SELECT ref FROM matches WHERE kind='cve' AND status='nicht')") if profile['begriffe'] else ():
+            listed[r['cve']].append((r['vendor'], r['product'], r['data']))
         zero = set(zero_evidence(db)[0])
         kept_refs = dict(db.execute('SELECT ref,key FROM archive_refs').fetchall())
         leaks_named = rows_of(db, 'SELECT id,title,domain,summary,url,added,status FROM breaches') if profile['begriffe'] else []
         flags = {r['cve']: r['text'] for r in db.execute("SELECT cve,text FROM flags WHERE kind IN ('zeroday','exploited')")}
         scanned = tenable.ready(tenable.load(DB)) and db.execute('SELECT 1 FROM fetches WHERE source=? AND ok IS NOT NULL', (SCAN,)).fetchone()
+        # Zur Datenlage zählt Tenable nur mit aktuellen Funden. Ein toter Zugang oder eine leere Antwort prüft nichts.
+        tested, gap = bool(scanned and SCAN in reported_fresh and db.execute('SELECT 1 FROM scan LIMIT 1').fetchone()), scan_gap(db)
         rows = rows_of(db, """SELECT c.id,score,epss,added,ransom,coalesce(added,pub) day,coalesce(title,name,substr(description,1,200)) title,product,description,
             pub,(SELECT hosts FROM scan WHERE cve=c.id) hosts FROM combined c LEFT JOIN epss USING(id) LEFT JOIN names USING(id)""")
         # Alte Lücken aus dem Katalog zählen, sobald sie auf eigenen Systemen gefunden sind.
         rows += rows_of(db, """SELECT cve id,NULL score,NULL epss,added,ransom,added day,title,product,'' description,NULL pub,hosts FROM scan JOIN catalog ON catalog.id=cve
                                WHERE hosts>0 AND cve NOT IN (SELECT id FROM combined)""")
         news, excluded = press_reports(db)
-        advisories = rows_of(db, 'SELECT id,title,summary,url,source,updated,(SELECT group_concat(cve) FROM links WHERE kind=\'advisory\' AND ref=advisories.id) cves FROM advisories') if profile['begriffe'] else []
+        advisories = rows_of(db, 'SELECT id,title,summary,url,source,updated,(SELECT group_concat(cve) FROM links WHERE kind=\'advisory\' AND ref=advisories.id) cves,id IN (SELECT ref FROM flags WHERE kind IN (\'zeroday\',\'exploited\')) used FROM advisories') if profile['begriffe'] else []
         marks = actor_notes(db)
         updated = {n: r for n, r in ((r['source'], r['ok']) for r in db.execute('SELECT source,ok FROM fetches'))}
     checked = bool(watch or scanned)
@@ -3254,8 +3414,21 @@ def load_risks():
     # Prüfungen, die auf einem als kritisch benannten System angeschlagen haben
     vital = {cve for s in systems['systems'] if s['id'] in critical for c in s['checks'] for cve in systems['plugins'][c[0]]['cves']}
     ratings, own, find, facts = {}, {}, profil.finder(profile), []
+
+    def cleared(cve, name):
+        """Meint der wichtige Name nur eingesetzte Produkte, die laut Datensatz nicht betroffen sind?
+
+        Nennt der Datensatz ein weiteres Produkt, das der Name oder sein Hersteller meint, kann auch das im Haus sein. Dann bleibt der Treffer."""
+        if {h[0] for h in found.get(cve, ())} != {'nicht'}:
+            return False
+        meant, mine = lambda *text: any(n == name for _, n in find(' '.join(text))), [watch[h[3]] for h in found[cve]]
+        makers = [w for w in mine if meant(w['vendor'])]
+        return any(meant(w['vendor'], w['product']) for w in mine) and not any(
+            (meant(p[0], p[1]) or any(analysis.vendor_hit(w, p[0], p[1]) for w in makers)) and not any(analysis.same_product(w, *p) for w in mine) for p in listed[cve])
+
     for r in rows:
         names = find(' '.join(filter(None, (r['title'], r['product'], r['description'])))) if profile['begriffe'] else ()
+        names = names if r['hosts'] else [n for n in names if not cleared(r['id'], n[1])]
         word = profil.named(org['schluesselwoerter'], ' '.join(filter(None, (r['title'], r['product'], r['description'])))) if org['schluesselwoerter'] else ''
         rated = risiko.cve(dict(r, hits=[h[:3] for h in found.get(r['id'], ())], flag=flags.get(r['id']), critical=r['id'] in vital, word=word, names=names), today, checked)
         ratings[r['id']] = rated
@@ -3265,7 +3438,8 @@ def load_risks():
             neu_ausgenutzt='ja' if r['added'] and r['added'] >= archiv.shift(today, -2) and (r['pub'] or '0') < r['added'] else 'nein', watchlist=['treffer', 'bestaetigt'] if 'bestaetigt' in states else ['treffer'] if 'moeglich' in states else ['kein'],
             systeme='ja' if r['hosts'] else 'nein', name='ja' if names else 'nein', stichwort=' '.join(filter(None, (r['title'], r['product'])))), r['id'], r['title'] or r['id'], ''))
         hits = [h for h in found.get(r['id'], ()) if h[0] in ('bestaetigt', 'moeglich')]
-        if not (hits or r['hosts'] or names) or not (r['added'] or r['id'] in flags or (r['score'] or 0) >= 7 or (r['epss'] or 0) >= .1 or r['hosts']):
+        # Ein bestätigter Treffer ohne CVSS-Wert zählt mit: Neue Lücken bekommen ihn oft erst nach Tagen.
+        if not (hits or r['hosts'] or names) or not (r['added'] or r['id'] in flags or (r['score'] or 0) >= 7 or (r['epss'] or 0) >= .1 or r['hosts'] or r['score'] is None and 'bestaetigt' in states):
             continue
         # Alle Lücken eines Produkts sind ein Risiko: Behoben werden sie mit demselben Update. Ohne Eintrag in der Watchlist zählt die einzelne CVE.
         w = min(hits, key=lambda h: (h[0] != 'bestaetigt', -(h[1] if h[1] is not None else profil.UNSET), h[3])) if hits else None
@@ -3280,7 +3454,7 @@ def load_risks():
     for risk in own.values():
         risk['cves'] = [c for _, c in sorted(risk['cves'], reverse=True)]
     aliases, followed = aliases_of(marks), {k for k, n in marks.items() if n['watched']}
-    around, used, by_url, by_case, stored, taken = [], set(), {}, {}, [], set()
+    around, by_url, by_case, stored, taken = [], {}, {}, [], set()
 
     def judge(key, title, reports, sector, codes, origin, topic, status, day, extra=(), victim='', groups=()):
         """Ein Vorfall. Gehört er zu einem eigenen Lieferanten, wird daraus ein eigenes Risiko."""
@@ -3289,9 +3463,10 @@ def load_risks():
         case, old = key, {kept_refs[r] for r in refs | set(extra) if r in kept_refs}-taken
         key = min(old) if old else key if key not in taken else key+' '+digest(sorted(refs | set(extra)))
         taken.add(key)
-        hit = {s['name']: s for s in mine for c in s['open'] if refs & supplier_refs[c['id']] or set(extra) & supplier_refs[c['id']]}
+        # Es zählt der stärkste Fall, der zu diesem Vorfall gehört. Offene Fälle stehen nach Stärke, deshalb rückwärts.
+        hit = {s['name']: (s, c['kind']) for s in mine for c in reversed(s['open']) if (refs | set(extra)) & supplier_refs[c['id']]}
         vital_names = {ketten.plain(n) for n in org['dienstleister']}
-        links = [(next(c['kind'] for c in s['open']), 100 if ketten.plain(n) in vital_names else risiko.WEIGHTS.get(s['weight']), n) for n, s in hit.items()]
+        links = [(kind, 100 if ketten.plain(n) in vital_names else risiko.WEIGHTS.get(s['weight']), n) for n, (s, kind) in hit.items()]
         rated = risiko.case(profile, dict(title=title, text=' · '.join([victim, *(r['title'] for r in reports)]), sector=sector, codes=codes, origins=origin, topic=topic, status=status, day=day), today, links, find(' · '.join([victim, *(r['title'] for r in reports)])))
         row = dict(key=key, kind='vorfall', title=title, score=rated['score'], rating=rated, day=day, status=status, sector=sector, codes=list(codes), suppliers=sorted(hit),
                    names=rated.get('names', []), reports=[{k: r[k] for k in ('title', 'url', 'source', 'day')} for r in reports[:6]])
@@ -3306,21 +3481,42 @@ def load_risks():
         branches, exact = profil.branches_of(text, sector)
         # Fürs Archiv: nur öffentliche Angaben, nichts über eigene Lieferanten oder die eigene Bewertung.
         stored.append((key, [*extra, *('bericht '+r['url'] for r in reports)], dict(day=day, title=title, headline=not victim or not extra, sector=sector, branches=branches, exact=exact, countries=list(codes), groups=list(groups), kinds=profil.kinds_of(text, topic), status=status,
-                                                                                  url=reports[0]['url'] if reports else 'https://www.ransomware.live/')))
+                                                                                  url=reports[0]['url'] if reports else archiv.LEAKS)))
 
     with database() as db:
         supplier_refs = defaultdict(set)
         for ref, number in db.execute('SELECT ref,fall FROM supplier_proofs'):
             supplier_refs[number].add(ref)
-    for i in cases:
-        used |= {r['url'] for r in i['reports']}
-        origin = sorted({c for r in i['reports'] for c in r['origins']})
-        judge(case_key(i), i['victim'], i['reports'], i['sector'], [i['country']] if i['country'] else [], origin, 'Ransomware', i['status'], i['day'],
-              ['taeter '+s['id'] for s in i['sources']], i['victim'], i['groups'])
+    used = {r['url'] for i in cases for r in i['reports']}
     # Berichte, die schon zu einem Ransomware-Vorfall gehören, zählen dort und nicht noch einmal.
-    rest = [r for r in news if r['url'] not in used and (r['topic'] in ('Angriff', 'Datenabfluss', 'Kampagne', 'Ransomware') and not wichtig.guide(r['title']) or find(r['title']))]
-    for g in wichtig.groups(rest, excluded):
-        reports = g['reports']
+    attack = lambda r: r['topic'] in ('Angriff', 'Datenabfluss', 'Kampagne', 'Ransomware') and not wichtig.guide(r['title'])
+    rest = [r for r in news if r['url'] not in used and (attack(r) or find(r['title']))]
+    # Kennt nur die Presse den Vorfall, fehlen dort Berichte, die Ransomware nicht erwähnen. Sie gehören über den Namen der betroffenen Stelle dazu.
+    loose = {r['url']: n for n, i in enumerate(cases) for r in i['reports'] if not wichtig.guide(r['title'])}
+    entries = [{kept_refs.get('bericht '+r['url']) for r in i['reports']}-{None} for i in cases]
+
+    def belongs(r, n):
+        """Andere Branche, anderer Vorfall: Klinikum und Stadtwerke einer Stadt teilen nur den Ortsnamen. Nennt eine Leak-Seite das Opfer, bleibt nur dabei, was schon dazugehörte."""
+        return attack(r) and len({r['sector'], cases[n]['sector']}-{'', 'Unbekannt'}) < 2 and (not cases[n]['sources'] or kept_refs.get('bericht '+r['url']) in entries[n])
+    joined, others = defaultdict(list), []
+    for g in wichtig.groups(rest+[r for r in news if r['url'] in loose], excluded):
+        known_as = next((loose[r['url']] for r in g['reports'] if r['url'] in loose), None)
+        free = [r for r in g['reports'] if r['url'] not in loose]
+        mine_too = [r for r in free if known_as is not None and belongs(r, known_as)]
+        joined[known_as] += mine_too
+        apart = [r for r in free if r not in mine_too]
+        if apart:
+            others.append(apart)
+    for n, i in enumerate(cases):
+        key = case_key(i)
+        if joined[n]:
+            i = dict(i, reports=list(i['reports']))  # Der Vorfall liegt im Zwischenspeicher und bleibt dort, wie er ist.
+            for r in joined[n]:
+                analysis._attach(i, r)
+        codes = [i['country']] if i['country'] else sorted({c for r in i['reports'] for c in r['codes'] if c not in r['origins']})
+        judge(key, i['victim'], i['reports'], i['sector'], codes, sorted({c for r in i['reports'] for c in r['origins']}), 'Ransomware', i['status'], i['day'],
+              ['taeter '+s['id'] for s in i['sources']], i['victim'], i['groups'])
+    for reports in others:
         sector = next((s for s, _ in Counter(r['sector'] for r in reports if r['sector'] != 'Unbekannt').most_common(1)), 'Unbekannt')
         judge('meldung '+digest(min(r['url'] for r in reports)), reports[-1]['title'], reports, sector, sorted({c for r in reports for c in r['codes'] if c not in r['origins']}), sorted({c for r in reports for c in r['origins']}),
               Counter(r['topic'] for r in reports).most_common(1)[0][0], 'bestaetigt' if any(analysis.confirms(r['title']) for r in reports) else 'berichtet', max(r['day'] for r in reports))
@@ -3355,47 +3551,69 @@ def load_risks():
             row = ('panne '+r['id'], 'Datenpanne: '+r['title'], r['title']+' '+(r['summary'] or ''), 'Datenabfluss', state, r['added'][:10], r['url'], 'Have I Been Pwned', hit)
             # Berichtet die Presse schon über denselben Namen, bleibt es ein Risiko und wird kein zweites.
             by_breach[r['id']] = risiko.case(profile, dict(title=row[1], text=row[2], sector='Unbekannt', codes=[], origins=[], topic=row[3], status=state, day=row[5]), today, (), hit) if {n for _, n in hit} <= covered else single(*row)
-    notes = {}
+    notes, bundles = {}, defaultdict(list)
     for r in advisories:
-        hit = find(r['title']+' '+(r['summary'] or ''))
+        text = r['title']+' '+(r['summary'] or '')
+        hit, linked = find(text), [c for c in (r['cves'] or '').split(',') if c]
         if hit:
             notes[r['id']] = hit
-            if not any(ratings.get(c, {}).get('names') for c in (r['cves'] or '').split(',')):
-                by_note[r['id']] = single('hinweis '+r['id'], r['title'], r['title']+' '+(r['summary'] or ''), 'Ausnutzung', 'bestaetigt', r['updated'][:10], r['url'], r['source'], hit)
-    versions = [w for w in watch.values() if w['product'] and w['version'] and not re.fullmatch(r'(?:19|20)\d\d', w['version'])]
+            hit = [h for h in hit if not linked or not all(ratings.get(c, {}).get('off') and cleared(c, h[1]) for c in linked)]
+            if hit and not any(ratings.get(c, {}).get('names') for c in linked):
+                case = dict(title=r['title'], text=text, sector='Unbekannt', codes=[], origins=[], topic='Ausnutzung' if r['used'] else '', status='bestaetigt', day=r['updated'][:10])
+                by_note[r['id']] = risiko.case(profile, case, today, (), hit, 0)
+                bundles[hit[0][1]].append((by_note[r['id']], case, r))
+                # Regeln melden weiter jeden Hinweis. Sonst bliebe ein neuer, schwererer unbemerkt, weil das gemeinsame Risiko schon bekannt ist.
+                facts.append(('hinweis '+r['id'], dict(art='vorfall', relevanz=by_note[r['id']]['score'], name='ja', lieferant=['nein'], angriffsart=profil.kinds_of(text, case['topic']), beleg='bestaetigt', stichwort=text, gruppe='nein'), None, r['title'], r['url']))
+    # Mehrere Hinweise zum selben Namen sind ein Risiko, es zählt der stärkste. Der Schlüssel hängt am Namen, denn die Hinweise wechseln.
+    for name, parts in bundles.items():
+        parts.sort(key=lambda p: (p[0]['score'], p[1]['day'], p[2]['id']), reverse=True)
+        (rated, first, _), key = parts[0], NOTES+name
+        own[key] = dict(key=key, kind='vorfall', title=first['title'], score=rated['score'], rating=rated, day=first['day'], status='bestaetigt', sector='Unbekannt', codes=[], suppliers=[], names=rated['names'],
+                        reports=[dict(title=c['title'], url=r['url'], source=r['source'], day=c['day']) for _, c, r in parts], notes=[r['id'] for _, _, r in parts])
+    versions = [w for w in watch.values() if analysis.checkable(w['product'], w['version'])]
     leaks, press = {'ransomware.live', 'RansomLook'} & reported_fresh, set(RSS) & reported_fresh
     coverage = [('CISA KEV', 20, 'CISA' in reported_fresh, 'Der KEV-Katalog ist nicht aktuell'), ('NVD', 15, 'modified' in reported_fresh, 'Die CVE-Daten sind nicht aktuell'), ('FIRST EPSS', 5, 'FIRST EPSS' in reported_fresh, 'Die EPSS-Werte sind nicht aktuell'),
                 ('Ransomware', 15, bool(leaks), 'Es fehlen aktuelle Ransomware-Meldungen'), ('Berichte', 10, bool(press), 'Es fehlen aktuelle Presseberichte'),
-                ('Eigene Produkte', 25, checked and (SCAN in reported_fresh if scanned and not watch else True), 'Es sind keine Produkte hinterlegt und Tenable liefert keine aktuellen Daten'),
-                ('Versionen', 10, bool(scanned) or bool(watch) and len(versions) == len(watch), 'Bei einigen Produkten fehlt eine prüfbare Version')]
+                ('Eigene Produkte', 25, bool(watch or tested), 'Es sind keine Produkte hinterlegt und Tenable liefert keine aktuellen Daten'),
+                ('Versionen', 10, tested or bool(watch) and len(versions) == len(watch), 'Bei einigen Produkten fehlt eine prüfbare Version')]
     result = risiko.level(list(own.values()), around, coverage)
     if not mine:
         result['missing'].append('Es sind keine eigenen Lieferanten hinterlegt')
+    if gap:
+        result['missing'].append(gap)
     if not org['branche'] and known['mark'] == 'standard':
         result['missing'].append('Es gilt das Standardprofil, ein eigenes Risikoprofil ist nicht hinterlegt')
-    return dict(level=dict(result, profile=known['mark'], until=max((v for v in updated.values() if v), default=None)), own=sorted(own.values(), key=lambda r: (-r['score'], r['key'])), around=sorted(around, key=lambda r: (-r['score'], r['key'])), ratings=ratings, by_url=by_url, by_case=by_case, stored=stored, notes=notes, facts=facts, by_note=by_note, by_breach=by_breach)
+    # Alle Schlüssel, zu denen noch ein Beleg gespeichert ist, auch wenn der Vorfall inzwischen unter einem anderen läuft.
+    alive = {key for key, _, _ in stored} | {kept_refs[r] for _, refs, _ in stored for r in refs if r in kept_refs} | {NOTES+n for hit in notes.values() for _, n in hit}
+    return dict(current=bool(leaks or press), level=dict(result, profile=known['mark'], until=max((v for v in updated.values() if v), default=None)), own=sorted(own.values(), key=lambda r: (-r['score'], r['key'])), around=sorted(around, key=lambda r: (-r['score'], r['key'])), ratings=ratings, by_url=by_url, by_case=by_case, stored=stored, alive=alive, notes=notes, facts=facts, by_note=by_note, by_breach=by_breach)
 
 
 def save_day():
-    """Tageswerte festhalten. Je Tag gilt der letzte Stand, mit Fassung der Formel und Kennung des Profils."""
-    forget(*RATED)
-    with database() as db:
-        if not db.execute('SELECT 1 FROM fetches WHERE ok IS NOT NULL AND source<>?', (SCAN,)).fetchone():
-            return
-    risks = cached('risks', load_risks)
-    finished_risks.clear()
-    finished_risks[str(DB), window()] = risks
-    # Wer in der Zwischenzeit etwas abgerufen hat, hat es noch mit dem alten Stand gebaut.
-    forget(*(name for name in RATED if name != 'risks'))
-    level = risks['level']
-    with database() as db:
-        db.row_factory = sqlite3.Row
-        world = analysis.threat(threat_facts(db))
-        data = dict(world=world['score'], world_level=world['level'], own=level['score'], own_level=level['level'], coverage=level['coverage'], formula=level['formula'], profile=level['profile'], risks=len(risks['own']),
-                    top=[dict(key=r['key'], title=r['title'], score=r['score']) for r in risks['own'][:50]])
-        db.execute('INSERT OR REPLACE INTO days VALUES(?,?)', (window()[1], json.dumps(data, ensure_ascii=False)))
-        save_archive(db, risks['stored'])
-        log_risks(db, risks)
+    """Tageswerte festhalten. Je Tag gilt der letzte Stand, mit Fassung der Formel und Kennung des Profils.
+
+    Mit Sperre, sonst schriebe eine gleichzeitige Berechnung den Namen eines eben gelöschten Lieferanten wieder in den Verlauf."""
+    with watch_lock:
+        forget(*RATED)
+        with database() as db:
+            if not db.execute('SELECT 1 FROM fetches WHERE ok IS NOT NULL AND source<>?', (SCAN,)).fetchone():
+                return
+        risks = cached('risks', load_risks)
+        finished_risks.clear()
+        finished_risks[str(DB), window()] = risks
+        # Wer in der Zwischenzeit etwas abgerufen hat, hat es noch mit dem alten Stand gebaut.
+        forget(*(name for name in RATED if name != 'risks'))
+        level = risks['level']
+        with database() as db:
+            db.row_factory = sqlite3.Row
+            world = analysis.threat(threat_facts(db))
+            data = dict(world=world['score'], world_level=world['level'], own=level['score'], own_level=level['level'], coverage=level['coverage'], formula=level['formula'], profile=level['profile'], risks=len(risks['own']),
+                        # Belegt, dass es für diesen Tag Vorfälle gab, die jemand hätte melden können. Ein Tageswert entsteht auch, wenn kein Abruf gelingt.
+                        covered=risks['current'],
+                        # Ab Platz 51 genügen Schlüssel und Wert, den Titel kennt risk_log.
+                        top=[dict(key=r['key'], title=r['title'], score=r['score']) for r in risks['own'][:50]], rest={r['key']: r['score'] for r in risks['own'][50:]})
+            db.execute('INSERT OR REPLACE INTO days VALUES(?,?)', (window()[1], json.dumps(data, ensure_ascii=False)))
+            save_archive(db, risks['stored'])
+            log_risks(db, risks)
 
 
 def save_archive(db, stored):
@@ -3403,11 +3621,18 @@ def save_archive(db, stored):
     if not get_meta(db, 'archive_since'):
         set_meta(db, 'archive_since', window()[0])
     keys, taken = dict(db.execute('SELECT ref,key FROM archive_refs').fetchall()), set()
+    # Verloren ist ein Beleg erst, wenn er nicht mehr gespeichert ist, nicht schon, wenn er zu einem anderen Vorfall gehört.
+    current, proofs = {r for _, refs, _ in stored for r in refs} | {r[0] for r in db.execute("SELECT 'bericht '||url FROM reports UNION SELECT 'taeter '||id FROM claims")}, defaultdict(set)
+    for r, k in keys.items():
+        proofs[k].add(r)
     for key, refs, data in stored:
         # Zerfällt ein Bündel, behält der erste Teil den Eintrag. Der zweite bekommt einen eigenen, statt den ersten zu überschreiben.
         old = {keys[r] for r in refs if r in keys}-taken
         kept = min(old) if old else key if key not in taken else key+' '+digest(sorted(refs))
         taken.add(kept)
+        lost = bool(set().union(*(proofs[k] for k in old))-current)
+        for before, in db.execute('SELECT data FROM archive WHERE key IN ({})'.format(','.join('?'*len(old))), sorted(old)).fetchall():
+            data = archiv.update(json.loads(before), data, lost)
         for double in old-{kept}:
             db.execute('DELETE FROM archive WHERE key=?', (double,))
             db.execute('UPDATE archive_refs SET key=? WHERE key=?', (kept, double))
@@ -3424,8 +3649,30 @@ def save_archive(db, stored):
         set_meta(db, 'archive_since', first)
 
 
+def adopt_notes(db, own):
+    """Bis Fassung 1 der Formel war jeder Sicherheitshinweis ein eigenes Risiko. Verlauf und Maßnahmen gehen auf das gemeinsame über, sonst gälte es als neu."""
+    moved, rows = {'hinweis '+n: r['key'] for r in own for n in r.get('notes', ())}, defaultdict(list)
+    if not moved:
+        return
+    for key, first, peak in db.execute("SELECT key,first,peak FROM risk_log WHERE gone IS NULL AND key LIKE 'hinweis %'").fetchall():
+        rows[moved.get(key, key)].append((first, key, peak))
+    for new, found in rows.items():
+        if any(key != new for _, key, _ in found):
+            # Das älteste führt den Verlauf weiter, die übrigen gehen darin auf.
+            _, kept, _ = min(found)
+            db.executemany('DELETE FROM risk_log WHERE key=? AND gone IS NULL', ((key,) for _, key, _ in found if key != kept))
+            db.execute('UPDATE OR REPLACE risk_log SET key=?,peak=? WHERE key=? AND gone IS NULL', (new, max(peak for _, _, peak in found), kept))
+    for number, data in db.execute('SELECT id,data FROM tasks').fetchall():
+        task = json.loads(data)
+        if any(b['art'] == 'risiko' and b['ref'] in moved for b in task['bezug']):
+            links = [dict(b, ref=moved.get(b['ref'], b['ref'])) if b['art'] == 'risiko' else b for b in task['bezug']]
+            task['bezug'] = list({(b['art'], b['ref']): b for b in links}.values())
+            db.execute('UPDATE tasks SET data=? WHERE id=?', (json.dumps(task, ensure_ascii=False), number))
+
+
 def log_risks(db, risks):
     """Beginn, Ende und Grund je eigenem Risiko. Ohne vollständige Daten gilt nichts als beendet: Ein ausgefallener Abruf behebt keine Lücke."""
+    adopt_notes(db, risks['own'])
     today, current = window()[1], {r['key']: r for r in risks['own']}
     open_rows = {r[0]: r for r in db.execute('SELECT key,first,kind,title,cve FROM risk_log WHERE gone IS NULL').fetchall()}
     for key, r in current.items():
@@ -3438,24 +3685,33 @@ def log_risks(db, risks):
     found = {'produkt '+analysis.norm(vendor+' '+product) for vendor, product in db.execute('SELECT vendor,product FROM watch').fetchall()}
     scan = db.execute('SELECT ok,error FROM fetches WHERE source=?', (SCAN,)).fetchone()
     moved = get_meta(db, 'scan_moved')
+    # Eine leere oder gekürzte Liste sagt nichts über das, was in ihr fehlt.
+    partial = not db.execute('SELECT 1 FROM scan LIMIT 1').fetchone() or (get_meta(db, 'scan_note') or '').startswith(tenable.CUT)
     stored = {r[0] for r in db.execute('SELECT id FROM combined')}
+    wanted = {NOTES+t['name'] for t in load_profile(db)['data']['begriffe'] if t['gewicht']}
     for key, (_, first, kind, title, cve) in open_rows.items():
         if key in current:
             continue
         if kind == 'vorfall':
             settled = db.execute("SELECT 1 FROM supplier_proofs JOIN archive_refs USING(ref) JOIN supplier_cases ON supplier_cases.id=fall WHERE key=? AND state='geklaert'", (key,)).fetchone() or \
                 key[:5] == 'fall ' and db.execute("SELECT 1 FROM supplier_cases WHERE id=? AND state='geklaert'", (key[5:],)).fetchone()
-            reason = 'geklaert' if settled else 'abgelaufen'
+            # Ist der Vorfall noch gespeichert, haben sich Profil, Zuordnung oder Quellen geändert.
+            there = key in risks.get('alive', ()) or key.startswith(NOTES) and key not in wanted or db.execute("""SELECT 1 FROM breaches WHERE 'panne '||id=? UNION SELECT 1 FROM advisories WHERE 'hinweis '||id=? UNION SELECT 1 FROM supplier_cases WHERE 'fall '||id=?
+                UNION SELECT 1 FROM archive_refs WHERE key=? AND (ref IN (SELECT 'bericht '||url FROM reports) OR ref IN (SELECT 'taeter '||id FROM claims))""", (key,)*4).fetchone()
+            reason = 'geklaert' if settled else 'neu bewertet' if there else 'abgelaufen'
         elif kind == 'produkt':
             # Behoben ist nur, was der Datensatz belegt: Die Lücke ist noch bekannt, und die eingetragene Version gilt nicht mehr als betroffen.
             states = {r[0] for r in db.execute("SELECT status FROM matches WHERE kind='cve' AND ref=?", (cve,))}
-            reason = 'abgelaufen' if cve not in stored else 'entfernt' if key.startswith('produkt ') and key not in found else 'behoben' if states == {'nicht'} else 'neu bewertet'
+            reason = 'abgelaufen' if cve not in stored else 'neu bewertet' if not key.startswith('produkt ') else 'entfernt' if key not in found else 'behoben' if states == {'nicht'} else 'neu bewertet'
         elif not scan or scan[1]:
             continue  # Ohne gültigen Abgleich weiß niemand, ob Tenable die Lücke noch findet.
         else:
             known = key[4:] in stored or db.execute('SELECT 1 FROM catalog WHERE id=?', (key[4:],)).fetchone()
-            # Ein anderer Tenable-Server kennt die alten Funde nicht. Das belegt keine Behebung.
-            reason = 'behoben' if known and not moved and not db.execute('SELECT 1 FROM scan WHERE cve=?', (key[4:],)).fetchone() else 'neu bewertet' if known else 'abgelaufen'
+            listed = db.execute('SELECT 1 FROM scan WHERE cve=?', (key[4:],)).fetchone()
+            if partial and not listed and not moved:
+                continue
+            # In der Liste fehlt auch, was in Tenable als Risiko akzeptiert ist. Das belegt keine Behebung, und ein anderer Server kennt die alten Funde gar nicht.
+            reason = 'nicht mehr gemeldet' if known and not moved and not listed else 'neu bewertet' if known else 'abgelaufen'
         db.execute('UPDATE risk_log SET gone=?,reason=? WHERE key=? AND gone IS NULL', (today, reason, key))
     if scan and scan[0] and not scan[1]:
         db.execute("DELETE FROM meta WHERE key='scan_moved'")
@@ -3465,6 +3721,20 @@ def log_risks(db, risks):
 def day_row(db, day):
     row = db.execute('SELECT data FROM days WHERE day=?', (day,)).fetchone()
     return dict(json.loads(row[0]), day=day) if row else None
+
+
+def day_risks(db, side):
+    """Alle eigenen Risiken eines Tages. Tageswerte bis Version 2.6 nennen nur die ersten 50, den Rest ergänzt risk_log ohne den Wert jenes Tages."""
+    found = {r['key']: r for r in side['top']}
+    log = db.execute('SELECT key,title,score,first,gone FROM risk_log ORDER BY first').fetchall() if side['risks'] > len(found) else []
+    if 'rest' in side:
+        titles = {r['key']: r['title'] for r in log}
+        found.update({k: dict(key=k, title=titles.get(k, k), score=s) for k, s in side['rest'].items()})
+    else:
+        for r in log:
+            if r['first'] <= side['day'] < (r['gone'] or '9999'):
+                found.setdefault(r['key'], dict(key=r['key'], title=r['title'], score=r['score'], later=True))
+    return found
 
 
 def course(params):
@@ -3481,6 +3751,7 @@ def course(params):
         log = rows_of(db, 'SELECT * FROM risk_log WHERE gone IS NULL OR gone>=? ORDER BY gone IS NOT NULL,score DESC,first', (start,))
         changes = rows_of(db, 'SELECT substr(created,1,10) day,author FROM profiles WHERE created>=? ORDER BY id DESC LIMIT 20', (start,))
         sides = [day_row(db, dt.date.fromisoformat(params[k]).isoformat()) if params.get(k) else None for k in ('a', 'b')]
+        lists = {s['day']: day_risks(db, s) for s in sides if s}
     age = lambda r: (dt.date.fromisoformat(r['gone'] or end)-dt.date.fromisoformat(r['first'])).days
     result = dict(span=span, start=max(start, first or end), end=end, first=first, course=[dict(day=d['day'], own=d['own'], world=d['world'], profile=d['profile'], formula=d['formula'], risks=d['risks']) for d in days],
                   open=[dict(r, days=age(r)) for r in log if not r['gone']], gone=[dict(r, days=age(r)) for r in log if r['gone']][:100], fresh=sum(r['first'] >= archiv.shift(end, -6) and not r['gone'] for r in log), profiles=changes)
@@ -3488,9 +3759,9 @@ def course(params):
         if not all(sides):
             raise LookupError('Zu einem der beiden Tage liegt kein Tageswert vor')
         old, new = sorted(sides, key=lambda s: s['day'])
-        was, now_ = ({r['key']: r for r in s['top']} for s in (old, new))
+        was, now_ = lists[old['day']], lists[new['day']]
         result['compare'] = dict(old={k: old[k] for k in ('day', 'own', 'world', 'risks', 'coverage')}, new={k: new[k] for k in ('day', 'own', 'world', 'risks', 'coverage')}, same=(old['formula'], old['profile']) == (new['formula'], new['profile']),
-                                 added=[now_[k] for k in now_ if k not in was], removed=[was[k] for k in was if k not in now_], moved=[dict(now_[k], before=was[k]['score']) for k in now_ if k in was and was[k]['score'] != now_[k]['score']])
+                                 added=[now_[k] for k in now_ if k not in was], removed=[was[k] for k in was if k not in now_], moved=[dict(now_[k], before=was[k]['score']) for k in now_ if k in was and was[k]['score'] != now_[k]['score'] and not was[k].get('later') and not now_[k].get('later')])
     return result
 
 
@@ -3545,19 +3816,20 @@ def actor_save(data, user):
 
 # --- Abhängigkeit von Lieferanten -----------------------------------------
 
-def dependencies(params):
+def dependencies(params, most=200):
     """Eigene Lieferanten nach Abhängigkeit, dazu Konzerne mit mehreren Lieferanten und auslaufende Verträge."""
     rows, today, parents = own_list({})['rows'], window()[1], defaultdict(list)
     result = []
     for r in rows:
         score, reasons, gaps = eigene.dependency(r)
+        instead, parent = ('' if eigene.blank(f, r[f]) else r[f] for f in ('instead','parent'))
         soon = r['until'][:4].isdigit() and today <= r['until'] <= archiv.shift(today, 90)
-        result.append(dict(id=r['id'], name=r['name'], score=score, reasons=reasons, gaps=gaps, state=r['state'], service=r['service'], instead=r['instead'], parent=r['parent'], until=r['until'] if soon else '', open=len(r['open'])))
-        if r['parent']:
-            parents[ketten.plain(r['parent'])].append(r)
+        result.append(dict(id=r['id'], name=r['name'], score=score, reasons=reasons, gaps=gaps, state=r['state'], service=r['service'], instead=instead, parent=parent, until=r['until'] if soon else '', open=len(r['open'])))
+        if parent:
+            parents[ketten.plain(parent)].append(r)
     groups = [dict(name=found[0]['parent'], count=len(found), names=[f['name'] for f in found][:10], affected=sum(bool(f['open']) for f in found)) for found in parents.values() if len(found) > 1]
     result.sort(key=lambda r: (r['state'] not in ('gemeldet', 'behauptet'), -r['score'], r['name']))
-    return dict(total=len(result), rows=result[:200], groups=sorted(groups, key=lambda g: -g['count']), alone=sum(r['score'] >= 60 and not r['instead'] for r in result), expiring=sum(bool(r['until']) for r in result))
+    return dict(total=len(result), rows=result[:most], groups=sorted(groups, key=lambda g: -g['count']), alone=sum(r['score'] >= 60 and not r['instead'] for r in result), expiring=sum(bool(r['until']) for r in result))
 
 
 def keep_days(db):
@@ -3591,7 +3863,9 @@ def radar(params):
     since, rows = cached('archive', load_archive)
     if not since:
         return dict(since=None)
-    result, sectors = archiv.radar(rows, chosen, span, since, window()[1]), {profil.BRANCHES[b][0] for b in chosen if b in profil.BRANCHES} | (profil.SUPPLY if profil.CRITICAL in chosen else set())
+    with database() as db:
+        days = [d for d, data in db.execute('SELECT day,data FROM days') if json.loads(data).get('covered', True)]
+    result, sectors = archiv.radar(rows, chosen, span, since, window()[1], days), {profil.BRANCHES[b][0] for b in chosen if b in profil.BRANCHES} | (profil.SUPPLY if profil.CRITICAL in chosen else set())
     risks = current_risks()
     result['suppliers'] = [dict(title=r['title'], day=r['day'], status=r['status'], suppliers=r['suppliers']) for r in risks['own'] if r.get('suppliers') and (not chosen or r['sector'] in sectors)][:10]
     return result
@@ -3616,9 +3890,12 @@ def current_risks():
 URGENT = {4: 'Heute handeln', 3: 'Diese Woche', 2: 'Einplanen', 1: 'Beobachten'}
 
 
-def load_affects():
-    """„Was betrifft uns wirklich?“: eigene Risiken mit Begründung, Betroffenem, Maßnahme und Quellen."""
-    rows, systems, result = current_risks()['own'][:30], cached('systems', load_systems), []
+def load_affects(most=30):
+    """„Was betrifft uns wirklich?“: eigene Risiken mit Begründung, Betroffenem, Maßnahme und Quellen.
+
+    most=None liefert alle, dann ohne die Namen der Systeme: Bei Tausenden Risiken dauerte die Suche danach zu lange.
+    """
+    rows, systems, result = current_risks()['own'][:most], cached('systems', load_systems), []
     with database() as db:
         db.row_factory = sqlite3.Row
         ids = [r['cve'] for r in rows if r.get('cve')]
@@ -3630,7 +3907,7 @@ def load_affects():
         row = dict({k: r[k] for k in ('key', 'kind', 'title', 'score', 'day')}, level=rated['level'], step=rated['step'], urgency=URGENT[rated['step']], reasons=rated['reasons'], gaps=rated['gaps'], parts=rated['parts'],
                    products=[], systems=[], hosts=r.get('hosts', 0), names=rated.get('names', []), suppliers=r.get('suppliers', []), cve=r.get('cve'), cves=r.get('cves', [])[:20], count=len(r.get('cves', [])), status=r.get('status', ''))
         if r['kind'] == 'vorfall':
-            row.update(advice='Beim Lieferanten nachfragen, ob eigene Daten oder Zugänge betroffen sind' if r['suppliers'] else 'Prüfen, ob bei „{}“ eigene Konten, Daten oder Verträge betroffen sind'.format(rated['names'][0]) if rated.get('names') else 'Meldung prüfen und klären, ob eigene Daten oder Zugänge betroffen sind',
+            row.update(advice='Beim Lieferanten nachfragen, ob eigene Daten oder Zugänge betroffen sind' if r['suppliers'] else 'Sicherheitshinweis{} zu „{}“ lesen und prüfen, ob ihr betroffen seid'.format('e' if len(r['reports']) > 1 else '', rated['names'][0]) if r['key'].startswith(NOTES) else 'Prüfen, ob bei „{}“ eigene Konten, Daten oder Verträge betroffen sind'.format(rated['names'][0]) if rated.get('names') else 'Meldung prüfen und klären, ob eigene Daten oder Zugänge betroffen sind',
                        note='Bis zur Klärung gemeinsame Zugänge, Schnittstellen und Fernwartung überprüfen.' if r['suppliers'] else '', sources=[dict(text=a['title'], url=a['url'], source=a['source']) for a in r['reports']] or [] if r['key'].startswith('fall ') else [dict(text=a['title'], url=a['url'], source=a['source']) for a in r['reports']] or [dict(text='Leak-Beobachtung', url='https://www.ransomware.live/', source='ransomware.live')])
         else:
             c = details.get(r['cve'])
@@ -3638,7 +3915,7 @@ def load_affects():
             row.update(advice=advice, note=sources.text(note, 220), products=[r['title']] if r['kind'] == 'produkt' else list(dict.fromkeys(analysis.full_name(p['vendor'], p['product']) for p in c['products']))[:3] if c else [],
                        subject=r['cve_title'] or r['cve'], sources=[dict(text='Empfehlung', url=url, source=urlparse(url).hostname), dict(text=r['cve'], url='https://nvd.nist.gov/vuln/detail/'+r['cve'], source='NVD'),
                                                                  *(dict(text=a['title'], url=a['url'], source=a['source']) for a in reports[r['cve']])])
-            if r['hosts']:
+            if r['hosts'] and most:
                 wanted = {k for k, p in systems['plugins'].items() if set(r['cves']) & set(p['cves'])}
                 row['systems'] = [dict(id=s['id'], name=s['name'] or s['ip']) for s in systems['systems'] if any(c[0] in wanted for c in s['checks'])][:8]
         result.append(row)
@@ -3713,12 +3990,13 @@ def check_rules():
         return
     risks, world, moment, settings = cached('risks', load_risks), world_score(), dt.datetime.now(dt.timezone.utc), ki.load(DB, melden.NAME, melden.DEFAULTS)
     stamp = lambda value: value.strftime('%Y-%m-%dT%H:%M:%SZ')
+    unknown = {k for k, v in (('eigene_stufe', risks['level']['score']), ('weltweite_stufe', world)) if v is None}
     with database() as db:
         for rule in rules:
             hits = rule_hits(rule, risks, world)
             known = {r[0] for r in db.execute('SELECT key FROM reported WHERE rule=?', (rule['id'],))}
-            if 'stufe' in known and not any(h[0] == 'stufe' for h in hits):
-                # Fällt die Stufe wieder unter die Schwelle, darf ein neuer Anstieg erneut melden.
+            if 'stufe' in known and not any(h[0] == 'stufe' for h in hits) and not any(c['feld'] in unknown for g in rule['gruppen'] for c in g):
+                # Fällt die Stufe wieder unter die Schwelle, darf ein neuer Anstieg erneut melden. Eine unbekannte Stufe belegt das nicht.
                 db.execute("DELETE FROM reported WHERE rule=? AND key='stufe'", (rule['id'],))
             fresh = [h for h in hits if h[0] not in known]
             db.executemany('INSERT OR REPLACE INTO reported VALUES(?,?,?)', ((rule['id'], h[0], window()[1]) for h in hits))
@@ -3735,7 +4013,7 @@ def check_rules():
         db.execute('DELETE FROM deliveries WHERE alert NOT IN (SELECT id FROM alerts)')
 
 
-def escalate(db, settings):
+def escalate(db, settings, state='offen'):
     """Unbestätigte Hinweise nach der eingestellten Frist noch einmal melden, an die Kanäle der zweiten Stufe."""
     for rule in rule_rows(db):
         later = rule['eskalation']
@@ -3743,8 +4021,23 @@ def escalate(db, settings):
         if rule['aktiv'] and later['stunden'] and channels:
             # Die Frist läuft ab der ersten Nachricht. Wartet die noch auf das Ende der Ruhezeit, wartet auch die Eskalation.
             limit, due = now(-later['stunden']*60), regeln.due(dt.datetime.now(dt.timezone.utc), dict(rule, takt='sofort'), settings).strftime('%Y-%m-%dT%H:%M:%SZ')
-            for (number,) in db.execute("SELECT id FROM alerts WHERE rule=? AND done IS NULL AND created<? AND id NOT IN (SELECT alert FROM deliveries WHERE stage=2 OR state='offen' OR due>=?)", (rule['id'], limit, limit)).fetchall():
-                db.executemany("INSERT INTO deliveries(alert,channel,stage,due,state) VALUES(?,?,2,?,'offen')", ((number, c, due) for c in channels))
+            # Was entfallen ist oder auf einem ausgeschalteten Kanal wartet, geht nicht hinaus und hält sie deshalb nicht auf.
+            active = melden.active(settings)
+            for (number,) in db.execute("""SELECT id FROM alerts WHERE rule=? AND done IS NULL AND created<? AND id NOT IN (SELECT alert FROM deliveries
+                                           WHERE stage=2 OR state='offen' AND channel IN ({}) OR state NOT IN ('offen','entfallen') AND due>=?)""".format(','.join('?'*len(active))), (rule['id'], limit, *active, limit)).fetchall():
+                db.executemany('INSERT INTO deliveries(alert,channel,stage,due,state) VALUES(?,?,2,?,?)', ((number, c, due, state) for c in channels))
+
+
+def hold_back(db, channel, settings):
+    """Fälliges wartet bis zum Ende der Ruhezeit, auch ein neuer Versuch. Nur eine tägliche Zusammenfassung, deren eigene Uhrzeit darin liegt, geht trotzdem hinaus."""
+    moment = dt.datetime.now(dt.timezone.utc)
+    if not regeln.quiet(moment, settings):
+        return
+    free = {r['id'] for r in rule_rows(db) if r['takt'] == 'taeglich' and regeln.quiet(regeln.due(moment, r, settings), settings)}
+    for number, rule, stage, level in db.execute("SELECT deliveries.id,rule,stage,level FROM deliveries JOIN alerts ON alerts.id=alert WHERE channel=? AND deliveries.state='offen' AND due<=?", (channel, now())).fetchall():
+        later = regeln.due(moment, dict(takt='sofort', stufe=level), settings)
+        if later > moment and not (stage == 1 and rule in free):
+            db.execute('UPDATE deliveries SET due=? WHERE id=?', (later.strftime('%Y-%m-%dT%H:%M:%SZ'), number))
 
 
 def deliver():
@@ -3754,17 +4047,21 @@ def deliver():
     with database() as db:
         escalate(db, settings)
     for channel in melden.active(settings):
+        settings = ki.load(DB, melden.NAME, melden.DEFAULTS)
+        if channel not in melden.active(settings):
+            continue  # Zwischendurch geändert oder abgeschaltet. Mit den alten Einstellungen geht nichts mehr hinaus.
         with database() as db:
+            hold_back(db, channel, settings)
             db.row_factory = sqlite3.Row
             sent = db.execute("SELECT count(DISTINCT tried) FROM deliveries WHERE channel=? AND state='gesendet' AND tried>?", (channel, now(-60))).fetchone()[0]
             items = rows_of(db, """SELECT alerts.id,level,title,text,created,max(stage) stage,group_concat(deliveries.id) numbers FROM deliveries JOIN alerts ON alerts.id=alert
-                                   WHERE channel=? AND deliveries.state='offen' AND due<=? GROUP BY alerts.id ORDER BY alerts.id""", (channel, now()))
+                                   WHERE channel=? AND deliveries.state='offen' AND due<=? AND done IS NULL GROUP BY alerts.id ORDER BY alerts.id""", (channel, now()))
         # Alles Fällige geht als eine Nachricht hinaus. Ist die Grenze je Stunde erreicht, wartet es.
         if not items or sent >= settings['stunde']:
             continue
-        numbers, error = [int(n) for i in items for n in i['numbers'].split(',')], ''
+        numbers, error, note = [int(n) for i in items for n in i['numbers'].split(',')], '', ''
         try:
-            melden.send(channel, settings, items, now())
+            note = melden.send(channel, settings, items, now())
         except melden.SendError as exc:
             error = str(exc)
         except Exception as exc:
@@ -3772,9 +4069,10 @@ def deliver():
             print('Versand', channel, type(exc).__name__, flush=True)  # Der Text könnte Zugangsdaten enthalten.
         with database() as db:
             if error:
-                db.executemany("UPDATE deliveries SET tries=tries+1,tried=?,error=?,due=?,state=CASE WHEN tries+1>=? THEN 'fehler' ELSE 'offen' END WHERE id=?", ((now(), error, now(10), TRIES, n) for n in numbers))
+                # Was während des Versuchs entfallen ist, bleibt es.
+                db.executemany("UPDATE deliveries SET tries=tries+1,tried=?,error=?,due=?,state=CASE WHEN tries+1>=? THEN 'fehler' ELSE 'offen' END WHERE id=? AND state='offen'", ((now(), error, now(10), TRIES, n) for n in numbers))
             else:
-                db.executemany("UPDATE deliveries SET state='gesendet',tries=tries+1,tried=?,error='' WHERE id=?", ((now(), n) for n in numbers))
+                db.executemany("UPDATE deliveries SET state='gesendet',tries=tries+1,tried=?,error=? WHERE id=?", ((now(), note or '', n) for n in numbers))
 
 
 def deliver_soon():
@@ -3800,13 +4098,16 @@ def alert_state():
 
 def alert_page(params):
     settings = ki.load(DB, melden.NAME, melden.DEFAULTS)
+    active = melden.active(settings)
     with database() as db:
         db.row_factory = sqlite3.Row
         rows = rows_of(db, 'SELECT * FROM alerts ORDER BY done IS NOT NULL,id DESC LIMIT 200')
+        done = {r['id'] for r in rows if r['done']}
         sent = defaultdict(list)
         for d in db.execute('SELECT alert,channel,stage,state,tried,due,error FROM deliveries WHERE alert>=?', (min((r['id'] for r in rows), default=0),)):
-            sent[d['alert']].append(dict(d))
-        return dict(alert_state(), rows=[dict(r, sent=sent[r['id']]) for r in rows], rules=rule_rows(db), templates=regeln.templates(), channels=melden.active(settings), fields=[[k, n, kind, list(v.items()) if kind == 'wahl' else v] for k, (n, kind, v) in regeln.FIELDS.items()],
+            # Ältere Fassungen ließen Wartendes liegen. Verschickt wird es nicht mehr.
+            sent[d['alert']].append(dict(d, state='entfallen' if d['state'] == 'offen' and (d['alert'] in done or d['channel'] not in active) else d['state']))
+        return dict(alert_state(), rows=[dict(r, sent=sent[r['id']]) for r in rows], rules=rule_rows(db), templates=regeln.templates(), channels=active, fields=[[k, n, kind, list(v.items()) if kind == 'wahl' else v] for k, (n, kind, v) in regeln.FIELDS.items()],
                     regions=list(regeln.REGION.items()), zones=list(regeln.ZONES.items()), settings=melden.shown(settings))
 
 
@@ -3817,6 +4118,7 @@ def alert_done(data, user):
             db.execute('UPDATE alerts SET done=?,done_by=? WHERE done IS NULL', (now(), who))
         elif type(data.get('id')) is not int or not db.execute('UPDATE alerts SET done=?,done_by=? WHERE id=? AND done IS NULL', (now(), who, data['id'])).rowcount:
             raise ValueError('Dieser Hinweis ist schon bestätigt oder nicht mehr vorhanden')
+        db.execute("UPDATE deliveries SET state='entfallen' WHERE state='offen' AND alert IN (SELECT id FROM alerts WHERE done IS NOT NULL)")
 
 
 def rule_save(data, user):
@@ -3858,8 +4160,17 @@ def rule_try(data, user):
 
 
 def sender_save(data, user):
+    """Auf einem Kanal, der jetzt aus ist oder es bis eben war, entfällt das Wartende. Sonst bekäme ein später eingetragener Empfänger lauter Altes."""
     with ai_guard:
-        ki.save(DB, melden.update(ki.load(DB, melden.NAME, melden.DEFAULTS), data), melden.NAME)
+        old = ki.load(DB, melden.NAME, melden.DEFAULTS)
+        new = melden.update(old, data)
+        ki.save(DB, new, melden.NAME)
+        kept = [c for c in melden.active(new) if c in melden.active(old)]
+        with database() as db:
+            db.execute("UPDATE deliveries SET state='entfallen' WHERE state='offen' AND channel NOT IN ({})".format(','.join('?'*len(kept))), kept)
+            # Lief die Frist ab, während kein Kanal der zweiten Stufe eingeschaltet war, wird auch das nicht nachgeholt.
+            escalate(db, dict(new, **{c+'_an': c in kept for c in regeln.CHANNELS}))
+            escalate(db, new, 'entfallen')
 
 
 def sender_try(data, user):
@@ -3867,9 +4178,11 @@ def sender_try(data, user):
     if channel not in melden.active(settings):
         raise ValueError('Dieser Kanal ist nicht eingeschaltet')
     try:
-        melden.send(channel, dict(settings, voll=True), [dict(id=0, level='info', title='Testnachricht', text='Der Versand funktioniert.', created=now())], now())
+        note = melden.send(channel, dict(settings, voll=True), [dict(id=0, level='info', title='Testnachricht', text='Der Versand funktioniert.', created=now())], now())
     except melden.SendError as exc:
         raise ValueError(str(exc)) from None
+    if note:
+        raise ValueError(note)
 
 
 # --- Maßnahmen ------------------------------------------------------------
@@ -3956,12 +4269,12 @@ def report_facts(kind='', span='30'):
     """Alle Angaben für berichte.py. Sie enthalten Vertrauliches und gehen nie an einen Dienst außerhalb des eigenen Netzes."""
     data = overview({})
     with database() as db:
-        profile, tasks, fresh = load_profile(db)['data'], task_rows(db), fresh_sources(db)
+        profile, tasks, fresh, gap = load_profile(db)['data'], task_rows(db), fresh_sources(db), scan_gap(db)
     org = profile['organisation']
     # Ohne eigene Branche im Profil zählen die am höchsten gewichteten.
     branches = [org['branche']] if org['branche'] in profil.BRANCH_NAMES else [n for n, w in profile['branchen'].items() if w >= 100][:5]
     return dict(report=kind, organisation=org, mine=data['mine'], threat=data['threat'], risks=affects({})['rows'], tasks=tasks, updates=(data['briefing'] or {}).get('updates', []), news=[i for i in data['watch_changes']['items'] if i['state'] == 'new'], suppliers=own_list({})['rows'],
-                dependencies=dependencies({}), branches=branches, radar=radar(dict(branche='|'.join(branches), tage=span)), course=course(dict(tage=span)), stale=['NVD' if s == 'modified' else s for s in SOURCES if s not in fresh])
+                dependencies=dependencies({}), branches=branches, radar=radar(dict(branche='|'.join(branches), tage=span)), course=course(dict(tage=span)), stale=['NVD' if s == 'modified' else s for s in SOURCES if s not in fresh]+([SCAN] if gap else []))
 
 
 def personal_briefing(params):
@@ -4012,13 +4325,13 @@ def table_file(params):
         body = [[r['id'], r['titel'], massnahmen.STATES[r['status']], massnahmen.PRIORITIES[r['prioritaet']], r['verantwortlich'], day(r['faellig']), day(r['wiedervorlage']), r['begruendung'], '; '.join(b['titel'] for b in r['bezug']), day(r['created'])] for r in rows]
     elif kind == 'risiken':
         head = ['Risiko', 'Relevanz', 'Dringlichkeit', 'Begründung', 'Maßnahme', 'Eigene Systeme', 'Lieferanten', 'Schwachstellen', 'Quelle', 'Stand']
-        body = [[r['title'], r['score'], r['urgency'], '; '.join(r['reasons']), r['advice'], r['hosts'], ', '.join(r['suppliers']), ', '.join(r['cves']), r['sources'][0]['url'] if r['sources'] else '', day(r['day'])] for r in affects({})['rows']]
+        body = [[r['title'], r['score'], r['urgency'], '; '.join(r['reasons']), r['advice'], r['hosts'], ', '.join(r['suppliers']), ', '.join(r['cves']), r['sources'][0]['url'] if r['sources'] else '', day(r['day'])] for r in load_affects(None)]
     elif kind == 'verlauf':
         head = ['Tag', 'Eigene Stufe', 'Weltweite Stufe', 'Eigene Risiken', 'Fassung der Formel', 'Profil']
         body = [[day(d['day']), d['own'], d['world'], d['risks'], d['formula'], d['profile']] for d in course(dict(tage='365'))['course']]
     else:
         head = ['Lieferant', 'Abhängigkeit', 'Gründe', 'Offene Angaben', 'Offene Fälle', 'Ersatz', 'Konzern']
-        body = [[r['name'], r['score'], '; '.join(r['reasons']), '; '.join(r['gaps']), r['open'], r['instead'], r['parent']] for r in dependencies({})['rows']]
+        body = [[r['name'], r['score'], '; '.join(r['reasons']), '; '.join(r['gaps']), r['open'], r['instead'], r['parent']] for r in dependencies({}, None)['rows']]
     return eigene.sheet(head, body)
 
 
@@ -4221,6 +4534,18 @@ def account_reset():
     with database() as db:
         save_account(db, name, konto.digest(password))
     print('Gespeichert. Alle bisherigen Sitzungen dieses Kontos sind beendet.')
+
+
+def backup(args):
+    """Aufruf „python app.py sicherung ZIEL“, auch während Lagebild läuft."""
+    if len(args) != 1:
+        sys.exit('Aufruf: python app.py sicherung ZIEL')
+    target = Path(args[0]).absolute()
+    try:
+        datenbank.backup(DB, target)
+    except datenbank.StoreError as exc:
+        sys.exit(str(exc))
+    print('Gesichert und geprüft: {}\nOhne den Schlüssel {} ist die Sicherung nicht lesbar. Er ist nicht enthalten, bitte getrennt sichern.'.format(target, datenbank.KEY))
 
 
 def hashed(token):
@@ -4484,10 +4809,75 @@ def for_person(data, microsoft, user):
 
 class Server(ThreadingHTTPServer):
     request_queue_size = 128  # Der Vorgabewert 5 weist gleichzeitige Anfragen ab.
+    most = 128  # So viele Verbindungen zugleich. Jede belegt einen Thread, schon vor der Anmeldung.
+
+    def __init__(self, *args):
+        self.slots, self.full = threading.BoundedSemaphore(self.most), False
+        super().__init__(*args)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            if not self.full:
+                print('Alle {} Verbindungen sind belegt, weitere werden abgewiesen'.format(self.most), flush=True)
+            self.full = True
+            return self.refuse(request)
+        self.full = False
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+    def refuse(self, request):
+        """Hier wartet die Annahme aller Verbindungen. Deshalb nur, was ohne Warten hinausgeht."""
+        body = json.dumps({'error': 'Zu viele Verbindungen zugleich. Bitte gleich noch einmal versuchen'}).encode()
+        try:
+            request.setblocking(False)
+            request.send(b'HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %d\r\nRetry-After: 5\r\n\r\n%b' % (len(body), body))
+        except OSError:
+            pass  # Die Gegenseite ist schon weg.
+        self.shutdown_request(request)
+
+
+class Arriving(io.RawIOBase):
+    """Eingang einer Verbindung mit einer Gesamtfrist. „timeout“ gilt nur je Lesevorgang, ein Byte ab und zu hielte die Verbindung beliebig lange offen."""
+
+    def __init__(self, connection, seconds):
+        self.connection, self.until = connection, time.monotonic()+seconds
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.until is not None:
+            left = self.until-time.monotonic()
+            if left <= 0:
+                raise socket.timeout('Anfrage nicht rechtzeitig vollständig')
+            self.connection.settimeout(left)
+        return self.connection.recv_into(buffer)
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 30
+    patience = 30  # Gesamtfrist für Anfragezeile und Kopfzeilen
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(Arriving(self.connection, self.patience))
+
+    def parse_request(self):
+        good = super().parse_request()
+        # Ab hier gilt je Lesevorgang wieder timeout, für den Inhalt die Frist von read_body.
+        self.rfile.raw.until = None
+        self.connection.settimeout(self.timeout)
+        return good
 
     def log_request(self, code='-', size='-'):
         # Weder der Einmalcode von Microsoft noch Suchbegriffe gehören ins Protokoll.
@@ -4602,7 +4992,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(b'','text/plain',303,[gone,self.cookie('session',token,SESSION)],Location='/#zugang' if setup else '/')
 
     def handle_request(self):
-        u = urlparse(self.path)
+        try:
+            u = urlparse(self.path)
+        except ValueError:
+            return self.error(400,'Ungültige Anfrage')
         if u.path == '/health' and self.command != 'POST':
             return self.health()
         # Schutz vor DNS-Rebinding: Nur freigegebene Namen dürfen auf die Daten zugreifen.
@@ -4611,7 +5004,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403,'Dieser Hostname ist nicht freigegeben')
         try:
             if self.command == 'POST':
-                if self.headers.get('Origin') not in ('http://'+host,'https://'+host) or u.path not in (*POSTS,*ACCESS,*OWN,*BOARDS,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
+                # Unter dem öffentlichen Namen gilt nur https. Die Anmeldung weist http weiter unten selbst ab und nennt den Grund.
+                plain = not self.secure() or u.path in (*SIGN_IN,'/login/passwort','/login/setup')
+                if self.headers.get('Origin') not in ('https://'+host, *(['http://'+host] if plain else [])) or u.path not in (*POSTS,*ACCESS,*OWN,*BOARDS,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
                     return self.error(403,'Anfrage abgelehnt')
                 if u.path in SIZES:
                     early = session_user(self.read_cookie('session'), entra.load(DB)['enabled'])
@@ -4688,7 +5083,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/eigene.csv':
                 return self.reply(own_export(),'text/csv',Content_Disposition='attachment; filename="lieferanten-'+window()[1]+'.csv"')
             if u.path == '/briefing.pdf':
-                data = report_pdf(params)
+                data = report_pdf(params, user)
                 name = 'lagebild-{}-{}.pdf'.format(params.get('kind','technik'),window()[1])
                 return self.reply(data,'application/pdf',Content_Disposition='attachment; filename="'+quote(name)+'"')
         except LookupError as exc:
@@ -4763,4 +5158,9 @@ def main():
 
 
 if __name__ == '__main__':
-    account_reset() if sys.argv[1:] == ['passwort'] else main()
+    if sys.argv[1:] == ['passwort']:
+        account_reset()
+    elif sys.argv[1:2] == ['sicherung']:
+        backup(sys.argv[2:])
+    else:
+        main()

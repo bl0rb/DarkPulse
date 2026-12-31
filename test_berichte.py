@@ -10,7 +10,7 @@ import app
 import berichte
 import ki
 import massnahmen
-from test_lagebild import Web
+from test_lagebild import Web, browser
 
 
 class TaskRuleTest(unittest.TestCase):
@@ -28,6 +28,37 @@ class TaskRuleTest(unittest.TestCase):
         due = lambda **k: massnahmen.due(massnahmen.check(dict(dict(titel='x'), **k)), '2025-01-10')
         self.assertEqual([due(faellig='2025-01-09'), due(faellig='2025-01-17'), due(faellig='2025-02-17'), due(faellig='2025-01-01', status='behoben')], ['ueberfaellig', 'bald', '', ''])
         self.assertEqual(due(status='akzeptiert', begruendung='Wird im März abgelöst', wiedervorlage='2025-01-10'), 'vorlage')
+
+    LIST = """
+     page='massnahmen';for(const id of ['tkQ','tkState','tkPrio','tkDue','tkWho'])$(id).value=''
+     let total=31;const task=id=>({id,titel:'Maßnahme '+id,status:'offen',prioritaet:'mittel',verantwortlich:'',faellig:'',frist:'',changed:'x'})
+     const all=()=>Array.from({length:total},(_,i)=>task(i+1)),reply=path=>{const from=+new URLSearchParams(path.split('?')[1]).get('page')*30;return {data:{total,rows:all().slice(from,from+30),people:[],counts:{offen:total},active:total,late:0,soon:0,again:0}}}
+     answer=reply;const footer=()=>[$('tkTotal').textContent,!!$('tkPrev').disabled,!!$('tkNext').disabled]
+    """
+
+    def test_list_stays_within_its_pages(self):
+        found = browser(self.LIST + """
+         await taskPage();const seen=[footer()]
+         $('tkNext').onclick();seen.push([!!$('tkPrev').disabled,!!$('tkNext').disabled]);await rest();seen.push(footer())
+         total=30;await taskPage();seen.push(footer(),M.page)
+         total=0;await taskPage();seen.push(footer())
+         show(seen)""")
+        self.assertEqual(found, [['1–30 von 31', True, False], [True, True], ['31–31 von 31', False, True], ['1–30 von 30', True, True], 0, ['Keine Treffer', True, True]])
+
+    def test_failed_page_change_returns(self):
+        found = browser(self.LIST + """
+         await taskPage();answer=()=>({status:500,data:{error:'Grund'}})
+         $('tkNext').onclick();await rest();const seen=[M.page,...footer(),$('notice').textContent]
+         answer=reply;$('tkNext').onclick();await rest();show([...seen,...footer()])""")
+        self.assertEqual(found, [0, '1–30 von 31', True, False, 'Daten konnten nicht geladen werden. Grund', '31–31 von 31', False, True])
+
+    def test_late_task_does_not_replace_newer_dialog(self):
+        found = browser(self.LIST + """
+         const open=[],title=()=>$('info').querySelector('h1').textContent;answer=()=>new Promise((done,lost)=>open.push({done,lost}))
+         taskOpen(1);taskOpen(2);taskForm({titel:'Angefangen'});await rest()
+         open[0].done({data:task(1)});open[1].lost(Error('zu spät'));await rest();const seen=[title(),$('notice').textContent]
+         taskOpen(3);await rest();open[2].done({data:task(3)});await rest();show([...seen,title()])""")
+        self.assertEqual(found, ['Neue Maßnahme', '', 'Maßnahme 3'])
 
 
 class TaskWebTest(Web):

@@ -7,8 +7,9 @@ import subprocess
 import unittest
 
 import app
+import sprache
 import tafeln
-from test_lagebild import Base, Web
+from test_lagebild import Base, Web, browser
 
 
 def board(*widgets, **extra):
@@ -68,6 +69,153 @@ class SameRulesTest(unittest.TestCase):
             again = copy.deepcopy(case)
             tafeln.arrange(again)
             self.assertEqual(case, again, 'Ein geordnetes Dashboard bleibt, wie es ist')
+
+    def test_browser_reads_dates_like_server(self):
+        cases = ['28.12.2026', '01.01.', '28.12.2026, 10:05 Uhr', 'noch nie', '12.31.2024', '10.20.1000', '10.00.2025']
+        lines = [l for l in (app.ROOT/'sprache.js').read_text(encoding='utf-8').split('\n') if l.startswith(('const MONTHS=', 'const localDate='))]
+        script = '\n'.join(lines)+'\nconsole.log(JSON.stringify(JSON.parse(require("fs").readFileSync(0,"utf8")).map(localDate)))'
+        found = json.loads(subprocess.run(['node', '-e', script], input=json.dumps(cases), capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(found, ['28 Dec 2026', '1 Jan', '28 Dec 2026, 10:05', 'never', '12.31.2024', '10.20.1000', '10.00.2025'])
+        self.assertEqual(found, [sprache.local_date(c) for c in cases])
+
+
+class BoardPageTest(unittest.TestCase):
+    """Dashboards im Browser: zwei gespeicherte, das erste ist offen."""
+    BOARDS = """
+     WIDGETS=%s;page='uebersicht';state={ai:{active:false},fetches:[]}
+     const place={x:0,y:0,w:4,h:4},board=(id,name)=>({id,name,changed:'alt',data:{version:1,gesperrt:false,widgets:[{id:'w1',art:'notiz',titel:'',zu:false,optionen:{text:''},platz:{gross:{...place},mittel:{...place},klein:{...place,w:2}}}]}})
+     const list=()=>({templates:[],start:null,wechsel:[],takt:60,wahl:{},namen:{},rows:[board(1,'Eins'),board(2,'Zwei')]})
+     takeBoards(list());drawBoard()
+     const lost=()=>{throw new TypeError('Failed to fetch')},conflict={status:409,data:{error:'Dieses Dashboard wurde inzwischen in einem anderen Fenster geändert'}}
+     let posts=0
+    """ % json.dumps(tafeln.WIDGETS)
+
+    def run_page(self, script, **env):
+        return browser(self.BOARDS+script, **env)
+
+    def test_other_buttons_do_not_drag(self):
+        """Rechtsklick und zweiter Finger beginnen kein Ziehen und dürfen das Zeichnen nicht anhalten."""
+        found = self.run_page("""
+         const press=more=>({button:0,isPrimary:true,pointerId:1,clientX:5,clientY:5,currentTarget:new Element('button'),preventDefault(){},...more}),seen=[]
+         for(const more of [{button:2},{isPrimary:false}]){grab(press(more),widgetOf('w1'),'x');seen.push(!!B.dragging)}
+         const e=press();grab(e,widgetOf('w1'),'x');seen.push(!!B.dragging)
+         grab(press({isPrimary:false}),widgetOf('w1'),'x');seen.push(!!B.dragging)
+         e.currentTarget.onpointerup();seen.push(!!B.dragging)
+         show(seen)""")
+        self.assertEqual(found, [False, False, True, True, False])
+
+    def test_saving_recovers_after_conflict_and_lost_connection(self):
+        found = self.run_page("""
+         answer=path=>path==='/tafeln/speichern'?(posts++,conflict):lost()
+         alter(data=>{data.widgets[0].titel='Neu'})
+         await save().catch(()=>{})
+         const after=[!!storing,!!boardNow().offen,$('boardSaved').textContent,[...timers.values()].some(t=>t.run===save)]
+         answer=path=>path==='/tafeln/speichern'?(posts++,conflict):{data:list()}
+         await save();after.push(posts,!!boardNow().offen,widgetOf('w1').titel)
+         await openBoard(2);after.push(B.id)
+         show(after)""")
+        self.assertEqual(found, [False, True, 'Nicht gespeichert. Failed to fetch', True, 2, False, '', 2])
+
+    def test_rejection_stays_visible_after_editing(self):
+        found = self.run_page("""
+         answer=()=>({status:400,data:{error:'Grund'}})
+         setEdit(true);alter(data=>{data.widgets[0].titel='Neu'});await save()
+         setEdit(false);const after=[$('boardSaved').textContent]
+         answer=()=>({data:{id:1,changed:'neu'}});await save();setEdit(true);after.push($('boardSaved').textContent)
+         show(after)""")
+        self.assertEqual(found, ['Nicht gespeichert. Grund', ''])
+
+    def test_rejected_board_is_not_sent_again(self):
+        """Was der Server ablehnt, wird durch Wiederholen nicht richtig. Ein Ausfall dagegen geht vorbei."""
+        script = """
+         answer=()=>({status:%d,data:{error:'Grund'}})
+         alter(data=>{data.widgets[0].titel='Neu'})
+         await save()
+         show([$('boardSaved').textContent,!!boardNow().offen,[...timers.values()].filter(t=>t.run===save).map(t=>t.ms)])"""
+        self.assertEqual(self.run_page(script % 400), ['Nicht gespeichert. Grund', True, []])
+        self.assertEqual(self.run_page(script % 503), ['Nicht gespeichert. Grund', True, [8000]])
+
+    def test_change_during_rejection_is_still_sent(self):
+        found = self.run_page("""
+         let reply;answer=()=>{posts++;return posts===1?new Promise(done=>{reply=done}):{data:{id:1,changed:'neu'}}}
+         alter(data=>{data.widgets[0].titel='Falsch'})
+         const first=save();await rest()
+         alter(data=>{data.widgets[0].titel='Richtig'})
+         reply({status:400,data:{error:'Grund'}});await first
+         for(const t of [...timers.values()].filter(t=>t.run===save))await t.run()
+         show([posts,!!boardNow().offen,$('boardSaved').textContent])""")
+        self.assertEqual(found, [2, False, 'Gespeichert'])
+
+    def test_shortcuts_match_the_server(self):
+        found = self.run_page("""
+         const seen={},w={...widgetOf('w1'),art:'links'}
+         boardNow().data.widgets=[w]
+         for(const page of [...Object.keys(PAGES),'constructor','geheim']){
+          w.optionen={links:[{name:'x',url:'#'+page}]};$('detail').open=false;settings(w)
+          await $('info').querySelector('form').onsubmit({preventDefault(){}})
+          seen[page]=!$('detail').open
+         }
+         show(seen)""")
+        self.assertEqual({p for p, fine in found.items() if fine}, set(tafeln.PAGES))
+
+    def test_last_update_uses_local_day(self):
+        found = self.run_page("show(VIEWS.stand({d:{fetches:[{ok:'2026-12-29T23:30:00Z'}]}}).textContent)", TZ='Europe/Berlin')
+        self.assertEqual(found, '00:30letzter Abruf am 30.12.2026')
+
+    # Eine Wand, deren Uhr der Test stellt. „said“ zählt, wie oft der Stempel neu geschrieben und damit angesagt wird.
+    WALL = """
+     let now=Date.parse('2026-12-30T09:05:00Z'),said=0;Date.now=()=>now
+     const el=$('wallStamp'),write=el.replaceChildren;el.replaceChildren=function(...list){said++;write.apply(this,list)}
+     const down=()=>{answer=lost},up=()=>{answer=()=>({data:state})},text=()=>{tick();return el.textContent}
+     state.fetches=[{ok:'2026-12-29T22:00:00Z'},{ok:'2026-12-30T09:00:00Z'},{ok:null,error:'Grund'}];render=()=>{};progress=()=>false
+    """
+
+    def test_wall_shows_a_stamp_only_while_the_overview_is_missing(self):
+        found = self.run_page(self.WALL+"""
+         down();await refreshOverview();const seen=[text()]
+         up();await refreshOverview();wall(true);seen.push(text())
+         down();await refreshOverview();seen.push(el.textContent,text())
+         answer=path=>path==='/overview'?{status:500,data:{error:'Grund'}}:{data:{}}
+         await watchJob();seen.push(text());await get('/data');seen.push(text(),said)
+         up();await watchJob();seen.push(text(),stale)
+         down();await refreshOverview();seen.push(text());wall(false);seen.push(el.textContent)
+         show(seen)""", TZ='Europe/Berlin')
+        gone, refused = 'Datenstand 30.12.2026, 10:00 · Keine Verbindung zum lokalen Server', 'Datenstand 30.12.2026, 10:00 · Grund'
+        self.assertEqual(found, ['', '', gone, gone, refused, refused, 2, '', False, gone, ''])
+        self.assertEqual(sprache.english(gone), 'Data as of 30 Dec 2026, 10:00 · No connection to the local server')
+
+    def test_wall_notices_failed_polling_for_hours(self):
+        """Jeder gescheiterte Versuch zeigt denselben Text und sagt ihn nicht noch einmal an."""
+        found = self.run_page(self.WALL+"""
+         wall(true);down();const seen=[]
+         for(let i=0;i<3;i++){await watchJob();now+=4*36e5;text()}
+         seen.push(text(),said);up();await watchJob();state.fetches=[{ok:'2026-12-30T21:00:00Z'}];seen.push(text(),said)
+         answer=()=>new Promise(()=>{});watchJob();now+=6e4;seen.push(text());now+=36e5;seen.push(text())
+         up();await get('/data');seen.push(text())
+         show(seen)""", TZ='Europe/Berlin')
+        self.assertEqual(found, ['Datenstand 30.12.2026, 10:00 · Keine Verbindung zum lokalen Server', 1, '', 2, '', 'Datenstand 30.12.2026, 22:00 · Der Server antwortet nicht', ''])
+        self.assertEqual(sprache.english(found[5]), 'Data as of 30 Dec 2026, 22:00 · The server is not responding')
+
+    def test_wall_notices_old_data(self):
+        """Antwortet der Server, holt aber nichts mehr ab, sind die Zahlen trotzdem alt."""
+        found = self.run_page(self.WALL+"""
+         wall(true);const seen=[text()];now+=25*36e5;up();await get('/data');seen.push(text())
+         state.fetches=[{ok:null}];show([...seen,text()])""", TZ='Europe/Berlin')
+        self.assertEqual(found, ['', 'Datenstand 30.12.2026, 10:00 · Seit über 24 Stunden kein neuer Abruf', 'Datenstand noch nie · Noch kein erfolgreicher Abruf'])
+        self.assertEqual([sprache.english(t.replace('noch nie', 'never')) for t in found[1:]], ['Data as of 30 Dec 2026, 10:00 · No new update for more than 24 hours', 'No data yet · No successful update yet'])
+
+    def test_wall_notices_that_no_source_answers(self):
+        found = self.run_page(self.WALL+"""
+         wall(true);const tried='2026-12-30T09:30:00Z',ok='2026-12-30T09:00:00Z',seen=[]
+         for(const errors of [['x',null],['x','x']]){state.fetches=errors.map(error=>({ok,tried,error}));seen.push(text())}
+         show(seen)""", TZ='Europe/Berlin')
+        self.assertEqual((found[0], found[1].split(' · ')[-1]), ('', 'Keine Quelle erreichbar'))
+
+    def test_wall_stamp_is_announced_politely(self):
+        page = (app.ROOT/'index.html').read_text(encoding='utf-8')
+        self.assertIn('<p id="wallStamp" role="status"></p>', page)
+        style = (app.ROOT/'style.css').read_text(encoding='utf-8')
+        self.assertNotRegex(style, r'#wallStamp[^}]*display:none', 'Ein ausgeblendeter Bereich sagt seine Änderung nicht an')
 
 
 class BoardWebTest(Web):

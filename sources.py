@@ -24,8 +24,13 @@ NO_FIX = re.compile(r'\bno (?:\w+ )?(?:fix|patch|update|solution|workaround)|not
                     r'will not (?:be )?(?:fix|patch|release)|end[- ]of[- ](?:life|support)|unsupported|discontinued', re.I)
 
 
+def whole(value):
+    """Halbe Zeichen entfernen, etwa aus einem mitten im Emoji gekürzten Text. Sie ließen sich nicht speichern."""
+    return re.sub('[\ud800-\udfff]', '', str(value or ''))
+
+
 def text(value, limit=600):
-    value = re.sub('[\ud800-\udfff]', '', html.unescape(str(value or '')))  # Halbe Zeichen ließen sich nicht speichern.
+    value = whole(html.unescape(str(value or '')))
     # Gesucht wird nur bis zum letzten schließenden Zeichen. So bleibt der Aufwand auch bei kaputten Texten klein.
     end = max((m.end() for m in re.finditer(r'</(?:script|style)\s*>', value, re.I)), default=0)
     value = re.sub(r'<(?:script|style)\b.*?</(?:script|style)\s*>', ' ', value[:end], flags=re.I | re.S) + value[end:]
@@ -92,6 +97,32 @@ def rss(raw):
     return items
 
 
+class Entries(list):
+    """Gelesene Einträge, in bad die Fehler der übersprungenen."""
+
+
+def each(items, read, old=False):
+    """Einträge einzeln lesen, damit ein unlesbarer nicht die ganze Quelle aufhält. None steht für einen Eintrag, der hier nicht zählt.
+
+    Ab der Hälfte ist es ein Fehler, dann hat sich wohl das Format geändert. Übergangenes zählt dabei nicht mit, sonst fiele das nicht auf.
+    Mit old zählt es: In der CVE List sind es Datensätze, die gelesen wurden und nur zu alt sind.
+    """
+    found, bad, fine = Entries(), [], 0
+    for item in items:
+        try:
+            entry = read(item)
+        except Exception as exc:
+            bad.append(exc)
+        else:
+            if entry is not None:
+                found.append(entry)
+            fine += old or entry is not None
+    if bad and len(bad) >= fine:
+        raise ValueError('Zu viele Einträge nicht lesbar: {} von {}'.format(len(bad), len(bad)+fine)) from bad[0]
+    found.bad = bad
+    return found
+
+
 # --- CVE-Datensätze -------------------------------------------------------
 
 def _versions(entry):
@@ -123,7 +154,7 @@ def affected(entries):
         if vendor.lower() in ('n/a', 'unknown', 'unspecified', '[unknown]'):
             vendor = ''
         rows, complete = _versions(e)
-        entry = (vendor, product, json.dumps({'default': e.get('defaultStatus', 'unknown'), 'ranges': rows, 'complete': complete}, ensure_ascii=False))
+        entry = (vendor, product, whole(json.dumps({'default': e.get('defaultStatus', 'unknown'), 'ranges': rows, 'complete': complete}, ensure_ascii=False)))
         (only_git if not rows and not complete else result).append(entry)
     # Der Linux-Kernel führt jedes Produkt doppelt, einmal nur mit Commits. Diese Zeile trägt nichts bei.
     named = {r[:2] for r in result}
@@ -138,8 +169,8 @@ def cpe(configurations):
             for match in node.get('cpeMatch', []):
                 if not match.get('vulnerable'):
                     continue
-                parts = re.split(r'(?<!\\):', match['criteria'])
-                vendor, product, version = (re.sub(r'\\(.)', r'\1', p) for p in parts[3:6])
+                parts = re.split(r'(?<!\\):', whole(match['criteria']))
+                vendor, product, version, update = (re.sub(r'\\(.)', r'\1', p) for p in parts[3:7])
                 low, after = match.get('versionStartIncluding') or '', match.get('versionStartExcluding') or ''
                 under, upto = match.get('versionEndExcluding', ''), match.get('versionEndIncluding', '')
                 key = (vendor.replace('_', ' ').title(), product.replace('_', ' '))
@@ -151,7 +182,8 @@ def cpe(configurations):
                 elif low:
                     row = [low, '', '*', 'affected']
                 else:
-                    row = ['*' if version in '*-' else version, '', '', 'affected']
+                    # „16.0:beta1“ meint nur die Beta. Mit dem Zusatz gilt die fertige 16.0 nicht als bestätigt betroffen.
+                    row = [('*' if version in '*-' else version) + ('' if update in '*-' else ' ' + update.replace('_', ' ')), '', '', 'affected']
                 grouped.setdefault(key, []).append(row)
     return [(v, p, json.dumps({'default': 'unknown', 'ranges': rows[:80], 'complete': False}))
             for (v, p), rows in grouped.items()]
@@ -234,19 +266,18 @@ def advisory(key, source, title, url, published, updated, severity, ids, summary
 
 
 def bsi(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         title, link = item.findtext('title', '').strip(), https(item.findtext('link'))
         key = re.search(r'WID-SEC-\d{4}-\d+', link)
         if not key:
-            continue
+            return None
         when = iso(item.findtext('pubDate'))
         clean = re.sub(r'^(?:\[[^\]]*\]\s*)+', '', title)
         entry = advisory(key[0], 'BSI / CERT-Bund', clean, link, when, when, item.findtext('category', ''),
                          cves(title), item.findtext('description', ''))
         entry['unpatched'] = '[UNGEPATCHT]' in title
-        result.append(entry)
-    return result
+        return entry
+    return each(rss(raw), read)
 
 
 def bsi_csaf_url(key):
@@ -269,32 +300,31 @@ def csaf(raw):
 
 
 def cert_eu(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         title, link = item.findtext('title', '').strip(), https(item.findtext('link'))
         key = re.match(r'\d{4}-\d+', title)
-        if not key or not link:
-            continue
+        if not key or not link.startswith('https://cert.europa.eu/'):
+            return None
         when = iso(item.findtext('pubDate'))
         level = 'kritisch' if re.search('critical', title, re.I) else 'hoch' if re.search('high', title, re.I) else ''
         summary = item.findtext('description', '')
-        result.append(advisory('CERT-EU ' + key[0], 'CERT-EU', title.split(':', 1)[-1], link, when, when, level,
-                               cves(title, summary), summary))
-    return result
+        return advisory('CERT-EU ' + key[0], 'CERT-EU', title.split(':', 1)[-1], link, when, when, level,
+                        cves(title, summary), summary)
+    return each(rss(raw), read)
 
 
 def cert_at(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         title, link = item.findtext('title', '').strip(), https(item.findtext('link'))
         month = re.search(r'/warnungen/(\d{4})/(\d+)/', link)
         if not month:
-            continue
+            return None
         when, summary = iso(item.findtext('pubDate')), item.findtext('description', '')
         # Der Feed enthält keine Kennung. Sie entsteht aus der Adresse, die bei Aktualisierungen gleich bleibt.
         key = 'CERT.at {}-{:0>2}-{}'.format(month[1], month[2], hashlib.sha256(link.encode()).hexdigest()[:6])
-        result.append(advisory(key, 'CERT.at', title, link, when, when, 'kritisch' if re.search('kritisch', title, re.I) else '',
-                               cves(title, summary), summary))
+        return advisory(key, 'CERT.at', title, link, when, when, 'kritisch' if re.search('kritisch', title, re.I) else '',
+                        cves(title, summary), summary)
+    result = each(rss(raw), read)
     if not result:
         raise ValueError('Leere Antwort von CERT.at')
     return result
@@ -322,26 +352,24 @@ def exploited(ids, *values):
 
 def aws(raw):
     """Nur Titel, Nummern und Link. Die Nutzungsbedingungen von AWS erlauben keine Übernahme der Texte."""
-    result = []
-    for item in rss(raw):
+    def read(item):
         title = item.findtext('title', '').strip()
         key = re.search(r'/security-bulletins/(?:rss/)?(\d{4}-\d+)-aws', item.findtext('link', ''))
         if key:
             # Die Adresse entsteht aus der Nummer, damit ein veränderter Feed nicht auf fremde Seiten führt.
             when = iso(item.findtext('pubDate'))
-            result.append(advisory('AWS-' + key[1], 'AWS', title, 'https://aws.amazon.com/security/security-bulletins/{}-aws/'.format(key[1]), when, when, '',
-                                   # Der Text nennt mitunter fremde CVEs zur Abgrenzung.
-                                   cves(title) or cves(item.findtext('description'))))
-    return result
+            return advisory('AWS-' + key[1], 'AWS', title, 'https://aws.amazon.com/security/security-bulletins/{}-aws/'.format(key[1]), when, when, '',
+                            # Der Text nennt mitunter fremde CVEs zur Abgrenzung.
+                            cves(title) or cves(item.findtext('description')))
+    return each(rss(raw), read)
 
 
 def nhs(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         title, link = item.findtext('title', '').strip(), https(item.findtext('link'))
         key = re.match(r'(CC-\d+)\s*[-–]\s*', title)
         if not key or not link.startswith('https://digital.nhs.uk/'):
-            continue
+            return None
         when, body = iso(item.findtext('pubDate')), item.findtext('description', '')
         # Der Feed nennt die Zusammenfassung zweimal, davor die Stufe und danach das Datum.
         parts = [text(p) for p in re.split(r'</?p>', body[:20000])]
@@ -353,8 +381,8 @@ def nhs(raw):
         entry = advisory(key[1], 'NHS England', title[key.end():], link, when, max(when, day), item.findtext('category', ''), cves(title, *parts), ' '.join(parts))
         # In Überschriften steht oft nur „Exploited Vulnerability“, das ist dort eine Feststellung.
         entry['exploited'] = entry['cves'] if len(entry['cves']) == 1 and re.search(r'\bexploited (?:[\w-]+ )?vulnerabilit', title, re.I) else exploited(entry['cves'], title, *parts)
-        result.append(entry)
-    return result
+        return entry
+    return each(rss(raw), read)
 
 
 # Die Überschriften von CERT-FR folgen festen Mustern. Was nicht passt, bleibt französisch.
@@ -384,15 +412,14 @@ def french_title(title):
 
 
 def cert_fr(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         key = re.search(r'CERTFR-\d{4}-(AVI|ALE)-\d+', item.findtext('link', ''))
         if key:
             when, title = iso(item.findtext('pubDate')), item.findtext('title', '')
             link = 'https://www.cert.cyber.gouv.fr/{}/{}/'.format('alerte' if key[1] == 'ALE' else 'avis', key[0])
             # Eine „Alerte“ warnt vor unmittelbarer Gefahr. Gewöhnliche Hinweise tragen keine Stufe.
-            result.append(advisory(key[0], 'CERT-FR', french_title(title), link, when, when, 'kritisch' if key[1] == 'ALE' else '', cves(title, item.findtext('description')), item.findtext('description', '')))
-    return result
+            return advisory(key[0], 'CERT-FR', french_title(title), link, when, when, 'kritisch' if key[1] == 'ALE' else '', cves(title, item.findtext('description')), item.findtext('description', ''))
+    return each(rss(raw), read)
 
 
 def cert_fr_detail(entry, raw):
@@ -415,13 +442,12 @@ def cert_fr_detail(entry, raw):
 
 
 def cert_vde(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         key = re.search(r'VDE-\d{4}-\d+', item.findtext('link', ''))
         if key:
             when, title, body = iso(item.findtext('pubDate')), item.findtext('title', ''), re.sub(r'^\s*\[VDE-[\d-]+\]\s*', '', item.findtext('description', ''))
-            result.append(advisory(key[0], 'CERT@VDE', title, 'https://certvde.com/de/advisories/{}/'.format(key[0]), when, when, '', cves(title, body), body))
-    return result
+            return advisory(key[0], 'CERT@VDE', title, 'https://certvde.com/de/advisories/{}/'.format(key[0]), when, when, '', cves(title, body), body)
+    return each(rss(raw), read)
 
 
 def cert_vde_document(page):
@@ -441,13 +467,25 @@ def csaf_rating(raw):
 
 
 def cert_at_daily(raw):
-    """Neuester Tagesbericht mit den ersten Überschriften."""
-    for item in rss(raw):
+    """Der neueste lesbare Tagesbericht mit den ersten Überschriften. Ältere braucht niemand, auch ihre Fehler nicht."""
+    def read(item):
         link = https(item.findtext('link'))
-        if link:
-            heads = [text(t, 140) for t in re.findall(r'<h3[^>]*>(.*?)</h3>', item.findtext('description', ''), re.S | re.I)]
-            return dict(day=iso(item.findtext('pubDate'))[:10], url=link, titles=[t for t in heads if t][:3])
-    return None
+        if not link:
+            return None
+        heads = [text(t, 140) for t in re.findall(r'<h3[^>]*>(.*?)</h3>', item.findtext('description', ''), re.S | re.I)]
+        return dict(day=iso(item.findtext('pubDate'))[:10], url=link, titles=[t for t in heads if t][:3])
+    found, bad = Entries(), []
+    for item in rss(raw):
+        try:
+            found += filter(None, [read(item)])
+        except Exception as exc:
+            bad.append(exc)
+        if found:
+            break
+    if bad and not found:
+        raise ValueError('Zu viele Einträge nicht lesbar: {0} von {0}'.format(len(bad))) from bad[0]
+    found.bad = bad
+    return found
 
 
 def breaches(raw):
@@ -468,28 +506,26 @@ def breaches(raw):
 
 
 def cisco(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         link = https(item.findtext('guid') or item.findtext('link'))
         body = html.unescape(item.findtext('description', ''))
         if not link:
-            continue
+            return None
         rating = re.search(r'Security Impact Rating:\s*(\w+)', body)
         ids = re.search(r'<br\s*/?>\s*CVE:\s*([\w,\- ]+)', body)
         when = iso(item.findtext('pubDate').strip())
         summary = re.split(r'<br\s*/?>\s*Security Impact Rating', body)[0]
-        result.append(advisory(link.split('?')[0].rsplit('/', 1)[-1], 'Cisco', item.findtext('title', ''), link.split('?')[0],
-                               when, when, rating[1] if rating else '', cves(ids[1]) if ids else [], summary))
-    return result
+        return advisory(link.split('?')[0].rsplit('/', 1)[-1], 'Cisco', item.findtext('title', ''), link.split('?')[0],
+                        when, when, rating[1] if rating else '', cves(ids[1]) if ids else [], summary)
+    return each(rss(raw), read)
 
 
 def fortinet(raw):
-    result = []
-    for item in rss(raw):
+    def read(item):
         link, body = https(item.findtext('link')), item.findtext('description', '')
         key = re.search(r'FG-IR-\d{2}-\d+', link)
         if not key:
-            continue
+            return None
         score = re.search(r'CVSSv3 Score:\s*</strong>\s*([\d.]+)', body)
         revised = re.search(r'Revised on (\d{4}-\d\d-\d\d)', body)
         published = iso(item.findtext('pubDate'))
@@ -502,27 +538,26 @@ def fortinet(raw):
                          iso(revised[1]) if revised else published, level, cves(item.findtext('title'), plain), plain)
         entry['csaf'] = https(item.findtext('{https://fortiguard.fortinet.com/rss/ns/csaf}link'))
         entry['exploited'] = bool(re.search(r'(?:under|been) active(?:ly)? exploit|exploited in the wild', plain, re.I))
-        result.append(entry)
-    return result
+        return entry
+    return each(rss(raw), read)
 
 
 def github(raw):
-    result = []
-    for a in json.loads(raw):
+    def read(a):
         if a.get('withdrawn_at'):
-            continue
+            return None
         ids = cves(a.get('cve_id'))
         packages, fixes = [], []
         for v in a.get('vulnerabilities') or []:
-            name = '{} ({})'.format(v['package']['name'], v['package']['ecosystem'])
-            fixed = v.get('first_patched_version')
+            name = whole('{} ({})'.format(v['package']['name'], v['package']['ecosystem']))
+            fixed = whole(v.get('first_patched_version'))
             packages.append('{} {}'.format(name, v.get('vulnerable_version_range') or ''))
             if fixed:
                 fixes += [(i, 'update', '{}: korrigiert ab {}'.format(name, fixed), https(a['html_url'])) for i in ids]
-        result.append(advisory(a['ghsa_id'], 'GitHub Advisories', a['summary'], https(a['html_url']), iso(a['published_at']),
-                               iso(a['updated_at']), a.get('severity'), ids, 'Betroffen: ' + '; '.join(packages[:8]) if packages else '',
-                               fixes))
-    return result
+        return advisory(a['ghsa_id'], 'GitHub Advisories', a['summary'], https(a['html_url']), iso(a['published_at']),
+                        iso(a['updated_at']), a.get('severity'), ids, 'Betroffen: ' + '; '.join(packages[:8]) if packages else '',
+                        fixes)
+    return each(json.loads(raw), read)
 
 
 def msrc_index(raw):
@@ -544,13 +579,13 @@ def msrc(raw):
         guide = 'https://msrc.microsoft.com/update-guide/vulnerability/' + key
         fixes, flags = {}, []
         for r in v.get('Remediations', []):
-            label = str(r.get('Description', {}).get('Value') or '').strip()
+            label = whole(r.get('Description', {}).get('Value')).strip()
             if r.get('Type') != 2 or not label:
                 continue
             label = 'KB' + label if label.isdigit() else label
             entry = fixes.setdefault(label, [https(r.get('URL')) or guide, set(), set()])
             entry[1].update(names.get(p, '') for p in r.get('ProductID') or [])
-            build = str(r.get('FixedBuild') or '')
+            build = whole(r.get('FixedBuild'))
             if re.match(r'\d', build):
                 entry[2].add(build)
         actions = []
@@ -597,6 +632,10 @@ ISO2 = dict(p.split(':') for p in (
 
 def domain(value):
     host = re.sub(r'^(?:https?://)?(?:www\d?\.)?', '', str(value or '').strip().lower()).split('/')[0].split(':')[0]
+    try:
+        host = host.encode('idna').decode()  # „bäder.de“ wie in eigene.domain(), sonst passen beide nicht zusammen
+    except UnicodeError:
+        return ''
     return host if re.fullmatch(r'(?:[a-z0-9-]+\.)+[a-z]{2,}', host) and not _is_onion(host) else ''
 
 

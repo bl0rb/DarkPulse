@@ -85,7 +85,8 @@ const VIEWS={
  ki:({d,o})=>{const t=d.ai.texts[o.teil];return !d.ai.active?none('Die KI ist ausgeschaltet. Alle anderen Widgets arbeiten ohne sie.'):t?[tag('KI-generiert','purple'),t.text.split('\n').map(p=>h('p',null,raw(p))),note('Zeitraum: '+AI_SCOPE[o.teil]+' · erzeugt '+stamp(t.created)+' · kann Fehler enthalten')]:none(d.ai.running?'Der Text wird gerade erzeugt …':'Noch kein Text vorhanden.')},
  leitung:({d})=>{const b=d.briefing;return b?[h('p',{cls:'leadText'},h('b',{text:'Stufe '+b.threat.level+'. '}),b.threat.reason),ownPart(b.own),h('ul',{cls:'points'},b.points.slice(0,4).map(p=>h('li',null,p.text,p.url?[' ',link(p.source,p.url)]:null))),h('a',{cls:'button',href:'/briefing.pdf?kind=leitung'+(EN?'&lang=en':''),text:'PDF für die Leitung'})]:none('Das Briefing entsteht mit der ersten Aktualisierung.')},
  quellen:({d,tiny})=>{const bad=d.fetches.filter(f=>f.error||!f.ok);return tiny?big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'):[big(d.fetches.length-bad.length,'von '+num(d.fetches.length)+' Quellen aktuell',bad.length?'offen':'gut'),bad.length?lines(bad.map(f=>[h('b',{text:nameOf(f.source)}),h('small',{text:f.error||'Noch nicht abgerufen'})])):null,h('a',{href:'#quellen',text:'Alle Quellen'})]},
- stand:({d})=>{const ok=d.fetches.map(f=>f.ok).filter(Boolean).sort().at(-1);return big(ok?new Date(ok).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'}):'–',ok?'letzter Abruf am '+date(ok):'Noch kein erfolgreicher Abruf')},
+ // Uhrzeit und Tag in örtlicher Zeit. Schwedisch schreibt den Tag wie die Daten, etwa 2026-12-30.
+ stand:({d})=>{const ok=d.fetches.map(f=>f.ok).filter(Boolean).sort().at(-1);return big(ok?new Date(ok).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'}):'–',ok?'letzter Abruf am '+date(new Date(ok).toLocaleDateString('sv')):'Noch kein erfolgreicher Abruf')},
  notiz:({o})=>o.text?o.text.split('\n').map(p=>h('p',null,raw(p))):none('Noch leer. Der Text lässt sich in den Einstellungen des Widgets eintragen.'),
  links:({o})=>o.links.length?h('div',{cls:'shortcuts'},o.links.map(l=>l.url[0]==='#'?h('a',{cls:'button',href:l.url},raw(l.name)):h('a',{cls:'button',href:l.url,target:'_blank',rel:'noopener noreferrer'},raw(l.name),' ↗'))):none('Noch leer. Verweise lassen sich in den Einstellungen des Widgets eintragen.')
 }
@@ -187,9 +188,9 @@ function maximize(id){
 const say=text=>{$('boardSay').words=text}
 function grab(e,w,mode){
  const row=boardNow(),board=$('board')
- B.dragging=true
- dragWidget(e,{board,widgets:row.data.widgets,grid:B.grid,id:w.id,mode,show:spots=>spots.forEach(s=>placeOn(boxes.get(s.id).el,s)),
+ const begun=dragWidget(e,{board,widgets:row.data.widgets,grid:B.grid,id:w.id,mode,show:spots=>spots.forEach(s=>placeOn(boxes.get(s.id).el,s)),
   done:spots=>(B.dragging=false,spots)?alter(data=>keepSpots(data.widgets,B.grid,spots)):drawBoard()})
+ if(begun)B.dragging=true
 }
 function nudge(e,w){
  const [x,y]={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]||[]
@@ -229,11 +230,16 @@ async function save(){
    Object.assign(row,{id:d.id,changed:d.changed});$('boardSaved').words='Gespeichert'
   }catch(e){
    $('boardSaved').words='Nicht gespeichert. '+e.message
-   if(/anderen Fenster/.test(e.message)){again=false;B.undo=[];await reloadBoards()}
-   else{row.offen=true;again=false;clearTimeout(waiting);waiting=setTimeout(save,8000)} // Der Server kommt meist gleich wieder.
+   if(/anderen Fenster/.test(e.message)){
+    again=false;B.undo=[]
+    try{return await reloadBoards()}catch(x){$('boardSaved').words='Nicht gespeichert. '+x.message}
+   }
+   row.offen=true
+   if(e.status===400)return // Was der Server ablehnt, wird durch Wiederholen nicht richtig. Erst die nächste Änderung geht wieder hin.
+   again=false;clearTimeout(waiting);waiting=setTimeout(save,8000) // Der Server kommt meist gleich wieder.
   }
  })()
- await storing;storing=null
+ try{await storing}finally{storing=null}
  if(again){again=false;return save()}
 }
 async function reloadBoards(id){takeBoards(await get('/tafeln'));if(id!==undefined)B.id=id;clearBoxes();drawBoard()}
@@ -247,7 +253,7 @@ async function openBoard(id){
  await settled()
  B.id=id;B.undo=[];$('boardSaved').words='';clearBoxes();drawBoard()
 }
-function setEdit(on){B.edit=on;$('boardSaved').words='';drawBoard();$('boardBar').querySelector('[data-key=bearbeiten]')?.focus({preventScroll:true})}
+function setEdit(on){B.edit=on;if(!boardNow().offen)$('boardSaved').words='';drawBoard();$('boardBar').querySelector('[data-key=bearbeiten]')?.focus({preventScroll:true})}
 async function act(work){try{await work()}catch(e){$('boardSaved').words=e.message}}
 
 function addWidget(art){
@@ -379,16 +385,18 @@ function settings(w){
  const error=h('p',{cls:'errorText',role:'alert'})
  formDialog(h('span',null,'Einstellungen: ',widgetName(w)),h('form',{cls:'aiForm',onsubmit:async e=>{
   e.preventDefault()
-  const next={titel:title.value.trim(),optionen:Object.fromEntries(Object.keys(w.optionen).map(k=>[k,field[k]()]))},bad=next.optionen.links?.find(l=>!(l.name&&(l.url[0]==='#'&&l.url.slice(1) in PAGES||/^https:\/\/[^\s/@\\"<>]+(\/[^\s\\"<>]*)?$/.test(l.url))))
+  const next={titel:title.value.trim(),optionen:Object.fromEntries(Object.keys(w.optionen).map(k=>[k,field[k]()]))},bad=next.optionen.links?.find(l=>!(l.name&&(linkPages().some(p=>l.url==='#'+p)||/^https:\/\/[^\s/@\\"<>]+(\/[^\s\\"<>]*)?$/.test(l.url))))
   if(bad)return error.words='Schnellzugriffe brauchen einen Namen und eine Seite von Lagebild oder eine https-Adresse.'
   closeDialog();alter(data=>Object.assign(data.widgets.find(x=>x.id===w.id),next))
  }},h('label',null,'Eigener Titel',title),rows,error,h('div',{cls:'flex'},h('button',{type:'submit',cls:'primary',text:'Übernehmen'}),h('button',{type:'button',onclick:closeDialog,text:'Abbrechen'}))))
 }
+// Dieselben Seiten wie PAGES in tafeln.py. Die Suche ist kein Ziel.
+const linkPages=()=>Object.keys(PAGES).filter(p=>p!=='suche')
 function linkEditor(list,give){
  const rows=copyOf(list),box=h('div')
  give(()=>rows.filter(r=>r.name||r.url).map(r=>({name:r.name.trim(),url:r.url.trim()})))
  const draw=()=>fill(box,rows.map((r,i)=>h('div',{cls:'inlineForm'},h('input',{maxlength:60,value:r.name,placeholder:'Name','aria-label':'Name',oninput:e=>{r.name=e.target.value}}),h('input',{maxlength:500,value:r.url,placeholder:'https://… oder #meldungen','aria-label':'Adresse',list:'boardPages',oninput:e=>{r.url=e.target.value}}),h('button',{type:'button','aria-label':'Entfernen: '+(r.name||'Schnellzugriff'),onclick:()=>{rows.splice(i,1);draw()},text:'✕'}))),
-  h('datalist',{id:'boardPages'},Object.keys(PAGES).filter(p=>p!=='suche').map(p=>new Option(T(PAGES[p]),'#'+p))),rows.length<12?h('button',{type:'button',onclick:()=>{rows.push({name:'',url:''});draw()},text:'+ Verweis'}):null)
+  h('datalist',{id:'boardPages'},linkPages().map(p=>new Option(T(PAGES[p]),'#'+p))),rows.length<12?h('button',{type:'button',onclick:()=>{rows.push({name:'',url:''});draw()},text:'+ Verweis'}):null)
  draw();return box
 }
 
@@ -400,9 +408,20 @@ function rotation(){
  formDialog('Automatischer Wechsel',h('p',{cls:'caption',text:'Im Vollbild wechselt Lagebild zwischen den gewählten Dashboards. Ohne Auswahl bleibt das aktuelle stehen.'}),h('form',{cls:'aiForm',onsubmit:e=>{e.preventDefault();closeDialog();act(()=>choose3({wechsel:picks.filter(([,i])=>i.checked).map(([r])=>r.id),takt:+pace.value}))}},
   h('div',{cls:'checks'},picks.map(([r,input])=>h('label',{cls:'check'},input,raw(r.name)))),h('label',null,'Wechsel nach',pace),h('div',null,h('button',{type:'submit',cls:'primary',text:'Speichern'}))))
 }
+// Im Vollbild fehlen Kopf und Meldungszeile. Ein Stempel erscheint dort nur bei einer Störung, mit dem letzten Stand und dem Grund.
+function wallStamp(){
+ const el=$('wallStamp'),last=state?.fetches.map(f=>f.ok).filter(Boolean).sort().at(-1),tried=state?.fetches.filter(f=>f.ok||f.error)||[]
+ // Abgefragt wird jede Minute. Bleibt eine Abfrage hängen, scheitert nichts, es kommt nur nichts mehr an.
+ const why=broken||stale||(Date.now()-heard>3e5?'Der Server antwortet nicht':!last?'Noch kein erfolgreicher Abruf':Date.now()-Date.parse(last)>864e5?'Seit über 24 Stunden kein neuer Abruf':tried.every(f=>f.error)?'Keine Quelle erreichbar':'')
+ const text=B.wall&&state&&why?T('Datenstand '+stamp(last)+' · '+why):''
+ // Nur bei einer Änderung schreiben, sonst läse ein Vorleseprogramm den Stempel alle paar Sekunden vor.
+ if(el.textContent!==text)el.textContent=text
+ // Das Dashboard rückt um diese Höhe nach unten, damit nichts verdeckt ist.
+ document.body.style.setProperty('--stamp',el.offsetHeight+'px')
+}
 function wall(on){
  clearInterval(turning);B.wall=on;B.edit=false
- document.body.classList.toggle('wall',on);$('wallBar').hidden=!on
+ document.body.classList.toggle('wall',on);$('wallBar').hidden=!on;wallStamp()
  if(on){
   document.documentElement.requestFullscreen?.().catch(()=>{})
   const order=B.wechsel.length>1?B.wechsel:[]
@@ -426,4 +445,4 @@ addEventListener('keydown',e=>{
 addEventListener('beforeunload',e=>{if(waiting||storing||B.rows.some(r=>r.offen)){save();e.preventDefault()}})
 }
 let fitting
-const resized=()=>{clearTimeout(fitting);fitting=setTimeout(()=>{if(page==='uebersicht'&&state&&boxes.size)drawBoard()},150)}
+const resized=()=>{wallStamp();clearTimeout(fitting);fitting=setTimeout(()=>{if(page==='uebersicht'&&state&&boxes.size)drawBoard()},150)}

@@ -8,7 +8,7 @@ from datetime import date
 import analysis
 import profil
 
-FORMULA = 1  # Bei jeder Änderung an Punkten oder Regeln erhöhen. Der Verlauf kennzeichnet den Wechsel.
+FORMULA = 2  # Bei jeder Änderung an Punkten oder Regeln erhöhen. Der Verlauf kennzeichnet den Wechsel.
 
 # Höchstpunkte je Gruppe, zusammen 100.
 CVE_PARTS = {'eigen': ('Eigene Betroffenheit', 50), 'nutzung': ('Ausnutzung', 30), 'schwere': ('Technische Schwere', 12), 'frisch': ('Aktualität', 8)}
@@ -19,7 +19,7 @@ SUPPLIER = {'gemeldet': 1, 'behauptet': .6, 'pruefen': .4}
 PROOF = {'bestaetigt': 1, 'berichtet': .9, 'behauptet': .7}  # Reine Behauptungen der Täter zählen weniger.
 UNKNOWN = .4  # Ist Branche oder Land unbekannt, zählt dieser Anteil. Null hieße „betrifft uns nicht“, und das weiß niemand.
 NAMED = 90  # Wird die eigene Organisation genannt, gilt mindestens dieser Wert.
-IMPORTANT = 85  # Wichtige Namen und Firmen: So viele Punkte gelten bei Gewicht 100 mindestens, sonst im Verhältnis.
+IMPORTANT = 85  # Wichtige Namen und Firmen: So viele Punkte gelten bei Gewicht 100 mindestens, sonst im Verhältnis. Sicherheitshinweise sind davon ausgenommen.
 RELEVANCE = [(80, 'Sehr hohe persönliche Relevanz', 4), (60, 'Hohe persönliche Relevanz', 3), (35, 'Mittlere persönliche Relevanz', 2), (0, 'Geringe persönliche Relevanz', 1)]
 OWN, AROUND = 70, 30  # Höchstpunkte der eigenen Stufe: eigene Risiken und Umfeld
 TOP = 5
@@ -101,7 +101,7 @@ def cve(c, today, checked=True):
     return dict(finish(parts, CVE_PARTS, gaps, reasons), names=[n for _, n in names])
 
 
-def case(profile, i, today, suppliers=(), names=()):
+def case(profile, i, today, suppliers=(), names=(), important=IMPORTANT):
     """Relevanz eines Vorfalls oder Berichts. i nennt title, text (alles zum Suchen), sector, codes, origins, topic, status und day. suppliers sind (Art, Kritikalität, Name)."""
     org, parts, gaps, reasons = profile['organisation'], {}, [], []
     own = profil.named([n for n in (org['name'], *org['synonyme']) if n], i['text'])
@@ -156,7 +156,7 @@ def case(profile, i, today, suppliers=(), names=()):
     if i['status'] == 'behauptet':
         gaps.append('Unbestätigte Behauptung der Täter')
     parts['frisch'] = fresh(i['day'], today, CASE_PARTS['frisch'][1]), 'Stand '+'.'.join(reversed(i['day'][:10].split('-')))
-    least = max(NAMED if own else 0, IMPORTANT*names[0][0]/100 if names else 0)
+    least = max(NAMED if own else 0, important*names[0][0]/100 if names else 0)
     return dict(finish(parts, CASE_PARTS, gaps, reasons, round(least*proof)), names=[n for _, n in names])
 
 

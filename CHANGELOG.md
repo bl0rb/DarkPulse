@@ -4,7 +4,20 @@
 
 - **Schneller bei Änderungen:** Nach dem Speichern des Risikoprofils wird nur neu berechnet, was davon abhängt. Während eines Abrufs gilt der letzte fertige Stand.
 - **Übersichtliche Navigation:** vier Menüpunkte und drei Menüs statt einer langen Zeile.
+- **Sichern im Betrieb:** `python app.py sicherung ZIEL` schreibt eine vollständige, geprüfte und verschlüsselte Kopie der Datenbank, siehe [README](README.md#sichern).
+- **Störung im Vollbild:** Kommen keine neuen Daten an, steht oben der letzte Datenstand mit dem Grund.
+- **Länderliste** auf der Startseite immer neben der Weltkarte, auch mit der Tastatur bedienbar.
 - **Neue Dokumentation** zu [Dashboards](docs/DASHBOARD.md), [Bewertung](docs/BEWERTUNG.md) und [Technik](docs/TECHNIK.md).
+
+Nach einer Prüfung des ganzen Programms behoben:
+
+- **Quellen:** Ein beschädigtes Zeichen in einer Meldung legt keine Quelle mehr lahm. Schwachstellen, die zuerst über die CVE List kamen, erhalten ihre NVD-Bewertung. Dafür lädt der erste Abruf nach dem Update die NVD-Daten der letzten 30 Tage einmal neu. Wartezeiten der Anbieter gelten auch nach einem gescheiterten Abruf. Ein unlesbarer Eintrag hält die übrigen nicht mehr auf, hängende Einzelhinweise blockieren höchstens zehn Minuten, und eine nachgehende Uhr löscht nichts Neues.
+- **Watchlist:** Versionen wie „8.0 U3“ gelten als nicht prüfbar statt als „Kein Treffer“. Wer eine Version ergänzt, behält Kritikalität und Art. Nennt die NVD nur eine Vorabversion oder ein Update, ist die fertige Version ein möglicher, kein bestätigter Treffer. „Bis 7.6“ schließt 7.6.3 nicht mehr aus, auch das ist jetzt ein möglicher Treffer.
+- **Lieferanten:** „Mueller“ und „Müller“ gelten als derselbe Name. Tabellen enthalten alle Lieferanten. „keiner“ unter Ersatz zählt nicht mehr als Ersatz. Zugeordnete Firmen mit kurzem Namen erscheinen als Frage, wenn eine Schlagzeile sie nennt. Nach „Falsche Firma“ öffnet ein stärkerer Beleg einen neuen Fall. Gelöschte Lieferanten verschwinden auch aus dem Verlauf, und das Formular fragt nach, bevor ein Eintrag zu einer anderen Firma wird.
+- **Eigene Bedrohungsstufe:** Ein Vorfall zählt nur einmal, auch wenn ihn Berichte verschieden nennen. Veraltete oder leere Daten aus Tenable stehen als Lücke da und beenden kein Risiko mehr als „behoben“. Der Verlauf vergleicht alle Risiken, und das Archiv verliert nach 30 Tagen keine Angaben mehr. Bestätigte Treffer ohne CVSS-Wert zählen mit. Mehrere Sicherheitshinweise zu einem wichtigen Namen sind ein Risiko, ohne Mindestwert. „Nicht betroffen“ geht einem wichtigen Namen vor. Was nur Tenable kannte und nicht mehr meldet, heißt „Nicht mehr gemeldet“. Fehlen Daten von zu vielen Tagen, gibt es keinen Vergleich. Die Punkte gelten ab jetzt nach Fassung 2, ältere Tage sind gekennzeichnet.
+- **Hinweise:** Die Ruhezeit gilt auch für neue Versuche. Für bestätigte Hinweise und auf ausgeschalteten Kanälen entfällt, was noch wartet. Lehnt der Mailserver einzelne Empfänger ab, steht das beim Hinweis.
+- **Oberfläche:** Ein Rechtsklick auf den Griff eines Widgets blockiert das Dashboard nicht mehr. Angefangene Eingaben überstehen eine Aktualisierung. Der Vergleich zur Vorwoche zählt nur volle Tage.
+- **Sicherheit:** Unter dem öffentlichen Namen nimmt der Server Änderungen nur über https an. Mitglieder sehen auch im PDF keine Fehlertexte von Tenable. Verschleiert geschriebene Rechnernamen gelten nicht mehr als eigenes Netz. Der Webserver begrenzt Verbindungen und Wartezeit.
 
 ## 2.5.0 (noch nicht veröffentlicht)
 

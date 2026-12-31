@@ -1,6 +1,6 @@
 'use strict'
 // Seite „Risikoprofil“ und die Anzeige der eigenen Bedrohungsstufe. Regeln und Prüfung liegen auf dem Server in profil.py und risiko.py.
-const P={info:null,data:null,saved:'',exact:localStorage.getItem('gewichte')==='genau'}
+const P={info:null,data:null,saved:'',seq:0,exact:localStorage.getItem('gewichte')==='genau'}
 const stepOf=v=>P.info.steps.reduce((a,b)=>Math.abs(b[1]-v)<Math.abs(a[1]-v)?b:a)
 const isDirty=()=>!!P.data&&JSON.stringify(P.data)!==P.saved
 const editable=()=>!!state?.me.admin
@@ -15,13 +15,17 @@ function weightField(name,value,set,{empty}={}){
 const weightRow=(name,label,value,set,note,options)=>h('div',{cls:'weightRow'},h('span',null,label,note?h('small',null,note):null),h('span',{cls:'weightBar','aria-hidden':'true'},h('i',{style:'width:'+(value??0)+'%'})),weightField(name,value,set,options))
 const setWeight=(part,key)=>v=>{if(v==null)delete P.data[part][key];else P.data[part][key]=v;P.data.vorlage='';profileDraw()}
 
+const typing=()=>{const at=document.activeElement;return !!P.data&&!!at?.closest('#page-risikoprofil')&&at.matches('textarea,input:not([type=checkbox])')}
 async function profilePage(){
  // Wer gerade tippt, wird nicht unterbrochen. Die nächste Aktualisierung holt es nach.
- const at=document.activeElement
- if(P.data&&at?.closest('#page-risikoprofil')&&at.matches('textarea,input:not([type=checkbox])'))return
+ if(typing())return
  if(isDirty())return profileDraw() // Angefangene Änderungen überstehen eine Aktualisierung im Hintergrund.
- try{P.info=await get('/profil')}catch(e){return fail(e)}
- P.data=P.info.data;P.saved=JSON.stringify(P.data)
+ const token=++P.seq
+ let info
+ try{info=await get('/profil')}catch(e){return token===P.seq&&fail(e)}
+ // Auch was während des Abrufs dazukam, bleibt stehen, samt dem Stand, auf dem es beruht.
+ if(token!==P.seq||isDirty()||typing())return
+ P.info=info;P.data=info.data;P.saved=JSON.stringify(P.data)
  if(page==='risikoprofil')profileDraw()
 }
 function profileDraw(){
@@ -98,7 +102,7 @@ function profilePreview(t){
 async function profileSave(){
  $('prError').words=''
  const sent=JSON.stringify(P.data)
- try{const r=await post('/profil/speichern',{data:JSON.parse(sent),mark:P.info.mark});P.info.mark=r.mark;P.saved=sent;P.note='Gespeichert. Die eigene Stufe ist neu berechnet.';await refreshOverview()}catch(e){$('prError').words=e.message}
+ try{const r=await post('/profil/speichern',{data:JSON.parse(sent),mark:P.info.mark});P.seq++;P.info.mark=r.mark;P.saved=sent;P.note='Gespeichert. Die eigene Stufe ist neu berechnet.';await refreshOverview()}catch(e){$('prError').words=e.message}
 }
 function bindProfile(){
  $('prSave').onclick=profileSave
@@ -130,10 +134,20 @@ function levelCourse(box,course){
  const days=dayList(course[0].day,course.at(-1).day),W=600,H=200,x=i=>days.length<2?W/2:40+i*(W-50)/(days.length-1),y=v=>H-24-(H-40)*v/100,by=Object.fromEntries(course.map(c=>[c.day,c]))
  const path=key=>{let open=false;return days.map((d,i)=>{const v=by[d]?.[key];if(v==null){open=false;return ''}const s=(open?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1);open=true;return s}).join('')}
  const marks=course.filter((c,i)=>i&&(c.profile!==course[i-1].profile||c.formula!==course[i-1].formula))
- const dots=(key,color)=>course.filter(c=>c[key]!=null).map(c=>hover(svg('circle',{cx:x(days.indexOf(c.day)),cy:y(c[key]),r:4,fill:color,tabindex:0,role:'img','aria-label':date(c.day)+': '+c[key]}),(key==='own'?T('Eigene Stufe'):T('Weltweite Stufe'))+' '+c[key]+' · '+date(c.day)))
+ // Ein Tabstopp für alle Punkte beider Reihen, die Pfeiltasten gehen sie nach Tagen durch.
+ const points=course.flatMap(c=>[['world','Weltweite Stufe','var(--axis)'],['own','Eigene Stufe','var(--aqua)']].filter(([key])=>c[key]!=null).map(([key,name,color])=>{
+  const text=T(name)+' '+c[key]+' · '+date(c.day)
+  return [key,hover(svg('circle',{cx:x(days.indexOf(c.day)),cy:y(c[key]),r:4,fill:color,tabindex:-1,role:'img','aria-label':text}),text)]
+ })),dots=key=>points.filter(p=>p[0]===key).map(p=>p[1])
+ points.at(-1)?.[1].setAttribute('tabindex',0)
+ points.forEach(([,dot],i)=>{dot.onkeydown=e=>{
+  const to=points[{ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:points.length-1}[e.key]]?.[1]
+  if(!to)return
+  e.preventDefault();dot.setAttribute('tabindex',-1);to.setAttribute('tabindex',0);to.focus()
+ }})
  fill(box,h('div',{cls:'legend'},h('span',null,h('i',{style:'background:var(--aqua)'}),'Eigene Stufe'),h('span',null,h('i',{style:'background:var(--axis)'}),'Weltweite Stufe')),
   svg('svg',{cls:'course',viewBox:`0 0 ${W} ${H}`,role:'group','aria-label':'Verlauf der Bedrohungsstufen'},[0,30,55,75,100].map(v=>[svg('path',{stroke:'var(--gridline)',d:`M40 ${y(v)}H${W-10}`}),svg('text',{x:32,y:y(v)+4,'text-anchor':'end'},v)]),
-   marks.map(c=>svg('path',{stroke:'var(--warning)','stroke-dasharray':'4 4',d:`M${x(days.indexOf(c.day))} 14V${H-24}`})),svg('path',{d:path('world'),fill:'none',stroke:'var(--axis)','stroke-width':2,'stroke-dasharray':'6 3'}),svg('path',{d:path('own'),fill:'none',stroke:'var(--aqua)','stroke-width':2.5}),dots('world','var(--axis)'),dots('own','var(--aqua)'),
+   marks.map(c=>svg('path',{stroke:'var(--warning)','stroke-dasharray':'4 4',d:`M${x(days.indexOf(c.day))} 14V${H-24}`})),svg('path',{d:path('world'),fill:'none',stroke:'var(--axis)','stroke-width':2,'stroke-dasharray':'6 3'}),svg('path',{d:path('own'),fill:'none',stroke:'var(--aqua)','stroke-width':2.5}),dots('world'),dots('own'),
    [...new Set([0,days.length-1])].map(i=>svg('text',{x:x(i),y:H-6,'text-anchor':days.length<2?'middle':i?'end':'start'},shortDate(days[i])))),
   marks.length?h('p',{cls:'caption',text:'Gestrichelt: Profil oder Formel geändert, die Werte davor und danach sind nicht direkt vergleichbar.'}):null,course.length<2?h('p',{cls:'caption',text:'Der Verlauf beginnt mit dem ersten Abruf in dieser Version.'}):null)
 }

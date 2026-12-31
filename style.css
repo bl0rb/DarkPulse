@@ -254,9 +254,13 @@ dialog #tip{position:fixed}
 .attackHead{display:flex;flex-wrap:wrap;gap:.857rem 1.429rem;align-items:start;padding:1.429rem 1.429rem .429rem}.attackHead>div:first-child{flex:1 1 24rem}.attackHead h2{font-size:1.5rem}.attackHead p{margin:.286rem 0 0}
 .path{all:unset;display:flex;flex-wrap:wrap;align-items:center;gap:.571rem;min-height:2.571rem;padding:0 1.429rem .857rem}.path .linkish:disabled{color:var(--ink);opacity:1}
 .chip{min-height:2.286rem;padding:.2rem .857rem;background:var(--active);border-color:var(--aqua)}
-.attackView{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);border-top:1px solid var(--line)}
+.attackView{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,2fr) minmax(0,4fr);border-top:1px solid var(--line)}
 .attackView .mapArea{display:flex;flex-direction:column;justify-content:center}
-.columnArea{padding:1.143rem 1.429rem;border-left:1px solid var(--line);min-width:0}.columnArea h3{margin:0 0 .429rem}
+.columnArea{padding:1.143rem 1.429rem;border-left:1px solid var(--line);min-width:0}.columnArea h3,.rankArea h3{margin:0 0 .429rem}
+.rankArea{padding:1.143rem 1.143rem 1.143rem 1.429rem;border-left:1px solid var(--line);min-width:0}.rankArea .rank{margin:0;max-height:17.143rem}
+/* Es zählt der Platz im Widget, nicht die Fensterbreite: erst rückt das Säulendiagramm unter Karte und Liste, dann stehen alle drei untereinander. */
+@container widget (max-width:76rem){.attackView{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.columnArea{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}}
+@container widget (max-width:44rem){.attackView{grid-template-columns:minmax(0,1fr)}.rankArea{border-left:0;border-top:1px solid var(--line)}.rankArea .rank{max-height:12.857rem}}
 .legend{display:flex;flex-wrap:wrap;gap:.286rem 1.143rem;color:var(--muted);min-height:1.5rem}.legend i{display:inline-block;width:.786rem;height:.786rem;border-radius:2px;margin-right:.5rem}
 .columnChart svg{width:100%;display:block;font-size:14px;fill:var(--muted);font-variant-numeric:tabular-nums;overflow:visible}
 .column{cursor:pointer;outline:none}.column .hitArea{fill:transparent}.column:hover .hitArea,.column:focus-visible .hitArea{fill:var(--hover)}.column.dim path{opacity:.4}.column:focus-visible .hitArea{stroke:var(--aqua);stroke-width:2}
@@ -356,7 +360,7 @@ body:has(#kiosk:not([hidden])){overflow:hidden}
  .grid.cve .row.head{display:none}.grid.cve time{margin-left:auto}.grid.cve [data-label]:before{content:attr(data-label) ' ';color:var(--muted)}}
 @container list (max-width:58rem){.grid.system{display:block}.grid.system .row{display:flex;flex-wrap:wrap;gap:.429rem 1.143rem;padding:.857rem 1rem}.grid.system .title{width:100%}}
 @container list (max-width:52rem){.grid.article{display:block}.grid.article .row{display:flex;flex-wrap:wrap;gap:.571rem 1.143rem;padding:.857rem 1rem}.grid.article .title{order:-1;width:100%}.grid.article time{margin-left:auto}}
-@media(max-width:62.5em){.attackView{grid-template-columns:minmax(0,1fr)}.columnArea{border-left:0;border-top:1px solid var(--line)}.lead,.columns,.map,.charts{grid-template-columns:minmax(0,1fr)}.ranking{border:0}.rank{max-height:12.857rem}
+@media(max-width:62.5em){.lead,.columns,.map,.charts{grid-template-columns:minmax(0,1fr)}.ranking{border:0}.rank{max-height:12.857rem}
 #kiosk{overflow:auto;display:block}.kioskBody{display:flex;flex-direction:column}.kioskBody .gauge{grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}.kioskBody .gauge svg{max-width:19rem}#kioskList{overflow:visible}#kioskList li{grid-template-columns:minmax(0,1fr);gap:.2em}}
 @media(orientation:portrait) and (min-width:62.51em){#kiosk{font-size:clamp(14px,1.75vw,34px);--ui-size:clamp(13px,1.5vw,30px)}.kioskBody{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}.kioskBody .gauge{grid-template-columns:minmax(0,32vw) minmax(0,1fr)}}
 @media(max-width:47.5em){.watchForm{grid-template-columns:minmax(0,1fr)}.zoom{position:static;flex-direction:row;margin-top:.571rem}
@@ -584,15 +588,17 @@ textarea{width:100%;min-height:10rem;padding:.714rem;background:var(--inset);col
 .board.dragging{user-select:none;cursor:grabbing}.board.dragging .widgetBody{pointer-events:none}
 @media(prefers-reduced-motion:no-preference){:root:not(.still) .board.dragging .widget{transition:none}}
 /* Ein Widget groß, darunter bleibt die Seite stehen */
-.widget.max{position:fixed;inset:1.143rem;z-index:6;background:var(--box)}body.hasMax{overflow:hidden}body.hasMax:after{content:'';position:fixed;inset:0;background:var(--veil);z-index:5}body.hasMax header{z-index:auto}body.hasMax main{position:relative;z-index:6}
+.widget.max{position:fixed;inset:calc(var(--stamp,0px) + 1.143rem) 1.143rem 1.143rem;z-index:6;background:var(--box)}body.hasMax{overflow:hidden}body.hasMax:after{content:'';position:fixed;inset:0;background:var(--veil);z-index:5}body.hasMax header{z-index:auto}body.hasMax main{position:relative;z-index:6}
 #boardMenu{position:fixed;margin:0;inset:auto;padding:.357rem;min-width:13rem;max-width:94vw;background:var(--box);color:var(--ink);border:1px solid color-mix(in srgb,var(--aqua) 40%,var(--line));border-radius:var(--r-panel);box-shadow:0 1.429rem 2.857rem -.857rem #000c}
 #boardMenu button{display:block;width:100%;border:0;background:none;text-align:left;min-height:2.571rem}#boardMenu button:not(:disabled):is(:hover,:focus-visible){background:var(--hover)}
 .plan{display:block;width:100%;height:9rem;background:var(--inset);border-radius:var(--r-control);padding:.429rem}.plan rect{fill:color-mix(in srgb,var(--s1) 45%,var(--box));stroke:var(--s1);stroke-width:.4}.plan.small{height:3.429rem}.plan .ground{fill:none;stroke:var(--line)}
 textarea{background:var(--box);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-control);padding:.571rem var(--pad-control);font:500 var(--ui-size)/1.5 inherit;font-family:inherit;width:100%;resize:vertical}.aiForm .wide{grid-column:1/-1}.aiForm>label select{color:var(--ink);width:100%}
 /* Vollbild: nur das Dashboard, für den Büromonitor */
-body.wall header,body.wall .hero,body.wall .boardTools,body.wall .credit,body.wall #notice{display:none}body.wall main{width:calc(100% - 2.286rem);padding-block:1.143rem}
+body.wall header,body.wall .hero,body.wall .boardTools,body.wall .credit,body.wall #notice{display:none}body.wall main{width:calc(100% - 2.286rem);padding-block:calc(var(--stamp,0px) + 1.143rem) 1.143rem}
+/* Leer nimmt der Stempel keinen Platz ein, bleibt aber da. Nur dann wird seine Änderung angesagt. */
+#wallStamp{position:fixed;inset:0 0 auto;z-index:7;margin:0}#wallStamp:not(:empty){padding:.571rem 1.143rem;background:var(--box);border-bottom:3px solid var(--warning);color:var(--warning);font-size:clamp(1.143rem,1.7vw,3rem);font-weight:600;line-height:1.3;text-align:center}
 #wallBar{position:fixed;right:1.143rem;bottom:1.143rem;z-index:7;opacity:.25}#wallBar:is(:hover,:focus-within){opacity:1}
-@media(max-width:40em){.widget.max{inset:0;border-radius:0}.boardTools .button,.boardTools button{flex:0 1 auto}#boardBar select{flex:1 1 100%}}
+@media(max-width:40em){.widget.max{inset:var(--stamp,0px) 0 0;border-radius:0}.boardTools .button,.boardTools button{flex:0 1 auto}#boardBar select{flex:1 1 100%}}
 @media(pointer:coarse){.widgetTools button,.grip{width:2.857rem;min-height:2.857rem}.corner{width:2.571rem;height:2.571rem}}
 
 /* --- Relevanz und Branchenradar ------------------------------------------- */

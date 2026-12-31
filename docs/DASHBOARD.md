@@ -15,7 +15,7 @@ Die **Übersicht** zeigt euer gewähltes Dashboard. Ohne eigene Änderungen ist 
 | Rückgängig | **↶ Rückgängig** oder Strg/⌘ + Z, bis zu 50 Schritte |
 | Weitere Dashboards | **Vorlagen** oder Menü ⋯ neben „Dashboard im Vollbild“: umbenennen, kopieren, löschen, als Standard festlegen, sperren |
 | Export und Import | Dasselbe Menü. Die JSON-Datei enthält nur Anordnung, Einstellungen, Notizen und Verweise, keine Zugangsdaten und keine Meldungen |
-| Büromonitor | **Dashboard im Vollbild**. Unter „Automatischer Wechsel“ legst du fest, welche Dashboards sich in welchem Abstand abwechseln |
+| Büromonitor | **Dashboard im Vollbild**. Unter „Automatischer Wechsel“ legst du fest, welche Dashboards sich in welchem Abstand abwechseln. Kommen keine neuen Daten an, steht oben der letzte Datenstand mit dem Grund. Sobald wieder Daten eintreffen, verschwindet der Hinweis |
 
 Für Desktop (12 Spalten), Tablet (6) und Handy (2) gibt es getrennte Anordnungen. Fehlt eine, entsteht sie aus der großen. Überschneidungen löst Lagebild selbst auf und schließt Lücken nach oben.
 

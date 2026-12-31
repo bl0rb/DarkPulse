@@ -1,6 +1,7 @@
 """Lieferbeziehungen aus öffentlichen IT-Vergaben: Namen vereinheitlichen und Bekanntmachungen des EU-Portals TED lesen. Ohne Datenbank und Netz."""
 import json
 import re
+import unicodedata
 from functools import lru_cache
 
 import analysis
@@ -59,7 +60,12 @@ FAMILIES = [(name, re.compile('(?:' + starts + r')(?: |$)')) for name, starts in
 # Allerweltswörter: In einer Überschrift meinen sie nie die Firma, und in jedem Land heißt eine andere Firma so.
 GENERIC = set('software netfox media medical tts conet point linux telecom union creative simple winning evident integra elisa engel insel konkret marcel steiner scenario uptime freelance sas data digital '
               'system systems service services solution solutions consulting medica health care partner partners network networks security support team group global international vision connect smart'.split()) | {'public cloud', 'blic', 'init', 'alma', 'comtec', 'green it', 'ic solution', 'data experts', 'alogo'}
+# Kurze gewöhnliche Wörter und Fachbegriffe, die in Schlagzeilen groß stehen: „DNS Attack“, „Data Breach at Open University“.
+SHORT_WORDS = set('das der die den dem ein eine ist war wird vier drei zwei neu neue mehr alle main nutz info also all any app apps are asia big bit bits both can cast chat cook day dial early easy emea end euro exe few get god has hell '
+                  'how item its join june july just last lead leak lean live lost mail many more most move much neat new next not now off old one only open oslo our out own past real scan set she some span take talk ten that the them this tons top two '
+                  'usa via was web what when who why win wire with you zero api atm bios bot bots byte cms crm css dns dos ddos erp git gps html http ics ict idm imap iot isp lan ldap nas pdf pos ram rat saas sip sms soc sql ssh ssl tls usb voip vpn wan wifi xss'.split())
 LETTERS = str.maketrans(dict(zip('абвгдезийклмнопрстуфхъьαβγδεζηικλμνξοπρσςτυφωάέήίόύώ', 'abvgdeziyklmnoprstufhayavgdeziiklmnxoprsstyfoaeiioyo'), ж='zh', ц='ts', ч='ch', ш='sh', щ='sht', ю='yu', я='ya', θ='th', χ='ch', ψ='ps', ł='l', đ='d', ø='o', æ='ae', œ='oe', ı='i'))
+UMLAUTS = str.maketrans(dict(ä='ae', ö='oe', ü='ue', Ä='Ae', Ö='Oe', Ü='Ue'))
 # Hinter der Rechtsform stehen oft Niederlassung, Anschrift, Los oder Rolle im Konsortium. Der Zusatz zählt nicht zum Namen.
 EXTRA = re.compile(r'(\s(?:gmbh(?: co (?:kg|ohg|kgaa))?|mbh|ag|se|kg|sp z ?o ?o(?: sp k)?|s ?a|s ?r ?l|sarl|s ?l(?: ?u)?|s ?a ?u|s ?p ?a|ltd|s r o|d o o|lda|b ?v))\s(?:(?:zweig)?niederlassung|nl|standort|geschaftsstelle|filiale|succursale|sucursal|'
                    r'z siedziba|ul|al|cz|czesc|pakiet|zadanie|oferta|\(?lider|lider|czlonek|czonek|partner konsorcjum|mandatari[ao]|mandante|capogruppo|(?:als )?(?:federfuhrendes )?mitglied|bietergemeinschaft|firmensitz|hauptsitz)\b.*$')
@@ -102,6 +108,32 @@ def bare(name, least=2):
         key = short
 
 
+def forms(name):
+    """Vergleichsformen eines Namens: bare() und bei ä, ö, ü auch die mit ae, oe, ue, denn viele Quellen schreiben „Mueller“ für „Müller“.
+
+    Kurze Namen behalten nur eine Form. Die längere umginge sonst die strengeren Regeln für kurze Namen.
+    """
+    short, full = bare(name), unicodedata.normalize('NFC', str(name or '').lower())
+    if len(short) < 5 or not re.search('[äöü]', full):
+        return {short}
+    # bare() schneidet nur hinten ab, und Endungen wie „beschränkter Haftung“ kennt es nur ohne Umlaut.
+    return {short, ' '.join(plain(full.translate(UMLAUTS)).split()[:len(short.split())])}
+
+
+def spellings(title):
+    """Eine Schlagzeile und, falls sie Umlaute enthält, dieselbe mit ae, oe, ue. So passt sie zu jeder Form aus forms()."""
+    full = unicodedata.normalize('NFC', str(title))
+    other = full.translate(UMLAUTS)
+    return [full] if other == full else [full, other]
+
+
+def written(title, name):
+    """So steht der Name in der Schlagzeile: „muller“ für „mueller“, wenn dort „Müller“ steht. Die Satzmuster bleiben davon unberührt."""
+    words, *other = (analysis.norm(t).split() for t in spellings(title))
+    size = len(name.split())
+    return {name} | {' '.join(words[i:i + size]) for long in other for i in range(len(long) - size + 1) if ' '.join(long[i:i + size]) == name}
+
+
 def lands(name):
     """Länder am Ende des Namens, die bare() abschneidet."""
     rest = EXTRA.sub(r'\1', plain(name))[len(bare(name)):]
@@ -135,7 +167,7 @@ def spelled(key):
 
 def aliases(key, names):
     """Alle Namen, unter denen ein Lieferant als Opfer oder Hersteller auftauchen kann. Bei kurzen verlangt der Abgleich zusätzlich das passende Land."""
-    return {n for n in {bare(n) for n in names} | {key} if len(n) >= 3 and n not in LABELS} | ALIASES.get(key, set())
+    return {n for n in {f for n in names for f in forms(n)} | {key} if len(n) >= 3 and n not in LABELS} | ALIASES.get(key, set())
 
 
 EVENT_WORD = r'(?:cyber ?(?:angriff|attacke|attack)|hacker ?angriff|(?:ransomware |hacker )?(?:angriff|attack)|sicherheitsvorfall|security incident|daten(?:abfluss|leck|panne|diebstahl)|(?:data |security )?(?:breach|leak)|data theft|it ausfall)(?:s|es)?\b'
@@ -152,6 +184,10 @@ ELSEWHERE = r'(?! (?:meldet|untersucht) (?:\w+ ){0,3}?' + EVENT + r'(?: \w+)? (?
 
 def victim(title, name):
     """Nennt die Schlagzeile diese Firma als Betroffene? Nur eindeutige Satzmuster zählen, der Name allein genügt nicht."""
+    return any(_victim(title, n) for n in written(title, name))
+
+
+def _victim(title, name):
     text, name = analysis.norm(title), r'\b' + re.escape(name) + r'\b(?: (?:deutschland|germany)\b)?'
     clauses = [analysis.norm(p) for p in re.split(r':\s', str(title))]
     if re.search(name + ' ' + SURE, text):
@@ -176,6 +212,10 @@ GOES_ON = re.compile('(?:' + EVENT + '|' + SURE + '|' + MAYBE + r'|(?:in|on|at|b
 
 def sister(title, name, home):
     """Folgt dem Namen in der Schlagzeile ein fremdes Land oder ein weiterer Namensteil? „Siemens Energy“ ist nicht Siemens."""
+    return any(_sister(title, n, home) for n in written(title, name))
+
+
+def _sister(title, name, home):
     found = [(analysis.norm(m[0]), m) for m in re.finditer(r'\w+', str(title))]
     found, size = [f for f in found if f[0]], len(name.split())
     for i in range(len(found) - size):

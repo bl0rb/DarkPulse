@@ -152,6 +152,10 @@ def check_rest(path):
         raise StoreError('Die Datei {} passt nicht zur Datenbank. Stammt die Datenbank aus einer Sicherung, bitte diese Datei und die Datei mit -shm löschen'.format(rest))
 
 
+def sound(db):
+    return db.execute('PRAGMA integrity_check').fetchall() == [('ok',)] and not db.execute('PRAGMA cipher_integrity_check').fetchall()
+
+
 def encrypt(path):
     """Verschlüsselte Kopie anlegen, prüfen und erst dann an die Stelle der offenen Datei setzen."""
     target = path.with_name(path.name + '.neu')
@@ -171,11 +175,55 @@ def encrypt(path):
         with closing(connect(target)) as copy:
             if contents(copy) != contents(db):
                 raise StoreError('Die verschlüsselte Kopie ist unvollständig. Die bisherige Datenbank ist unverändert')
-            if copy.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or copy.execute('PRAGMA cipher_integrity_check').fetchall():
+            if not sound(copy):
                 raise StoreError('Die verschlüsselte Kopie ist fehlerhaft. Die bisherige Datenbank ist unverändert')
         sync(target)
         os.replace(target, path)
         sync(path.parent)
+
+
+def backup(path, target):
+    """Vollständige Kopie mit demselben Schlüssel, auch während Lagebild läuft. Ersetzt nie eine vorhandene Datei und lässt keine halbe zurück."""
+    found, there = state(path), 'Die Datei {} gibt es schon. Bitte einen anderen Namen wählen'.format(target)
+    if found != 'zu':
+        raise StoreError('Unter {} liegt keine Datenbank'.format(path) if found == 'leer' else 'Die Datenbank ist noch unverschlüsselt. Bitte Lagebild einmal starten')
+    if os.path.lexists(target):
+        raise StoreError(there)
+    draft, begun = target.with_name('.sicherung-'+secrets.token_hex(8)), False
+    try:
+        if target.resolve() in [Path(path).resolve().with_name(Path(path).name + suffix) for suffix in ('-wal', '-shm', '-journal')]:
+            raise StoreError('{} ist der Name einer Nebendatei der Datenbank, SQLite würde die Sicherung löschen. Bitte einen anderen Namen wählen'.format(target))
+        os.close(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        begun = True
+        with closing(connect(path)) as db:
+            db.execute('ATTACH ? AS neu KEY "x\'{}\'"'.format(key()), (str(draft),))
+            # Eine einzige Lesetransaktion: Sie sieht alles, was bis hier gespeichert ist, auch in der Nebendatei, und hält niemanden auf.
+            db.execute('BEGIN')
+            wanted = contents(db)
+            db.execute("SELECT sqlcipher_export('neu')").fetchall()
+            db.execute('COMMIT')
+            db.execute('DETACH neu')
+        with closing(connect(draft)) as copy:
+            if contents(copy) != wanted or not sound(copy):
+                raise StoreError('Die Sicherung ist unvollständig oder fehlerhaft und wurde verworfen')
+        sync(draft)
+        # Erst den Namen belegen, dann ersetzen. So trifft es nie eine Datei, die inzwischen dort liegt.
+        os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        try:
+            os.replace(draft, target)
+        except BaseException:
+            target.unlink()
+            raise
+    except FileExistsError:
+        raise StoreError(there) from None
+    except sqlite3.DatabaseError as exc:
+        reason = 'Der Schlüssel {} passt nicht zur Datenbank {}, oder sie ist beschädigt'.format(KEY, path) if 'not a database' in str(exc) else str(exc)
+        raise StoreError('Die Sicherung ist gescheitert, es wurde nichts angelegt: {}'.format(reason)) from exc
+    except OSError as exc:
+        raise StoreError('Die Sicherung ist gescheitert, es wurde nichts angelegt: {}'.format(exc)) from exc
+    finally:
+        if begun:  # Sonst verdeckte ein Fehler beim Aufräumen den eigentlichen Grund.
+            remove(draft)
 
 
 # --- Einstellungen samt Zugangsdaten --------------------------------------

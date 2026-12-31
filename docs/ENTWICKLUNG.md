@@ -69,11 +69,12 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 ## Fortschritt
 
 - [x] 2.1 bis 2.6 umgesetzt, README, ROADMAP, CHANGELOG und technische Dokumentation geschrieben
-- [x] Unabhängige Prüfung in vier Bereichen mit Gegenprüfung: 31 bestätigte Funde, alle behoben, die auf dem Server mit Regressionstests
+- [x] Prüfung in vier Bereichen mit Gegenprüfung: 31 bestätigte Funde, alle behoben, die auf dem Server mit Regressionstests
+- [x] Prüfung des ganzen Programms: 72 weitere Funde, alle nach Freigabe der offenen Entscheidungen mit Regressionstests behoben
 
 ## Letzter Prüfstand (30.12.2026)
 
-- 371 Tests bestanden unter Python 3.9 und 3.15 (dort einer übersprungen, weil im Image kein Node liegt)
+- 514 Tests bestanden unter Python 3.9 und 3.15 (dort sind die Browser-Tests übersprungen, weil im Image kein Node liegt)
 - `node --check` für alle JavaScript-Dateien
 - Container mit den Einschränkungen aus `compose.yaml` gestartet und beantwortet
 - Browser: alle neuen Seiten, 53 Widgets, 9 Vorlagen, Desktop, Tablet, Handy, Großbild, Deutsch und Englisch, mit einer Testkopie und erfundenen Einträgen

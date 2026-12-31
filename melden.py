@@ -10,6 +10,7 @@ import smtplib
 import ssl
 import subprocess
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from urllib.parse import urlsplit
 
 import ki
@@ -103,8 +104,10 @@ def compose(items, full):
 
 
 def mail(settings, subject, lines):
+    """Lehnt der Server nur einzelne Empfänger ab, ist die Nachricht verschickt. Zurück kommt dann ein Hinweis ohne die Adressen."""
     message = EmailMessage()
     message['Subject'], message['From'], message['To'] = subject, settings['email_von'], ', '.join(recipients(settings['email_an_wen']))
+    message['Date'], message['Message-ID'] = formatdate(), make_msgid(domain=settings['email_von'].rsplit('@', 1)[1])
     message.set_content('\n'.join(lines)+'\n')
     try:
         context = ssl.create_default_context()
@@ -118,7 +121,7 @@ def mail(settings, subject, lines):
                 except UnicodeError:
                     # Die ursprüngliche Meldung enthielte das Passwort.
                     raise SendError('Name oder Passwort enthalten Zeichen, die der Mailserver nicht annimmt') from None
-            server.send_message(message)
+            refused = server.send_message(message)
     except smtplib.SMTPAuthenticationError:
         raise SendError('Der Mailserver lehnt Name oder Passwort ab') from None
     except ssl.SSLError:
@@ -127,6 +130,7 @@ def mail(settings, subject, lines):
         raise SendError('Der Mailserver meldet einen Fehler ({})'.format(type(exc).__name__)) from None
     except OSError:
         raise SendError('Der Mailserver ist nicht erreichbar') from None
+    return 'Der Mailserver lehnt {} von {} Empfängern ab'.format(len(refused), len(recipients(settings['email_an_wen']))) if refused else ''
 
 
 def post(url, body, headers=()):

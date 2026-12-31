@@ -69,11 +69,23 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
-| Daten samt Watchlist sichern | `docker compose stop`, dann `docker compose cp lagebild:/data/aktuell.sqlite sicherung.sqlite` |
+| Daten samt Watchlist sichern, auch im Betrieb | siehe [Sichern](#sichern) |
 | **Schlüssel der Datenbank sichern** (einmal) | `docker compose cp lagebild:/schluessel/datenbank.key lagebild.key` |
 | Admin-Passwort vergessen | `docker compose exec lagebild python app.py passwort` |
 
 Alle Daten liegen verschlüsselt im Volume `lagebild_daten`, der Schlüssel getrennt davon in `lagebild_schluessel`. Ohne den Schlüssel ist auch eine Sicherung nicht lesbar, deshalb gehört er einmal an einen anderen Ort, etwa in den Passwortmanager. `docker compose down -v` löscht beides samt Watchlist.
+
+### Sichern
+
+```bash
+docker compose exec lagebild python app.py sicherung /data/sicherung.sqlite
+docker compose cp lagebild:/data/sicherung.sqlite sicherung.sqlite
+docker compose exec lagebild rm /data/sicherung.sqlite
+```
+
+Lagebild läuft dabei weiter. Der erste Befehl schreibt eine vollständige, geprüfte und verschlüsselte Kopie, der zweite holt sie aus dem Container, der dritte räumt sie dort weg. Eine vorhandene Datei ersetzt Lagebild nie. Kommt die Meldung, dass es die Datei schon gibt, fehlte beim letzten Mal der dritte Befehl. Der Umweg über `/data` ist nötig, weil der Container sonst schreibgeschützt ist und `docker compose cp` Dateien in `/tmp` nicht findet. Dort muss also kurz Platz für eine zweite Datenbank sein.
+
+`aktuell.sqlite` nicht allein von Hand kopieren: Neueste Änderungen können noch in der Nebendatei `aktuell.sqlite-wal` stehen und fehlten dann. Kennt die laufende Fassung den Befehl noch nicht, vor dem Update `docker compose stop` ausführen und beide Dateien kopieren. Der Schlüssel ist nie Teil der Sicherung, siehe die Tabelle oben.
 
 ### Datenbank übernehmen oder Sicherung zurückspielen
 
@@ -104,6 +116,8 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start ohne Docker
 
 `Start.command` doppelklicken. Nötig sind Python 3.9 oder neuer und `curl`. Beim ersten Mal richtet das Skript im Ordner `.venv` das Paket für die Verschlüsselung ein und braucht dafür Internet. Die Daten liegen dann in `aktuell.sqlite` im Projektordner, der Schlüssel in `~/.lagebild/datenbank.key`. Passwort vergessen: `./Start.command passwort`.
+
+**Sichern**, auch im Betrieb: `./Start.command sicherung ~/lagebild-sicherung.sqlite`. Ein Pfad ohne Ordner landet im Projektordner, eine vorhandene Datei wird nicht ersetzt. Den Schlüssel einmal getrennt davon sichern. **Zurückspielen:** Lagebild beenden, `aktuell.sqlite-wal` und `aktuell.sqlite-shm` im Projektordner löschen, falls vorhanden, und die Sicherung als `aktuell.sqlite` dorthin kopieren. Auf einem anderen Rechner gehört auch der Schlüssel an seinen Platz.
 
 ## Nutzung
 
@@ -152,7 +166,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 - **Maßnahmen:** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf
 - **Branchenradar, Angreifergruppen und Verlauf:** Entwicklungen über bis zu ein Jahr, soweit Daten vorliegen
 - **Persönliche Briefings und Berichte:** sechs Briefings und acht Berichtsvorlagen, als PDF oder JSON, dazu Tabellen für Excel
-- **Vorlage „Lage auf einen Blick“:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf. Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
+- **Vorlage „Lage auf einen Blick“:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf, die Länder stehen auch als Liste neben der Karte. Die Kennzahlen gelten für die letzten 7 Tage mit heute, der Vergleich zur Vorwoche rechnet nur mit vollen Tagen (UTC). Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
 - **Briefing:** relevante Änderungen, Beobachtungspunkte und priorisierte Updates nach festen Regeln, „Was ist neu?“ für die letzten 24 Stunden, Nachrichtenticker und die offengelegte Berechnung der Bedrohungsstufe
 - **Meldungen:** CVEs, Sicherheitshinweise und Berichte mit Filtern für CVSS, EPSS, KEV, Patch-Status, Branche, Land und Watchlist, dazu Weltkarte mit drei Ebenen und Zeitregler. Der Zeitraum lässt sich auf **Heute**, **Gestern** oder einen einzelnen Tag stellen, auch per Klick in den Tagesverlauf
 - **Ransomware:** gebündelte Vorfälle nach Gruppe, Branche und Land mit Belegstatus, mit derselben Zeitraumauswahl
@@ -169,7 +183,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 
 ### Automatischer Abruf
 
-Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, die deutsche Nachrichtensuche, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at, CERT-FR, NHS England und Have I Been Pwned stündlich, NVD, Microsoft und AWS alle zwei Stunden, BornCity stündlich, EPSS, CERT@VDE, CISA ICS Medical und die CERT-EU-Analysen alle vier Stunden, TED zweimal täglich. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
+Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, die deutsche Nachrichtensuche, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at, CERT-FR, NHS England und Have I Been Pwned stündlich, NVD, Microsoft und AWS alle zwei Stunden, BornCity stündlich, EPSS, CERT@VDE, CISA ICS Medical und die CERT-EU-Analysen alle vier Stunden, TED zweimal täglich. Bei GitHub, Ransomware.live und RansomLook gilt der Abstand auch nach einem gescheiterten Abruf und beim Abruf von Hand. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
 
 „Neu“ und „Geändert“ bleiben 24 Stunden stehen.
 
@@ -203,11 +217,11 @@ Das Suchfeld oben (Taste `/`) durchsucht alles auf einmal: Schwachstellen mit Be
 
 Oben auf der Seite **Lieferketten** steht eure eigene Liste. Lagebild meldet, wenn eine dieser Firmen in einem Vorfall genannt wird, auch auf der Startseite.
 
-- **Eintragen:** einzeln mit „Lieferant hinzufügen“, per Klick auf der Karte eines öffentlichen Lieferanten oder als ganze Tabelle mit „Aus Excel einfügen“. Eine Spalte mit Firmennamen genügt. Vor dem Übernehmen zeigt eine Vorschau, was neu, geändert, ähnlich oder fehlerhaft ist. Leere Zellen löschen nichts. `.xlsx`-Dateien liest Lagebild nicht, die Zellen lassen sich aber direkt aus Excel einfügen.
-- **Zuordnen:** Lagebild schlägt passende Firmen aus den öffentlichen Vergaben vor, entscheidet aber nie selbst. Ohne Vorschlag beobachtet es Name und Webseite.
-- **Offene Meldungen** bleiben stehen, bis jemand „Geklärt“ oder „Falsche Firma“ wählt, auch wenn die Nachricht älter als 30 Tage ist. Kommt nach dem Klären etwas Neues, erscheint ein neuer Eintrag. Reine Behauptungen der Täter sind als solche gekennzeichnet.
+- **Eintragen:** einzeln mit „Lieferant hinzufügen“, per Klick auf der Karte eines öffentlichen Lieferanten oder als ganze Tabelle mit „Aus Excel einfügen“. Eine Spalte mit Firmennamen genügt. Vor dem Übernehmen zeigt eine Vorschau, was neu, geändert, ähnlich oder fehlerhaft ist. Leere Zellen löschen nichts. Wird aus einem Eintrag eine andere Firma, fragt Lagebild vorher nach, denn Zuordnung und Meldungen gehen auf sie über. `.xlsx`-Dateien liest Lagebild nicht, die Zellen lassen sich aber direkt aus Excel einfügen.
+- **Zuordnen:** Lagebild schlägt passende Firmen aus den öffentlichen Vergaben vor, entscheidet aber nie selbst. Ohne Vorschlag beobachtet es Name und Webseite. Kurze Namen wie „Hays“ erkennt es in Schlagzeilen erst nach der Zuordnung und fragt dann nach, ob eure Firma gemeint ist. Allerweltswörter wie „Software“ zählen nur samt Rechtsform.
+- **Offene Meldungen** bleiben stehen, bis jemand „Geklärt“ oder „Falsche Firma“ wählt, auch wenn die Nachricht älter als 30 Tage ist. Kommt nach dem Klären etwas Neues, erscheint ein neuer Eintrag. Nach „Falsche Firma“ bleibt Gleiches 21 Tage lang still, erst ein stärkerer Beleg erscheint neu, etwa ein Bericht statt einer Behauptung. Reine Behauptungen der Täter sind als solche gekennzeichnet.
 - **Abhängigkeit statt Risikonote:** Lagebild bewertet nicht, wie sicher eine Firma ist. Es zeigt, wie stark ihr von ihr abhängt, aus Wichtigkeit, Fernzugang, Datenzugriff und fehlendem Ersatz. „Keine offene Meldung“ heißt nicht, dass bei der Firma nichts war.
-- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank, und Lagebild fragt dafür nichts im Internet ab. Sie geht nicht in den Suchindex, das Security Briefing und dessen PDF. In den persönlichen Briefings, Berichten und Dashboards stehen betroffene Lieferanten dagegen mit Namen. An eine KI gehen sie nur, wenn ein Verwalter das Morgenbriefing für ein Modell im eigenen Netz freigibt. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt.
+- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank, und Lagebild fragt dafür nichts im Internet ab. Sie geht nicht in den Suchindex, das Security Briefing und dessen PDF. In den persönlichen Briefings, Berichten und Dashboards stehen betroffene Lieferanten dagegen mit Namen. An eine KI gehen sie nur, wenn ein Verwalter das Morgenbriefing für ein Modell im eigenen Netz freigibt. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt. Gelöschte Lieferanten verschwinden auch aus dem Verlauf. Öffentliche Vorfälle behalten dort ihren öffentlichen Titel, Hinweise und Maßnahmen bleiben, wie sie sind.
 - **Rechte:** Eintragen und klären darf jeder Angemeldete. Eine Tabelle einfügen, speichern oder die ganze Liste löschen darf nur ein Verwalter.
 
 ### Lieferketten
@@ -233,7 +247,7 @@ Unter „Bekannte Hersteller“ lassen sich rund 22.000 Hersteller mit 89.000 Pr
 | Möglicher Treffer | Produkt passt, aber die Version fehlt oder ist nicht vergleichbar, oder es gibt nur eine Nennung im Text |
 | Nicht betroffen | Die Version liegt laut Datensatz außerhalb aller Bereiche. Zählt nicht mit, bleibt aber filterbar |
 
-„Nicht betroffen“ erscheint nur mit positivem Beleg im Datensatz. Nennt die Quelle keine passende Angabe, bleibt der Treffer „möglich“.
+„Nicht betroffen“ erscheint nur mit positivem Beleg im Datensatz. Nennt die Quelle keine passende Angabe, bleibt der Treffer „möglich“. Das gilt auch für 7.6.3, wenn dort nur „bis 7.6“ steht: Gemeint sein kann die ganze Reihe 7.6.x.
 
 Bei Windows ist die Version der vollständige Build mit Revision, zum Beispiel `10.0.20348.2966` oder `20348.2966` aus `winver`. Der Build allein sagt nichts über den Patchstand.
 
@@ -302,7 +316,7 @@ Für den eigenen Server im Netz (Security Center, früher Tenable.sc, ab Version
 - Ältere Schwachstellen außerhalb des KEV-Katalogs bleiben im Security Center. Akzeptierte Risiken und Funde ohne CVE, etwa ein veraltetes Betriebssystem, sind nicht enthalten.
 - Kein Eintrag heißt nicht „sicher“: Tenable findet nur, was gescannt wird und wofür es eine Prüfung gibt.
 - Findet Tenable auf einem eigenen System eine Schwachstelle aus dem CISA-Katalog, steht die eigene Betroffenheit auf „Sofort handeln“. Bei einem Abgleich, der älter als drei Tage ist, bleibt der letzte Befund mit Datum stehen.
-- Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. An die KI gehen sie nie. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
+- Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. Die Schlüssel gehen nie an die KI, Ergebnisse aus Tenable nur an ein Modell im eigenen Netz und nur mit Freigabe für das Morgenbriefing. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
 
 ### Wichtige Meldungen
 
@@ -382,6 +396,8 @@ Geprüft und nicht angebunden:
 | Debian Security Tracker | Sinnvoll für den Patch-Stand von Debian-Systemen, braucht aber einen Paketabgleich, den die Watchlist noch nicht kennt |
 
 Wer Lagebild im Unternehmen einsetzt, sollte die Bedingungen von Ransomware.live, BSI, Fortinet, AWS und SANS ISC vorab klären. Einzelne Quellen lassen sich durch Entfernen aus `SOURCES` in `app.py` abschalten.
+
+Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nennt die Zahl bei der Quelle, bei Berichten, Sicherheitshinweisen und der CVE List. Ist mindestens die Hälfte unlesbar, gilt der Abruf als gescheitert.
 
 ## Sicherheit
 

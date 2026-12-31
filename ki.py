@@ -56,8 +56,8 @@ def is_local(host):
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        if re.fullmatch(r'\d+|0x[0-9a-f]*', host.lower()):
-            return False  # „134744072“ ist die öffentliche Adresse 8.8.8.8 in anderer Schreibweise.
+        if '%' in host or re.fullmatch(r'\d+|0x[0-9a-f]*', host.lower()):
+            return False  # „134744072“ und „8%2e8%2e8%2e8“ sind die öffentliche Adresse 8.8.8.8 in anderer Schreibweise.
         return '.' not in host or host.endswith(('.localhost', '.local', '.internal', '.lan', '.home.arpa'))
     address = getattr(address, 'ipv4_mapped', None) or address
     return address.is_loopback or address.is_private and not address.is_link_local
@@ -73,6 +73,8 @@ def check_url(value):
         host = None
     if not host or parts.scheme not in ('http', 'https'):
         raise ValueError('Bitte eine vollständige Adresse eintragen, zum Beispiel https://api.example.com/v1')
+    if not re.fullmatch(r'[\w.:-]+', host):
+        raise ValueError('Die Adresse enthält ungültige Zeichen')
     if parts.username is not None or parts.query or parts.fragment:
         raise ValueError('Die Adresse darf keine Zugangsdaten oder Parameter enthalten')
     if parts.scheme == 'http' and not is_local(host):

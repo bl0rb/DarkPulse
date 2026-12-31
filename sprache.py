@@ -17,7 +17,7 @@ def local_number(value):
 def local_date(value):
     if value == 'noch nie':
         return 'never'
-    return re.sub(r'(\d\d)\.(\d\d)\.(\d{4})?', lambda m: '{} {}{}'.format(int(m[1]), MONTHS[int(m[2]) - 1], ' ' + m[3] if m[3] else ''), value).replace(' Uhr', '')
+    return re.sub(r'(\d\d)\.(\d\d)\.(\d{4})?', lambda m: '{} {}{}'.format(int(m[1]), MONTHS[int(m[2]) - 1], ' ' + m[3] if m[3] else '') if 1 <= int(m[2]) <= 12 else m[0], value).replace(' Uhr', '')
 
 
 @lru_cache(maxsize=1)

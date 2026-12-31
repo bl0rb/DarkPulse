@@ -37,6 +37,7 @@ function keepSpots(widgets,grid,spots){
  for(const s of spots){const w=widgets.find(w=>w.id===s.id);w.platz[grid]={x:s.x,y:s.y,w:s.w,h:w.zu?w.platz[grid].h:s.h}}
 }
 // Ziehen am Kopf (mode „x“) oder an der Ecke (mode „w“). done bekommt die fertige Anordnung oder null nach Abbruch.
+// Liefert true, wenn das Ziehen begonnen hat. Rechtsklick und zweiter Finger beginnen keines, dann kommt auch kein done.
 function dragWidget(e,{board,widgets,grid,id,mode,show,done}){
  if(e.button||!e.isPrimary)return
  e.preventDefault()
@@ -61,4 +62,5 @@ function dragWidget(e,{board,widgets,grid,id,mode,show,done}){
  el.onpointermove=m=>{pointer=m;move()}
  el.onpointerup=()=>stop(true);el.onpointercancel=el.onlostpointercapture=()=>stop(false)
  addEventListener('keydown',escape,true);frame=requestAnimationFrame(follow)
+ return true
 }

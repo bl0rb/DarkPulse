@@ -25,6 +25,7 @@ Alle Aufrufe brauchen eine Sitzung, Änderungen zusätzlich eine passende `Origi
 | `GET /tafeln` | Eigene Dashboards, Vorlagen und Auswahllisten |
 | `POST /tafeln/speichern`, `/tafeln/loeschen`, `/tafeln/wahl` | Dashboard speichern oder löschen, Standard und Wechsel festlegen |
 | `GET /profil`, `POST /profil/speichern` (V) | Risikoprofil |
+| `POST /watch` | Eintrag der Watchlist anlegen, mit `id` ändern. Kritikalität und Art bleiben dabei erhalten |
 | `POST /watch/rate` | Kritikalität und Art eines Eintrags der Watchlist |
 | `GET /risiken` | „Was betrifft uns wirklich?“ |
 | `GET /data`, `GET /ransomware` | neu: `relevance=35`, `60` oder `80` und `sort=relevance` |
@@ -49,10 +50,21 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Flut:** Höchstens zehn einzelne Hinweise je Regel und Durchlauf, der Rest als Sammelhinweis. Je Kanal geht alles Fällige in einer Nachricht hinaus, höchstens 20 Nachrichten je Stunde (einstellbar).
 - **Ruhezeit:** Nachrichten warten bis zum Ende. Alarme dürfen sie auf Wunsch übergehen.
 - **Eskalation:** Bleibt ein Hinweis unbestätigt, geht er nach der eingestellten Frist einmal an die Kanäle der zweiten Stufe. Die Frist läuft ab der ersten Nachricht, und die Ruhezeit gilt auch hier.
-- **Fehler:** Drei Versuche im Abstand von zehn Minuten, danach steht der Fehler beim Hinweis.
+- **Entfallen:** Wird ein Kanal ausgeschaltet oder gelöscht, entfällt, was dort wartet, auch die nächste Tageszusammenfassung. Nach dem Einschalten kommt davon nichts nach, auch keine Eskalation, deren Frist inzwischen ablief. Eine geänderte Adresse lässt Wartendes stehen. Wer einen Hinweis bestätigt, beendet auch dessen wartende Nachrichten.
+- **Fehler:** Drei Versuche im Abstand von zehn Minuten, danach steht der Fehler beim Hinweis. Lehnt der Mailserver nur einzelne Empfänger ab, gilt die Nachricht als „teilweise gesendet“, und es gibt keinen neuen Versuch.
 - **Webhook:** JSON mit `source`, `sent`, `subject` und `alerts`. Mit Geheimnis trägt die Anfrage `X-Lagebild-Signature: sha256=…`, den HMAC-SHA-256 über den Inhalt.
 - **Teams:** Adresse eines Workflows „Beim Empfang einer Teams-Webhookanforderung“. Gesendet wird eine Adaptive Card.
 - **Browser:** nur solange Lagebild in einem Tab geöffnet ist. Einen Dienst im Hintergrund gibt es nicht.
+
+## Grenzen für Abrufe und Verbindungen
+
+| Grenze | Wert |
+| --- | --- |
+| RSS-Feed oder einzelner Hinweis, entpackt | 10 MB |
+| NVD, CVE List, EPSS, Microsoft, KEV, GitHub, Have I Been Pwned, Ransomware-Quellen und TED, entpackt | 100 MB, davon höchstens 75 MB übertragen |
+| Einzelne Hinweise je Quelle und Abruf | 260 Stück und zehn Minuten. Der Rest bleibt offen, wird bei der Quelle genannt und kommt beim nächsten Abruf zuerst |
+| Gleichzeitige Verbindungen zum Webserver | 128, weitere erhalten sofort die Antwort 503 |
+| Anfragezeile und Kopfzeilen einer Anfrage | zusammen 30 Sekunden |
 
 ## Datenschutz
 

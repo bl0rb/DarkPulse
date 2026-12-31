@@ -37,8 +37,8 @@ const radarOf=o=>shared('/radar',{branche:o.radar,tage:o.spanne})
 const radarReady=r=>!!r?.since
 const radarEmpty=()=>none('Das Archiv entsteht mit dem ersten Abruf in dieser Version.')
 const trendText=c=>c.before==null?'':c.percent==null?T('davor keiner'):(c.percent>0?'▲ +':c.percent<0?'▼ −':'＝ ')+Math.abs(c.percent)+' %'
-const radarSpan=r=>note('Daten vom '+date(r.start)+' bis '+date(r.end)+(r.complete?'':'. Ältere Daten liegen noch nicht vor')+(r.comparable?', verglichen mit dem gleich langen Zeitraum davor':'. Für einen Vergleich reicht der Bestand noch nicht')+'.')
-const radarActivity=r=>{const a=r.activity;return h('p',null,tag((a.step?['','● ','● ','▲ ','■ '][a.step]:'? ')+T(a.level),['plain','green','','orange','red'][a.step]),' ',h('small',{text:a.usual==null?'Für eine Einordnung braucht es zwei Wochen Vergleich.':plural(a.now,'Vorfall','Vorfälle')+' in 7 Tagen, üblich sind '+a.usual.toLocaleString(LOCALE)}))}
+const radarSpan=r=>note('Daten vom '+date(r.start)+' bis '+date(r.end)+(r.complete?'':'. Ältere Daten liegen noch nicht vor')+(r.comparable?', verglichen mit dem gleich langen Zeitraum davor':r.sparse?'. Für einen Vergleich fehlen Daten von zu vielen Tagen':'. Für einen Vergleich reicht der Bestand noch nicht')+'.')
+const radarActivity=r=>{const a=r.activity;return h('p',null,tag((a.step?['','● ','● ','▲ ','■ '][a.step]:'? ')+T(a.level),['plain','green','','orange','red'][a.step]),' ',h('small',{text:a.usual==null?a.sparse?'Für eine Einordnung fehlen Daten von zu vielen Tagen.':'Für eine Einordnung braucht es zwei Wochen Vergleich.':plural(a.now,'Vorfall','Vorfälle')+' in 7 Tagen, üblich sind '+a.usual.toLocaleString(LOCALE)}))}
 const radarChart=(box,r,table)=>columns(box,{days:r.series.map(s=>s.day),series:[{name:'mit Bericht oder Bestätigung',short:'belegt',color:'var(--s1)',values:r.series.map(s=>s.sure)},{name:'unbestätigt',color:'var(--axis)',values:r.series.map(s=>s.claimed)}],unit:'Vorfälle',per:r.step===7?'Woche bis':'Tag',table,pick:()=>{}})
 async function radarPage(){
  const token=++RR.seq

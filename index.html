@@ -48,6 +48,7 @@
 <section class="page" id="page-uebersicht">
   <div class="flex boardTools"><div class="flex" id="boardBar" role="group" aria-label="Dashboard"></div><span class="caption right" id="boardSaved" role="status"></span></div>
   <p class="sr" id="boardSay" aria-live="assertive"></p>
+  <p id="wallStamp" role="status"></p>
   <div id="wallBar" class="flex" hidden><button type="button" id="wallClose">Vollbild beenden</button></div>
   <div class="board" id="board"></div>
   <p class="empty" id="boardEmpty" hidden>Dieses Dashboard ist leer. Unter „Bearbeiten“ lassen sich Widgets hinzufügen.</p>
@@ -61,10 +62,11 @@
     <nav class="path" id="aPath" aria-label="Auswahl"></nav>
     <div class="attackView">
       <div class="mapArea"><div class="worldmap" id="aMap"></div><p class="caption" id="aMapInfo"></p></div>
+      <div class="rankArea"><h3 id="aRankTitle">Nach Land</h3><div class="rank" id="aRank" role="group" aria-labelledby="aRankTitle"></div></div>
       <div class="columnArea"><h3 id="aChartTitle">Pro Tag</h3><div class="legend" id="aLegend"></div><div id="aColumns"></div></div>
     </div>
     <div id="aDetail" hidden>
-      <div class="attackBars"><section><h3 id="aFirstTitle"></h3><div id="aFirst"></div></section><section><h3>Branchen</h3><div id="aSectors"></div></section><section><h3 id="aThirdTitle"></h3><div id="aThird"></div></section></div>
+      <div class="attackBars"><section><h3 id="aFirstTitle"></h3><div id="aFirst"></div></section><section><h3>Branchen</h3><div id="aSectors"></div></section></div>
       <div class="flex attackListHead"><h3 id="aListTitle"></h3><button type="button" class="right" id="aAll"></button></div>
       <div class="list"><div id="aRows"></div></div>
     </div>
@@ -269,7 +271,7 @@
     <div id="prTools"><div class="flex"><button type="button" class="primary" id="prSave">Speichern</button><button type="button" id="prDiscard">Änderungen verwerfen</button><button type="button" id="prTemplates">Vorlage wählen</button><button type="button" id="prReset">Auf Standard zurücksetzen</button><span class="caption" id="prState" role="status"></span></div></div>
     <p class="errorText" id="prError" role="alert"></p>
     <label class="check"><input type="checkbox" id="prExact"> Gewichte als Zahl von 0 bis 100 eingeben</label></article>
-  <article class="panel pad" id="prTermPanel"><h2>Wichtige Namen und Firmen</h2><p class="caption">Trage hier alles ein, was in keiner Liste steht, zum Beispiel Google Mail oder HanseMerkur: Anbieter, Kunden, Partner, Marken. Kommt ein Name in einer Meldung vor, steigt sie in eurer Bewertung nach oben und trägt den Namen als Markierung ★. Bei „Sehr hoch“ sind es mindestens 85 von 100 Punkten, sofern der Vorfall bestätigt ist. Gesucht wird nur in den Meldungen, die Lagebild ohnehin abruft. Für die Suche verlässt kein Name den Rechner.</p><fieldset><div id="prTerms"></div></fieldset></article>
+  <article class="panel pad" id="prTermPanel"><h2>Wichtige Namen und Firmen</h2><p class="caption">Trage hier alles ein, was in keiner Liste steht, zum Beispiel Google Mail oder HanseMerkur: Anbieter, Kunden, Partner, Marken. Kommt ein Name in einer Meldung vor, steigt sie in eurer Bewertung nach oben und trägt den Namen als Markierung ★. Bei „Sehr hoch“ sind es mindestens 85 von 100 Punkten, sofern der Vorfall bestätigt ist. Für Sicherheitshinweise gilt dieser Mindestwert nicht. Gesucht wird nur in den Meldungen, die Lagebild ohnehin abruft. Für die Suche verlässt kein Name den Rechner.</p><fieldset><div id="prTerms"></div></fieldset></article>
   <article class="panel pad"><h2>Branchen</h2><p class="caption">Je höher das Gewicht, desto weiter oben stehen Angriffe auf diese Branche. „Ignorieren“ blendet sie aus eurer Bewertung aus, außer ein eigener Lieferant ist betroffen. Nennt eine Meldung nur „Finanzunternehmen“, zählt das höchste Gewicht der ganzen Familie.</p><fieldset><div class="weights" id="prBranches"></div><h3>Eigene Branchen</h3><p class="caption">Eine eigene Branche erkennt Lagebild an Wörtern in der Überschrift oder im Firmennamen.</p><div id="prOwn"></div></fieldset></article>
   <article class="panel pad"><h2>Regionen und Länder</h2><p class="caption">Es zählt das Land der betroffenen Organisation. Ein einzelnes Land schlägt Gruppen und Regionen, bei Regionen gilt die engste.</p><fieldset><div class="weights" id="prRegions"></div><h3>Einzelne Länder</h3><div class="weights" id="prLands"></div><h3>Eigene Ländergruppen</h3><div id="prGroups"></div>
     <h3>Zugeschriebene Herkunft</h3><p class="caption">Getrennt von der Betroffenheit: Angriffe, die Medien Tätern aus diesen Ländern zuschreiben. Eine Zuschreibung ist kein Beweis.</p><div class="weights" id="prOrigin"></div></fieldset></article>
