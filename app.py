@@ -182,7 +182,7 @@ def init():
         for column, form in (('weight', 'INTEGER'), ('category', "TEXT DEFAULT ''")):
             if column not in {r[1] for r in db.execute('PRAGMA table_info(watch)')}:
                 db.execute(f'ALTER TABLE watch ADD COLUMN {column} {form}')
-        # Bis 2.0.1 stand hier auch der Zeitstempel der CVE List, erkennbar am Z. Er hielt die Daten der NVD auf, deshalb einmal alles nachladen.
+        # Bis 2.0.1 der früheren Zählung stand hier auch der Zeitstempel der CVE List, erkennbar am Z. Er hielt die Daten der NVD auf, deshalb einmal alles nachladen.
         if db.execute("UPDATE n SET modified='' WHERE modified LIKE '%Z'").rowcount:
             db.execute("DELETE FROM meta WHERE key='nvd_complete'")
         # Wer vor dieser Fassung gelöscht wurde, steht noch im Verlauf. Einmal nachholen.
@@ -1771,7 +1771,7 @@ def own_unname(db, number):
         top = [dict(r, title=t) for r, t in ((r, rename(r['key'], r['title'])) for r in data['top']) if t is not None]
         rest = {k: s for k, s in data.get('rest', {}).items() if rename(k, titles.get(k, '')) is not None}
         if (top, rest) != (data['top'], data.get('rest', {})):
-            # Tageswerte bis Version 2.6 ergänzt day_risks aus risk_log, wenn Risiken fehlen. Hier fehlt nur das eben Entfernte.
+            # Tageswerte bis Version 2.6 der früheren Zählung ergänzt day_risks aus risk_log, wenn Risiken fehlen. Hier fehlt nur das eben Entfernte.
             if 'rest' in data or data['risks'] <= len(data['top']):
                 data['rest'] = rest
             db.execute('UPDATE days SET data=? WHERE day=?', (json.dumps(dict(data, top=top), ensure_ascii=False), day))
@@ -3770,7 +3770,7 @@ def day_row(db, day):
 
 
 def day_risks(db, side):
-    """Alle eigenen Risiken eines Tages. Tageswerte bis Version 2.6 nennen nur die ersten 50, den Rest ergänzt risk_log ohne den Wert jenes Tages."""
+    """Alle eigenen Risiken eines Tages. Tageswerte bis Version 2.6 der früheren Zählung nennen nur die ersten 50, den Rest ergänzt risk_log ohne den Wert jenes Tages."""
     found = {r['key']: r for r in side['top']}
     log = db.execute('SELECT key,title,score,first,gone FROM risk_log ORDER BY first').fetchall() if side['risks'] > len(found) else []
     if 'rest' in side:

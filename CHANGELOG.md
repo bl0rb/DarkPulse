@@ -1,16 +1,18 @@
 # Änderungen
 
-## 2.7.0 (31.12.2026)
+## 1.0.5 (31.12.2026)
+
+**Neue Zählung:** Die Nummern beginnen wieder bei 1.0. Diese Fassung ist neuer als 2.0.0, 2.0.1 und 2.6.0 und enthält alles aus ihnen: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Maßnahmen, Berichte, Helm-Chart, macOS-App und Mitteilungen. Die früheren Einträge stehen im [Changelog](CHANGELOG.md).
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten. Von 2.0.1 oder älter aus lädt der erste Abruf die NVD-Daten der letzten 30 Tage einmal neu.
 
 - **Versionscheck:** Lagebild fragt zweimal täglich nach, ob es eine neuere Version gibt, und zeigt Verwaltern einen Hinweis. Welche Version läuft, steht jetzt unten auf jeder Seite. Abschalten lässt sich das mit `LAGEBILD_VERSIONSCHECK=0`.
 - **Update aus der macOS-App:** **Nach Updates suchen …** lädt die neue Fassung, prüft ihre Signatur, sichert die Datenbank und startet neu. Wer noch 2.6.0 nutzt, ersetzt die App einmal von Hand, siehe [Aktualisieren](README.md#aktualisieren).
-- **Flaggen** neben den Ländernamen in Listen, Diagrammen und Auswahlfeldern. Windows zeigt an ihrer Stelle den Ländercode.
-- **Widget-Katalog:** Eine Skizze zeigt bei jedem Widget, wie es seinen Inhalt darstellt. Ein Klick daneben schließt den Katalog.
 - **macOS-App:** „Daten sichern …“ konnte manchmal ohne Meldung hängen bleiben, ohne eine Datei anzulegen. Das ist behoben.
 - **Länderflaggen** vor den Ländernamen in Listen, Karten und Meldungen, in Auswahlfeldern dahinter. Windows zeigt in Chrome und Edge statt der Flagge den Ländercode, etwa „DE“.
 - **Katalog der Widgets:** Eine Skizze zeigt, wie jedes Widget aussieht, statt einer orangenen Fläche. Ein Klick neben das Fenster schließt ihn.
 
-## 2.6.0 (31.12.2026)
+## 2.6.0 (frühere Zählung, 31.12.2026)
 
 Enthält auch die Versionen 2.1.0 bis 2.5.0, die nicht einzeln erschienen sind: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Angreifergruppen, Maßnahmen und Berichte.
 
@@ -37,19 +39,19 @@ Nach einer Prüfung des ganzen Programms behoben:
 - **Oberfläche:** Ein Rechtsklick auf den Griff eines Widgets blockiert das Dashboard nicht mehr. Angefangene Eingaben überstehen eine Aktualisierung. Der Vergleich zur Vorwoche zählt nur volle Tage.
 - **Sicherheit:** Unter dem öffentlichen Namen nimmt der Server Änderungen nur über https an. Mitglieder sehen auch im PDF keine Fehlertexte von Tenable. Verschleiert geschriebene Rechnernamen gelten nicht mehr als eigenes Netz. Der Webserver begrenzt Verbindungen und Wartezeit.
 
-## 2.5.0 (mit 2.6.0 erschienen)
+## 2.5.0 (frühere Zählung, mit 2.6.0 erschienen)
 
 - **Maßnahmen** aus Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf. Ein akzeptiertes Risiko braucht eine Begründung.
 - **Sechs persönliche Briefings** aus den eigenen Daten, nach festen Regeln und ohne KI. Zusammenfassen darf sie nur ein Modell im eigenen Netz.
 - **Berichtsvorlagen** für Geschäftsführung, CISO, IT-Leitung, Informationssicherheit, DORA, NIS2, ISO 27001 und die eigene Branche, als PDF und JSON, dazu Tabellen für Excel.
 
-## 2.4.0 (mit 2.6.0 erschienen)
+## 2.4.0 (frühere Zählung, mit 2.6.0 erschienen)
 
 - **Angreifergruppen:** Profil je Gruppe mit Aktivität, Branchen, Ländern, Belegstatus und eigener Relevanz. Gruppen lassen sich beobachten.
 - **Verlauf:** eigene und weltweite Stufe je Tag, Dauer offener Risiken, Vergleich zweier Stichtage. „Behoben“ steht nur dort, wo die Daten es belegen.
 - **Abhängigkeiten:** wie stark ihr an einem Lieferanten hängt, Konzerne mit mehreren Lieferanten und auslaufende Verträge.
 
-## 2.3.0 (mit 2.6.0 erschienen)
+## 2.3.0 (frühere Zählung, mit 2.6.0 erschienen)
 
 - **Persönliche Relevanz** von 0 bis 100 an jeder Schwachstelle, Meldung und jedem Vorfall, mit Begründung, Filter und Sortierung. CVSS und EPSS bleiben getrennt sichtbar.
 - **Wichtige Namen und Firmen:** frei eintragen, was euch besonders betrifft. Treffer steigen nach oben und tragen den Namen als Markierung.
@@ -57,23 +59,23 @@ Nach einer Prüfung des ganzen Programms behoben:
 - **Branchenradar** für 7 bis 365 Tage, soweit Daten vorliegen.
 - **Hinweise** nach eigenen Regeln mit UND und ODER, Ruhezeit und Eskalation, auf Wunsch per Browser, E-Mail, Teams oder Webhook.
 
-## 2.2.0 (mit 2.6.0 erschienen)
+## 2.2.0 (frühere Zählung, mit 2.6.0 erschienen)
 
 - **Risikoprofil** mit Gewichten für Branchen, Länder, Angriffsarten und eigene Technik, dazu zehn Vorlagen, die sich vor dem Übernehmen ansehen lassen.
 - **Eigene Bedrohungsstufe** neben der weltweiten, mit offengelegter Berechnung, Veränderung und Datenlücken.
 
-## 2.1.0 (mit 2.6.0 erschienen)
+## 2.1.0 (frühere Zählung, mit 2.6.0 erschienen)
 
 - **Eigene Dashboards:** Widgets verschieben, vergrößern und einstellen, mit Maus, Finger oder Tastatur. Die bisherige Startseite ist die Standardvorlage.
 - **Neun Vorlagen** von Executive bis Wallboard, Export und Import, Vollbild mit automatischem Wechsel.
 
-## 2.0.1 (30.12.2026)
+## 2.0.1 (frühere Zählung, 30.12.2026)
 
 - **Wichtige Meldungen auf der Startseite:** die zehn neuesten Vorfälle mit hoher Wichtigkeit, bewertet nach betroffenem Bereich (etwa Krankenhäuser, Verkehr, Wirtschaft), Folge, Zahl der Betroffenen, Nähe und Belegen.
 - **Lesbare Texte auf jeder Bildschirmgröße:** Wörter in Dialogen, Tabellen und Karten reißen nicht mehr auseinander, auf dem Handy ragt nichts mehr über den Rand.
 - Python 3.15 im Container.
 
-## 2.0.0 (30.12.2026)
+## 2.0.0 (frühere Zählung, 30.12.2026)
 
 Die erste veröffentlichte Version. Lagebild sammelt alle 15 Minuten Schwachstellen, Warnungen, Ransomware-Vorfälle und Presseberichte aus 27 öffentlichen Quellen, gleicht sie mit den eigenen Produkten und Lieferanten ab und zeigt, was heute zu tun ist.
 

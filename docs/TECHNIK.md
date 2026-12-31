@@ -12,7 +12,9 @@ Beim Start ergänzt Lagebild fehlende Tabellen und Spalten selbst. Bestehende Ta
 | 2.4 | `actors`, `risk_log` |
 | 2.5 | `tasks`, `task_log` |
 
-Zurück auf 2.0.1 geht es mit derselben Datenbank: Die ältere Fassung ignoriert die neuen Tabellen und Spalten.
+Die Nummern stammen aus der früheren Zählung, alle Schritte sind in 1.0.5 enthalten. Eine ältere Fassung kann dieselbe Datenbank weiter öffnen, sie ignoriert die neuen Tabellen und Spalten.
+
+**Versionsnummern dürfen nur steigen.** App und Server bieten nur Neueres an, und der Release-Ablauf hält die höchste Nummer für die neueste.
 
 **Wachstum:** Tageswerte, Archiv und beendete Risiken löscht Lagebild nach der eingestellten Aufbewahrung (Vorgabe 13 Monate, unter **Risikoprofil**). Hinweise bleiben 90 Tage, vom Risikoprofil die letzten 50 Fassungen. Maßnahmen bleiben, bis ein Verwalter sie löscht.
 

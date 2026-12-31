@@ -1,4 +1,4 @@
-"""Tests für Version 2.0: Parser, Watchlist, Vergleichsstand, Bedrohungsstufe, Bündelung, Webserver und PDF."""
+"""Tests für Parser, Watchlist, Vergleichsstand, Bedrohungsstufe, Bündelung, Webserver und PDF."""
 import base64
 import datetime as dt
 import gzip

@@ -87,7 +87,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
-| Bestimmte Version | `LAGEBILD_VERSION=2.6.0 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=1.0.5 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -174,7 +174,7 @@ Alle Einstellungen stehen mit Erklärung in [values.yaml](charts/darkpulse/value
 - **Mitteilungen** unter **DarkPulse → Mitteilungen einrichten …** einschalten, siehe [Mitteilungen](#mitteilungen).
 - **Sichern:** **Ablage → Daten sichern …** schreibt eine geprüfte, verschlüsselte Kopie. Den Schlüssel einmal getrennt davon sichern, **Ablage → Schlüssel im Finder zeigen** führt hin.
 - **Ablage:** Daten in `~/Library/Application Support/DarkPulse`, Schlüssel in `~/.lagebild/datenbank.key`, Protokoll in `~/Library/Logs/DarkPulse`. Wer die App löscht, behält alle drei.
-- **Neue Version:** Die App meldet sich und aktualisiert sich auf Wunsch selbst, siehe [Aktualisieren](#aktualisieren). Sie nimmt nur Fassungen an, die mit dem Schlüssel des Projekts signiert sind. Die letzten drei Sicherungen vor einem Update liegen im Datenordner unter `Sicherungen`. **Von 2.6.0 aus einmal von Hand:** App beenden und durch die neue aus dem DMG ersetzen, denn dort fehlte diese Funktion noch.
+- **Neue Version:** Die App meldet sich und aktualisiert sich auf Wunsch selbst, siehe [Aktualisieren](#aktualisieren). Sie nimmt nur Fassungen an, die mit dem Schlüssel des Projekts signiert sind. Die letzten drei Sicherungen vor einem Update liegen im Datenordner unter `Sicherungen`. **Von 2.6.0 (frühere Zählung) aus einmal von Hand:** App beenden und durch die neue aus dem DMG ersetzen, denn dort fehlte diese Funktion noch.
 - **Umzug von Docker oder Start.command:** App beenden, die Sicherung als `aktuell.sqlite` in den Datenordner legen, dort `aktuell.sqlite-wal` und `aktuell.sqlite-shm` löschen, falls vorhanden, und den zugehörigen Schlüssel an seinen Platz legen.
 - **Admin-Passwort vergessen:** App beenden und im Terminal ausführen:
 
@@ -514,7 +514,7 @@ python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes --only
 
 Die macOS-App baut `macos/bauen.sh` auf einem Mac mit den Command Line Tools, `macos/pruefen.sh dist/DarkPulse-….dmg` prüft das Ergebnis.
 
-Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 2.7.0 (Datum)` ergänzen, in `VERSION` und `charts/darkpulse/Chart.yaml` die Version anpassen, mergen, dann das Tag `v2.7.0` auf `main` setzen und hochladen. Abschnitte mit „(mit 2.7.0 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
+Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das JavaScript, den Start des Containers, das Helm-Chart in einem Cluster und die macOS-App auf Apple-Chip und Intel. Ein Release entsteht so: in [CHANGELOG.md](CHANGELOG.md) einen Abschnitt `## 1.0.6 (Datum)` ergänzen, in `VERSION` und `charts/darkpulse/Chart.yaml` die Version anpassen, mergen, dann das Tag `v1.0.6` auf `main` setzen und hochladen. Abschnitte mit „(mit 1.0.6 erschienen)“ kommen mit in den Release-Text. GitHub prüft alles noch einmal, baut das Image für amd64 und arm64, das Helm-Chart und die macOS-App und veröffentlicht das Release. Das Secret `UPDATE_SIGNING_KEY` signiert die App für Updates. Geht es verloren, braucht die App einen neuen Schlüssel, und alle müssen einmal von Hand aktualisieren. Damit Apple die App beglaubigt, braucht das Repository die Secrets, die oben in [release.yml](.github/workflows/release.yml) stehen.
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 

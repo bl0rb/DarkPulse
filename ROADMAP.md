@@ -1,5 +1,7 @@
 # Lagebild – Roadmap
 
+> Die Nummern 2.0 bis 2.6 stammen aus der früheren Zählung. Seit dem 31.12.2026 beginnt sie wieder bei 1.0, die erste Fassung danach ist 1.0.5.
+
 ## Personalisierte Threat Intelligence (2.1 bis 2.6)
 
 **Ziel** ist eine Antwort auf die Frage: Welche aktuellen Cyberbedrohungen betreffen uns tatsächlich, und was sollten wir heute dagegen unternehmen?

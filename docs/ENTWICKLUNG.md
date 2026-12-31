@@ -4,6 +4,8 @@ Arbeitsstand und Architekturentscheidungen für die Versionen 2.1 bis 2.6. Diese
 
 Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versionen, Reihenfolge und Inhalt bleiben gleich. 2.0.0 und 2.0.1 sind schon veröffentlicht, deshalb beginnt die Zählung bei 2.1.
 
+> Die Nummern 2.0 bis 2.6 stammen aus der früheren Zählung. Seit dem 31.12.2026 beginnt sie wieder bei 1.0, die erste Fassung danach ist 1.0.5.
+
 | Auftrag | Version | Inhalt | Stand |
 | --- | --- | --- | --- |
 | 3.0 | 2.1 | Widget-System, Raster, Dashboard-Verwaltung, Katalog, Vorlagen | fertig |
@@ -87,7 +89,7 @@ Die laufende Instanz und ihre Volumes bleiben unberührt. Commits, Pushes und De
 
 ## Nächste Schritte
 
-1. Version 2.7.0 veröffentlichen, mit ihr kommt das erste Update, das die App selbst einspielen kann, ab der Version danach
+1. Version 1.0.5 veröffentlichen, mit ihr kommt das erste Update, das die App selbst einspielen kann, ab der Version danach
 2. Vor dem Update Datenbank und Schlüssel sichern
 3. E-Mail und Teams mit dem Testknopf unter „Hinweise“ erproben
 4. Angriffstechniken je Gruppe (MITRE ATT&CK), falls gewünscht
