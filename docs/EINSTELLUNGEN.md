@@ -128,7 +128,8 @@ Unterfunktionen brauchen immer ihr Modul. Nicht ausschalten lassen sich das letz
 
 | Angabe | Ort | Gilt |
 | --- | --- | --- |
-| Funktionen, Profil, eigene Profile, Navigation, Maßnahmen-Ansicht, Design, Akzent, Dichte, App-Icon | Datenbank, Tabelle `preferences`, je Konto | auf allen Geräten |
+| Funktionen, Profil, eigene Profile, Navigation, Maßnahmen-Ansicht, Design, Akzent, Dichte | Datenbank, Tabelle `preferences`, je Konto | auf allen Geräten |
+| Name, Begrüßung, Logo und Farben des Servers, Prompts der KI | Datenbank, Tabelle `settings` | für alle, nur Verwalter |
 | Sprache, Leiste auf- oder zugeklappt, Mitteilungen auf diesem Gerät, gelesene Meldungen | Browser oder macOS-App | auf diesem Gerät |
 
 Im Einzelplatzbetrieb gehören die Einstellungen dem Admin-Konto. Meldet sich im selben Browser jemand anderes an, löscht die Seite vorher alles Persönliche der vorigen Person aus dem Browser. Die Sprache bleibt, weil sie auch für die Anmeldeseite gilt. Wird jemand entfernt, verschwinden auch die Einstellungen.
@@ -155,6 +156,15 @@ Wer kein Profil nutzt, bekommt ihre Vorgabe. Gespeichert werden nur Abweichungen
 
 ## Designs
 
-**Graphite** ist die Vorgabe, dazu kommen Slate, Sage, Carbon und Paper (hell). **System** folgt dem Gerät. Unter **Weitere Designs** stehen Strix, Flux, Eclipse, Signal, Prism und Klassisch. Farbschema und App-Icon lassen sich getrennt wählen.
+**Graphite** ist die Vorgabe, dazu kommen Slate, Sage, Carbon und Paper (hell). **System** folgt dem Gerät. Unter **Weitere Designs** stehen Strix, Flux, Eclipse, Signal, Prism und Klassisch. Es gibt ein Icon. Der Server färbt es passend zum Design, im Kopf, im Browser-Tab, auf der Anmeldeseite und im Dock.
 
-Alle Farben, Abstände und Radien sind Variablen in `style.css`, ein neues Design ist dort ein Block `:root[data-theme=…]` und ein Eintrag in `THEMES` (`theme.js`), `THEMES` (`funktionen.py`) und `SWATCH` (`einstellungen.js`). `test_contrast` rechnet die Kontraste nach WCAG AA nach. Die Effekte der sechs älteren Designs stehen getrennt in `designs.css`.
+Alle Farben, Abstände und Radien sind Variablen in `style.css`, ein neues Design ist dort ein Block `:root[data-theme=…]` und ein Eintrag in `THEMES` (`theme.js`), `THEMES` (`funktionen.py`), `ICON` (`marke.py`) und `SWATCH` (`einstellungen.js`). `test_contrast` rechnet die Kontraste nach WCAG AA nach. Die Effekte der sechs älteren Designs stehen getrennt in `designs.css`.
+
+## Personalisierung des Servers
+
+Unter **Einstellungen → Personalisierung** legen Verwalter fest, wie der Server für alle aussieht. In der macOS-App gibt es das nicht.
+
+- **Name** (bis 40 Zeichen) ersetzt „DarkPulse“ im Kopf, im Browser-Tab, auf der Anmeldeseite und in Mitteilungen. PDF-Berichte behalten ihren Titel.
+- **Text** (bis 200 Zeichen) steht auf der Anmeldeseite.
+- **Logo** als PNG, JPEG, WebP oder SVG bis 300 KB ersetzt das Icon. Name, Text, Logo und Farben sind ohne Anmeldung sichtbar, denn sie stehen auf der Anmeldeseite.
+- **Farben:** Hintergrund, Flächen, Text und Akzent. Alle übrigen berechnet `marke.py` und hält dabei die Kontraste nach WCAG AA ein. Eine unlesbare Auswahl lehnt der Server ab. Die Farben gelten auf der Anmeldeseite und als Vorgabe für alle, die kein Design gewählt haben, als „Firmenfarben“ unter **Erscheinungsbild**.

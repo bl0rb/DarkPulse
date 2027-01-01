@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>DarkPulse</title>
+  <rect x="1" y="1" width="126" height="126" rx="28" fill="#1b1f23" stroke="#343a41" stroke-width="2"/>
+  <path d="M37 24H76C105 24 118 46 109 72C103 91 86 104 61 104H17L28 63H49L43 85H63C75 85 85 78 89 66C92 54 87 43 73 43H32Z" fill="#82a5d9"/>
+  <path d="M14 54H43L51 49 58 73 67 54H77" fill="none" stroke="#e4e7eb" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

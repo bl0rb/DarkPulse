@@ -55,7 +55,7 @@ function profileMenu(){
  const box=$('profileMenu');if(menuShut(box,$('profileOpen')))return
  const go=(part,icon,text)=>h('a',{href:'#einstellungen/'+part,role:'menuitem',onclick:()=>box.hidePopover()},shape(icon),T(text))
  fill(box,h('div',{cls:'menuHead'},h('b',null,raw(ME.name||ME.mail)),ME.mail&&ME.name?h('small',null,raw(ME.mail)):null,h('small',{text:ME.admin?'Verwalter':'Mitglied'})),h('hr'),
-  go('profil','person','Persönliches Profil'),go('aussehen','pinsel','Erscheinungsbild'),go('module','raster','Module und Funktionen'),go('allgemein','zahnrad','Einstellungen'),h('hr'),h('button',{type:'button',id:'logout',role:'menuitem',onclick:signOut},shape('hinaus'),T('Abmelden')))
+  go('profil','person','Persönliches Profil'),go('aussehen','pinsel','Erscheinungsbild'),go('module','raster','Module und Funktionen'),go('allgemein','zahnrad','Einstellungen'),ME.app?null:[h('hr'),h('button',{type:'button',id:'logout',role:'menuitem',onclick:signOut},shape('hinaus'),T('Abmelden'))])
  box.showPopover()
  const r=$('profileOpen').getBoundingClientRect();box.style.left=Math.max(8,r.right-box.offsetWidth)+'px';box.style.top=r.bottom+6+'px'
  box.querySelector('a')?.focus()

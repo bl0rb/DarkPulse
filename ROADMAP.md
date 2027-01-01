@@ -23,6 +23,13 @@ Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG
 - [x] **Module und Funktionen** je Person ein- und ausschaltbar, mit Arbeitsprofilen
 - [x] **Maßnahmen** als Liste oder Kanban-Board, mit Schnellerfassung, Detailansicht und Verknüpfung zur Quelle
 
+## Personalisierung (1.0.7)
+
+- [x] **Server** mit eigenem Namen, Begrüßung, Logo und eigenen Farben
+- [x] **KI-Prompts** in den Einstellungen bearbeitbar
+- [x] **macOS-App** ohne Anmeldung
+- [x] **Ein Icon**, das sich dem Design anpasst
+
 ### Mögliche nächste Schritte
 
 - **Angriffstechniken** je Gruppe aus MITRE ATT&CK. Dafür braucht es eine weitere Quelle und die Prüfung ihrer Bedingungen.

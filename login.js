@@ -1,6 +1,5 @@
 'use strict'
 translatePage()
-globalThis.webkit?.messageHandlers?.lagebild?.postMessage({signedIn:false,hell:shownTheme()==='paper',system:look.thema==='system'}) // Stand für die Menüleiste der macOS-App
 applyLook()
 // Ohne https verwirft der Browser die Anmeldung. Das soll niemand erst nach dem Eintippen erfahren.
 const unsafe=location.protocol==='http:'&&!['localhost','127.0.0.1'].includes(location.hostname)

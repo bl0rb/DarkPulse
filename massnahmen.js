@@ -151,7 +151,7 @@ async function personalDraw(){
   PB.data=b
   fill('pbPick',b.kinds.filter(([k])=>!PB_NEEDS[k]||isFeatureEnabled(PB_NEEDS[k])).map(([k,n])=>h('button',{type:'button',data:{key:k},'aria-pressed':String(k===PB.kind),onclick:()=>{PB.kind=k;localStorage.setItem('briefing',k);personalDraw()},text:n})))
   const ai=PB.kind==='morgen'&&isFeatureEnabled('ai.briefing')&&state.ai.texts.persoenlich
-  fill('pbBody',ai?h('div',{cls:'relevanceBox'},tag('KI-generiert','purple'),ai.text.split('\n').map(p=>h('p',null,raw(p))),note('Erzeugt '+stamp(ai.created)+' von einem Modell im eigenen Netz · kann Fehler enthalten')):null,briefingBody(b))
+  fill('pbBody',ai?h('div',{cls:'relevanceBox'},tag('KI-generiert','purple'),ai.text.split('\n').map(p=>h('p',null,raw(p))),note('Erzeugt '+stamp(ai.created)+' von einem Modell im eigenen Netz · kann Fehler enthalten'),state.me.admin?h('p',{cls:'caption'},promptLink('persoenlich')):null):null,briefingBody(b))
  }catch(e){if(token===PB.seq)fill('pbBody',h('p',{cls:'errorText',text:e.message}))}
 }
 async function reportForm(){

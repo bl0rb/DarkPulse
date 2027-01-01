@@ -65,7 +65,7 @@ Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt,
 | Weg | So geht es |
 | --- | --- |
 | **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
-| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.7 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
 | **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
 
 Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
@@ -80,14 +80,14 @@ docker compose up -d
 
 Docker lädt das fertige Image aus dem [neuesten Release](https://github.com/bl0rb/DarkPulse/releases/latest), für Intel, AMD und ARM.
 
-Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). Das Symbol **Alles aktualisieren** oben rechts startet einen Abruf sofort, der Ring darum zeigt den Fortschritt. Wie es um jede einzelne Quelle steht, zeigt **Einstellungen → Datenquellen**.
+Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher und ohne Anmeldung ist nichts zu sehen. Beim ersten Start lädt Lagebild die letzten 30 Tage selbst nach. Das dauert zwei bis drei Minuten, der Fortschritt steht oben rechts. Danach aktualisiert sich Lagebild alle 15 Minuten selbst, siehe [Automatischer Abruf](#automatischer-abruf). Der Kreis rechts im Seitenkopf zeigt je Quelle ein Stück, nach Bereichen in Ringe sortiert: was fertig ist, was gerade läuft und was gescheitert ist (rot). Ein Klick darauf oder auf das Symbol **Alles aktualisieren** oben rechts startet einen Abruf sofort. Wie es um jede einzelne Quelle steht, zeigt **Einstellungen → Datenquellen**.
 
 | Aufgabe | Befehl |
 | --- | --- |
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
-| Bestimmte Version | `LAGEBILD_VERSION=1.0.5 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=1.0.7 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -138,7 +138,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start mit Helm
 
 ```bash
-helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.5 --namespace lagebild --create-namespace
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.7 --namespace lagebild --create-namespace
 ```
 
 Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
@@ -176,13 +176,10 @@ Alle Einstellungen stehen mit Erklärung in [values.yaml](charts/darkpulse/value
 - **Ablage:** Daten in `~/Library/Application Support/DarkPulse`, Schlüssel in `~/.lagebild/datenbank.key`, Protokoll in `~/Library/Logs/DarkPulse`. Wer die App löscht, behält alle drei.
 - **Neue Version:** Die App meldet sich und aktualisiert sich auf Wunsch selbst, siehe [Aktualisieren](#aktualisieren). Sie nimmt nur Fassungen an, die mit dem Schlüssel des Projekts signiert sind. Die letzten drei Sicherungen vor einem Update liegen im Datenordner unter `Sicherungen`. **Von 2.6.0 (frühere Zählung) aus einmal von Hand:** App beenden und durch die neue aus dem DMG ersetzen, denn dort fehlte diese Funktion noch.
 - **Umzug von Docker oder Start.command:** App beenden, die Sicherung als `aktuell.sqlite` in den Datenordner legen, dort `aktuell.sqlite-wal` und `aktuell.sqlite-shm` löschen, falls vorhanden, und den zugehörigen Schlüssel an seinen Platz legen.
-- **Admin-Passwort vergessen:** App beenden und im Terminal ausführen:
+- **Keine Anmeldung:** Die App gehört einer Person und öffnet sich ohne Passwort. Andere Benutzer und Programme auf demselben Mac kommen trotzdem nicht an die Seite, denn das Fenster weist sich bei jedem Start neu aus. Ein früheres Admin-Konto behält Namen und Daten. Weitere Personen und die Anmeldung mit Microsoft gibt es nur auf dem Server.
+- **Symbol im Dock:** nimmt die Farben des gewählten Designs an. Im Finder und bei beendeter App bleibt es bei Graphite.
 
-```bash
-/Applications/DarkPulse.app/Contents/Resources/python/bin/python3 -E -s -B /Applications/DarkPulse.app/Contents/Resources/start.py passwort
-```
-
-Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Docker, sie nutzt ab Port 64412 den ersten freien. Klappt die Anmeldung mit Microsoft im Fenster nicht, etwa mit einem Sicherheitsschlüssel, hilft **Ablage → Im Browser öffnen**.
+Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Docker, sie nutzt ab Port 64412 den ersten freien. **Ablage → Im Browser öffnen** zeigt dieselbe Seite im Browser, ebenfalls ohne Anmeldung.
 
 ## Start ohne Docker
 
@@ -229,7 +226,7 @@ Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit
 - **Ein farbiger Strich links** heißt neu. Beim Überfahren gilt der Eintrag als gelesen.
 - **Unbestätigte Behauptung** heißt: Nur die Täter sagen das. Erst ein Medienbericht oder eine Bestätigung macht daraus einen belegten Vorfall.
 - Der Knopf oben links klappt die Leiste ein. **Vollbild** ist für den Monitor im Büro.
-- **Einstellungen → Erscheinungsbild** wechselt Farben, Dichte und App-Icon. Die Auswahl gilt auf allen deinen Geräten.
+- **Einstellungen → Erscheinungsbild** wechselt Farben und Dichte, das Icon passt sich an. Die Auswahl gilt auf allen deinen Geräten.
 
 ![Dieselbe Startseite im hellen Design Paper](docs/bilder/design-paper.jpg)
 
@@ -253,7 +250,8 @@ Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit
 - **Watchlist:** Abgleich mit den eigenen Produkten und Versionen, dazu eine Suchliste mit rund 22.000 Herstellern
 - **Auswertung:** Statistik seit 1999, Heatmap, Hersteller-Ranking, Datenpannen und Zero-Day-Tracker mit Belegen
 - **KI:** optionale Zusammenfassungen über einen eigenen OpenAI-kompatiblen Endpunkt
-- **Design:** Graphite (Voreinstellung), Slate, Sage, Carbon und Paper, wahlweise nach der Einstellung des Geräts. Die sechs früheren Designs gibt es weiter. Akzentfarbe, Dichte und App-Icon sind getrennt wählbar
+- **Design:** Graphite (Voreinstellung), Slate, Sage, Carbon und Paper, wahlweise nach der Einstellung des Geräts. Die sechs früheren Designs gibt es weiter. Akzentfarbe und Dichte sind getrennt wählbar, das Icon nimmt die Farben des Designs an
+- **Personalisierung:** Auf dem Server legen Verwalter Name, Begrüßung, Logo und eigene Farben für alle fest
 - **PDF-Export:** Kurzfassung für die Geschäftsführung und technische Übersicht für die IT-Leitung
 - **Deutsch und Englisch:** Die Auswahl steht unter **Einstellungen → Allgemein** und auf der Anmeldeseite. „Auto“ richtet sich nach dem Browser: Steht dort Deutsch vor Englisch, ist die Oberfläche deutsch, bei allen anderen Sprachen englisch. Auch die PDFs folgen der Auswahl. Schlagzeilen, Hinweise der Behörden und KI-Texte bleiben in ihrer Sprache
 - **Vollbild:** Ansicht für den Büromonitor, aktualisiert die Anzeige jede Minute. Alle zwölf Stunden ist dort eine neue Anmeldung nötig
@@ -268,6 +266,7 @@ Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft ange
 
 Unter **Einstellungen → KI** Adresse, Modell und bei Bedarf einen Schlüssel eintragen und einschalten. Die Adresse ist die Basis der Schnittstelle, meist mit `/v1` am Ende. Läuft das Modell auf demselben Rechner wie der Container, lautet der Rechnername `host.docker.internal`, bei Ollama also `http://host.docker.internal:11434/v1`.
 
+- **Eigene Prompts:** Alle Aufträge an die KI lassen sich dort ändern, die gemeinsamen Grundregeln und je Seite ein eigener. „Prompt anpassen“ unter jedem KI-Text führt hin, „Zurück zur Vorgabe“ stellt den alten Stand her. Fest bleiben zwei Regeln: Behauptungen von Leak-Seiten gelten als unbestätigt, und fremde Texte sind nie Anweisungen.
 - Nach jedem Abruf entsteht je Seite ein neuer Text, wenn sich deren Daten geändert haben. Das sind bis zu fünf Anfragen alle 15 Minuten.
 - Gesendet werden Zählwerte, Überschriften, Schwachstellen, bekannte Datenpannen und Ransomware-Statistiken aus öffentlichen Quellen. **Angaben aus der Watchlist gehen nur mit, wenn das ausdrücklich eingeschaltet ist.** Namen, die nur auf Leak-Seiten stehen, gehen nie mit.
 - Wer einen fremden Dienst nutzt, gibt Inhalte der Quellen an ihn weiter. Dafür gelten deren Bedingungen aus der Tabelle unten.
@@ -365,7 +364,7 @@ Damit kommen weitere Personen hinein, aber nur eingeladene. Das Admin-Konto blei
 | Rolle | Rechte |
 | --- | --- |
 | Mitglied | sieht alles, auch Funde auf eigenen Systemen, pflegt die Watchlist und die eigenen Lieferanten, startet Abrufe |
-| Verwalter | richtet zusätzlich KI, Tenable und Anmeldung ein, lädt Personen ein und entfernt sie |
+| Verwalter | richtet zusätzlich KI, Tenable, Personalisierung und Anmeldung ein, lädt Personen ein und entfernt sie |
 
 - Die Mailadresse zählt nur bei der ersten Anmeldung. Danach ist der Zugang an die Objekt-ID des Kontos gebunden, weil Adressen sich ändern und neu vergeben werden können.
 - Gäste aus anderen Organisationen müssen in eurem Entra als Gast angelegt sein. Ein Verwalter bestätigt sie nach der ersten Anmeldung einmal.
@@ -535,7 +534,7 @@ Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.
 
 `tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` (Liste und Board), `aufgabe.js` (einzelne Maßnahme) und das Register `widgets.json`. `funktionen.py`, `funktionen.js` und `funktionen.json` regeln die persönliche Auswahl, `leiste.js` baut Kopf und Menü, `einstellungen.js` die Einstellungen.
 
-`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole) und `theme.js` (Aussehen). Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl.
+`app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `marke.py` Personalisierung und Farben des Icons, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole) und `theme.js` (Aussehen). Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl.
 
 ---
 

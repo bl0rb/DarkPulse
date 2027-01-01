@@ -12,6 +12,7 @@ Beim Start ergänzt Lagebild fehlende Tabellen und Spalten selbst. Bestehende Ta
 | 2.4 | `actors`, `risk_log` |
 | 2.5 | `tasks`, `task_log` |
 | 1.0.5 | `preferences` für persönliche Einstellungen. In `tasks` kommen die Felder `person` und `empfehlung` im gespeicherten JSON dazu, die Tabelle bleibt gleich |
+| 1.0.7 | In `settings` kommen `marke` und `marke_logo` für die Personalisierung dazu, bei `ki` das Feld `prompts`. Die Tabellen bleiben gleich |
 
 **Persönliche Einstellungen:** Beim ersten Start mit dieser Tabelle bekommt jedes vorhandene Konto einen Eintrag ohne Arbeitsprofil und behält damit alles, was es kannte. Der Merker `preferences_since` in `meta` sorgt dafür, dass das nur einmal geschieht. Spätere Konten haben keinen Eintrag und beginnen mit dem Profil „Standard“. Die bisherige Wahl des Designs stand nur im Browser und wandert beim ersten Öffnen ins Konto.
 
@@ -78,13 +79,15 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 | --- | --- |
 | `macos/DarkPulse.swift` | Fenster (WebKit), Menüs, Symbol in der Menüleiste, Mitteilungen, Sichern und Herunterladen |
 | `macos/Update.swift`, `macos/signieren.swift` | Suche nach Updates, Prüfung und Austausch; Signatur im Release-Ablauf |
+| `macos/icon.swift` | erzeugt `DarkPulse.icns` aus `icons/darkpulse.svg` |
 | `macos/start.py` | legt Datenordner und Port fest und startet `app.py` |
 | `macos/bauen.sh` | baut App und DMG für Apple-Chips und Intel, mit den Programmdateien aus `.dockerignore` |
 | `macos/pruefen.sh` | prüft ein fertiges DMG: Signatur, Start, Antwort, Sicherung, Ende |
 
 - **Server und Fenster** sind zwei Prozesse. Der Server hängt an der Standardeingabe und endet mit der App, auch wenn sie abstürzt. Endet der Server von selbst, zeigt die App den Grund und bietet einen Neustart an.
 - **Python 3.15 und SQLCipher** kommen fertig aus dem Netz, beide mit fester Prüfsumme. `curl` ist das von macOS. Bei einer neuen Python-Version stehen Version, Stand und beide Prüfsummen oben in `bauen.sh`.
-- **Seite und App:** Die Seite meldet Stufen, offene Hinweise, Abruf und ob das Design hell ist über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an, nicht von einer Anmeldeseite. Fremde Links öffnet sie im Browser, nur die Anmeldung bei Microsoft bleibt im Fenster.
+- **Seite und App:** Die Seite meldet Stufen, offene Hinweise, Abruf und ob das Design hell ist über `tellApp` in `app.js`. Die App nimmt das nur von ihrer eigenen Adresse an. Fremde Links öffnet sie im Browser. Mit dem Namen des Designs holt sie sich beim Server das passend gefärbte Symbol für das Dock.
+- **Zugang ohne Anmeldung:** Die App erzeugt bei jedem Start des Servers einen Schlüssel und übergibt ihn in der Umgebung. Fenster und **Im Browser öffnen** rufen damit `/login/app` auf, mit Zeit, Zufallswert und HMAC. Jeder Beleg gilt eine Minute und einmal. Alle anderen Wege zur Anmeldung sind in der App gesperrt, ohne Zugang antwortet die Seite mit 401.
 - **Update:** Die App lädt DMG und Signatur (Ed25519) vom Release auf GitHub. Vertraut wird allein der Signatur, der öffentliche Schlüssel steht als `UpdateKey` in der `Info.plist`. Danach prüft sie Kennung, Version (nur neuere), verlangtes macOS, die Signatur des Pakets und ob das neue Python startet. Erst dann sichert sie die Datenbank, beendet den Server und ersetzt sich in einem Schritt. Scheitert etwas, bleibt die alte Fassung.
 - **Grenzen:** Proxy-Einstellungen des Systems übernimmt `curl` nicht.
 

@@ -25,8 +25,8 @@ async function tellBrowser(from){
  try{
   const rows=(await get('/hinweise')).rows.filter(r=>r.id>from&&!r.done)
   const open=()=>{location.hash='#hinweise'}
-  if(rows.length>3)notify('DarkPulse',T(plural(rows.length,'neuer Hinweis','neue Hinweise')),'lagebild',open)
-  else for(const r of rows)notify('DarkPulse · '+T(A_LEVEL[r.level][0]),alertTitle(r),'lagebild'+r.id,open)
+  if(rows.length>3)notify(APP_NAME,T(plural(rows.length,'neuer Hinweis','neue Hinweise')),'lagebild',open)
+  else for(const r of rows)notify(APP_NAME+' · '+T(A_LEVEL[r.level][0]),alertTitle(r),'lagebild'+r.id,open)
  }catch(e){console.error(e)}
 }
 // Neue „Wichtige Meldungen“ der Startseite, ohne eigene Regel. Bekannt ist ein Vorfall, sobald einer seiner Berichte schon einmal auf der Liste stand.
@@ -38,8 +38,8 @@ function tellNews(rows){
   for(const r of rows)for(const a of r.reports){known.delete(a.url);known.add(a.url)}
   localStorage.setItem('gemeldet',JSON.stringify([...known].slice(-300)))
   if(!found.length||!noteOn('hwNews'))return
-  if(found.length>3)notify('DarkPulse',T(plural(found.length,'neue wichtige Meldung','neue wichtige Meldungen')),'lagebild meldungen',()=>{location.hash='#uebersicht'})
-  else for(const r of found)notify('DarkPulse · '+T('Wichtige Meldung'),(EN?r.en:r.de).title,'lagebild '+r.reports[0].url,()=>showTop(r))
+  if(found.length>3)notify(APP_NAME,T(plural(found.length,'neue wichtige Meldung','neue wichtige Meldungen')),'lagebild meldungen',()=>{location.hash='#uebersicht'})
+  else for(const r of found)notify(APP_NAME+' · '+T('Wichtige Meldung'),(EN?r.en:r.de).title,'lagebild '+r.reports[0].url,()=>showTop(r))
  }catch(e){console.error(e)}
 }
 // Die übrigen Arten: Gemeldet wird, was seit dem letzten Mal dazugekommen ist. Der erste Stand nach dem Einschalten zählt als bekannt.
@@ -47,8 +47,8 @@ function tellItems(id,many,items){
  const key='gemeldet '+id,stored=localStorage.getItem(key),known=new Set(JSON.parse(stored||'[]')),found=stored===null?[]:items.filter(i=>!known.has(i.key))
  for(const i of items){known.delete(i.key);known.add(i.key)}
  localStorage.setItem(key,JSON.stringify([...known].slice(-600)))
- if(found.length>3)notify('DarkPulse',T(plural(found.length,...many)),'lagebild '+id,found[0].all)
- else for(const i of found)notify('DarkPulse · '+T(NOTE_TEXT[id][0]),i.title,'lagebild '+id+i.key,i.open)
+ if(found.length>3)notify(APP_NAME,T(plural(found.length,...many)),'lagebild '+id,found[0].all)
+ else for(const i of found)notify(APP_NAME+' · '+T(NOTE_TEXT[id][0]),i.title,'lagebild '+id+i.key,i.open)
 }
 const goTo=p=>()=>{location.hash='#'+p}
 const TOLD={
@@ -68,7 +68,7 @@ async function tellAll(d){
 async function switchNote(id,wanted){
  let on=wanted&&'Notification' in window&&await Notification.requestPermission()==='granted'
  // Browser auf Handys erlauben es und scheitern dann beim Anzeigen. Die erste Mitteilung zeigt gleich, ob es geht.
- if(on)try{notify('DarkPulse',T('Mitteilungen sind eingeschaltet.'),'lagebild probe',()=>{})}catch{on=false}
+ if(on)try{notify(APP_NAME,T('Mitteilungen sind eingeschaltet.'),'lagebild probe',()=>{})}catch{on=false}
  if(wanted&&!on)settingsSay(macApp?'macOS erlaubt DarkPulse keine Mitteilungen. Das lässt sich in den Systemeinstellungen unter „Mitteilungen“ ändern.':'Der Browser erlaubt keine Benachrichtigungen. Das lässt sich in seinen Einstellungen zu dieser Seite ändern.',true)
  localStorage.setItem(ON_DEVICE[id],on?'an':'')
  if(id in TOLD){localStorage.removeItem('gemeldet '+id);if(on&&state)tellAll(state)}
@@ -76,7 +76,7 @@ async function switchNote(id,wanted){
 }
 // Ohne Anmeldung kommt nichts mehr an. Das soll niemand erst am nächsten Tag merken.
 function tellExpired(){
- try{if(Object.keys(ON_DEVICE).some(noteOn))notify('DarkPulse',T('Die Anmeldung ist abgelaufen. Bis zur nächsten kommen keine Mitteilungen.'),'lagebild anmeldung',()=>{})}catch(e){console.error(e)}
+ try{if(Object.keys(ON_DEVICE).some(noteOn))notify(APP_NAME,T('Die Anmeldung ist abgelaufen. Bis zur nächsten kommen keine Mitteilungen.'),'lagebild anmeldung',()=>{})}catch(e){console.error(e)}
 }
 async function alertPage(){
  const token=++N.seq

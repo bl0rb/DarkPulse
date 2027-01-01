@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>DarkPulse</title>
-<link rel="icon" data-appicon type="image/svg+xml" href="/icons/graphite.svg">
+<link rel="icon" data-appicon type="image/svg+xml" href="/icons/darkpulse.svg">
 <script src="/englisch.js"></script>
 <script src="/sprache.js"></script>
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/designs.css">
+<link rel="stylesheet" href="/marke.css">
 <script type="application/json" id="start"></script>
 <script src="/symbole.js" defer></script>
 <script src="/raster.js" defer></script>
@@ -28,10 +29,10 @@
 </head>
 <body>
 <header id="top">
-<div class="brandBox"><button id="menuToggle" type="button" class="iconButton quiet" aria-controls="side" aria-expanded="true" aria-label="Menü ein- und ausklappen" title="Menü ein- und ausklappen"></button><a class="brand" href="#" aria-label="DarkPulse, zur Startseite"><img data-appicon src="/icons/graphite.svg" alt=""><span translate="no">DarkPulse</span></a><span id="headPage"></span></div>
+<div class="brandBox"><button id="menuToggle" type="button" class="iconButton quiet" aria-controls="side" aria-expanded="true" aria-label="Menü ein- und ausklappen" title="Menü ein- und ausklappen"></button><a class="brand" href="#" aria-label="DarkPulse, zur Startseite"><img data-appicon src="/icons/darkpulse.svg" alt=""><span translate="no">DarkPulse</span></a><span id="headPage"></span></div>
 <form id="qForm" role="search"><input type="search" id="qInput" maxlength="200" autocomplete="off" aria-label="Alles durchsuchen" aria-keyshortcuts="/" placeholder="Alles durchsuchen  ( / )"></form>
 <div class="headTools">
-<button id="refresh" type="button" class="iconButton" aria-label="Alles aktualisieren" title="Alles aktualisieren"><svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/><circle class="part" cx="18" cy="18" r="16" pathLength="100"/></svg><progress id="progress" class="sr" hidden aria-label="Fortschritt der Aktualisierung"></progress></button>
+<button id="refresh" type="button" class="iconButton" aria-label="Alles aktualisieren" title="Alles aktualisieren"></button>
 <a id="bell" class="iconButton" href="#hinweise" aria-label="Hinweise" title="Hinweise"><span id="alertCount" class="count" data-f="alerts.badge" hidden></span></a>
 <button id="kioskOpen" type="button" class="iconButton" aria-label="Vollbild" title="Vollbild"></button>
 <button id="profileOpen" type="button" class="iconButton" aria-haspopup="menu" aria-expanded="false" aria-label="Benutzerprofil" title="Benutzerprofil"><span class="avatar" id="avatar" aria-hidden="true"></span></button>
@@ -41,7 +42,7 @@
 <div class="shell">
 <aside id="side"><nav id="sideNav" aria-label="Hauptnavigation"></nav><div class="sideFoot" id="sideFoot"></div></aside><div id="sideVeil"></div>
 <main>
-<div class="pageHead"><div><h1 id="pageTitle" tabindex="-1">Übersicht</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div></div>
+<div class="pageHead"><div><h1 id="pageTitle" tabindex="-1">Übersicht</h1><div id="stamp"></div></div><div id="state" role="status">Daten werden geladen …</div><div id="rings"><button type="button" id="ringStart" title="Alles aktualisieren" aria-label="Alles aktualisieren"><svg viewBox="0 0 120 120" aria-hidden="true"></svg></button><progress id="progress" class="sr" hidden aria-label="Fortschritt der Aktualisierung"></progress></div></div>
 <p id="notice" role="alert"></p>
 <p id="update" role="status" hidden></p>
 
@@ -379,6 +380,12 @@
     <p id="aiStatus" role="status"></p>
     <p id="aiError" role="alert" class="errorText"></p>
   </article>
+  <article class="panel pad"><h2>Prompts</h2>
+    <p class="caption">So lauten die Aufträge an die KI. Passe sie an eure Sprache, Branche und Zielgruppe an. Die Daten hängt Lagebild selbst an. Nach dem Speichern entstehen betroffene Texte neu.</p>
+    <div id="aiPrompts"></div>
+    <p class="caption">Diese beiden Regeln gehen immer mit. Sie schützen davor, dass ein fremder Text aus dem Internet der KI Anweisungen gibt:</p>
+    <p class="caption fixedRules" id="aiAlways" translate="no"></p>
+  </article>
   <article class="panel pad prose"><h2>Was gesendet wird</h2>
     <p>An den Endpunkt gehen öffentliche Angaben aus Lagebild: Zählwerte, Überschriften von Berichten und Hinweisen, Titel ausgenutzter oder wahrscheinlich ausgenutzter Schwachstellen, Zero-Days, Hersteller-Ranglisten, bekannte Datenpannen mit Dienst und Zahl der Konten sowie Ransomware-Gruppen, Branchen und Länder. Namen von Organisationen, die nur auf Leak-Seiten stehen, sind nicht dabei. Ergebnisse aus Tenable und eure Lieferantenliste gehen nie mit.</p>
     <p>Eigene Produkte, Versionen und Treffer gehen nur mit, wenn du das oben erlaubst. Bei einem fremden Anbieter erfährt dieser dann, welche verwundbare Software ihr einsetzt.</p>
@@ -386,12 +393,37 @@
     <p>KI-Texte sind immer gekennzeichnet und können Fehler enthalten. Bedrohungsstufe, Briefing, Kennzahlen und PDF entstehen weiterhin nach festen Regeln ohne KI.</p>
     <p>Läuft Lagebild in Docker und das Modell auf demselben Rechner, lautet der Rechnername <code>host.docker.internal</code>, bei Ollama zum Beispiel <code>http://host.docker.internal:11434/v1</code>.</p></article>
 </div>
+<div id="part-marke" hidden>
+  <form id="mForm" class="panel pad">
+    <h2>Name und Text</h2>
+    <div class="aiForm">
+      <label>Name<input id="mTitel" maxlength="40" autocomplete="off"></label>
+      <label>Text auf der Anmeldeseite<input id="mText" maxlength="200" autocomplete="off" placeholder="Zum Beispiel: Sicherheitslage der Muster GmbH"></label>
+    </div>
+    <p class="caption">Der Name steht im Kopf, im Browser-Tab, auf der Anmeldeseite und in Mitteilungen. Bleibt das Feld leer, gilt der ursprüngliche Name.</p>
+    <h3>Logo</h3>
+    <div class="flex"><span class="logoBox"><img id="mShown" alt="Aktuelles Logo"></span><input type="file" id="mFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="Logo auswählen"><button type="button" id="mNoLogo">Logo entfernen</button></div>
+    <p class="caption">PNG, JPEG, WebP oder SVG, höchstens 300 KB. Es ersetzt das Icon im Kopf, im Browser-Tab und auf der Anmeldeseite.</p>
+    <h3>Farben</h3>
+    <label class="check"><input type="checkbox" id="mOwn"> Eigene Farben verwenden</label>
+    <div id="mColours">
+      <div class="colourRow">
+        <label>Hintergrund<input type="color" id="mSeite"></label><label>Flächen<input type="color" id="mFlaeche"></label><label>Text<input type="color" id="mSchrift"></label><label>Akzent<input type="color" id="mAkzent"></label>
+        <div id="mPreview"></div>
+      </div>
+      <p class="caption">Alle übrigen Farben entstehen daraus, gut lesbar abgestimmt. Die Farben gelten auf der Anmeldeseite und für alle, die kein eigenes Design gewählt haben. Farben für Risiken behalten ihre Bedeutung.</p>
+    </div>
+    <div class="flex"><button type="submit" class="primary">Speichern</button><button type="button" id="mReset">Alles zurücksetzen</button></div>
+    <p id="mError" role="alert" class="errorText"></p>
+  </form>
+</div>
 <div id="part-sicherheit" hidden>
   <article class="panel pad">
     <h2>Verschlüsselte Daten</h2>
     <p>Datenbank, Suchindex und alle Zugangsdaten liegen verschlüsselt auf der Platte. Der Schlüssel dazu liegt getrennt davon.</p>
     <p class="warning">Sichere den Schlüssel einmal an einem anderen Ort, zum Beispiel im Passwortmanager. Ohne ihn sind die Daten verloren, auch in einer Sicherung.</p>
-    <p class="caption">So bekommst du ihn: <code>docker compose cp lagebild:/schluessel/datenbank.key lagebild.key</code></p>
+    <p class="caption" data-mac>So bekommst du ihn: im Menü <b>Ablage → Schlüssel im Finder zeigen</b></p>
+    <p class="caption" data-server>So bekommst du ihn: <code>docker compose cp lagebild:/schluessel/datenbank.key lagebild.key</code></p>
   </article>
   <div id="peopleBox" hidden>
     <article class="panel pad">
@@ -409,7 +441,7 @@
     </article>
     <article class="panel pad"><h2>Personen</h2><p class="caption">Die Adresse zählt nur bei der ersten Anmeldung. Danach ist der Zugang fest an das Microsoft-Konto gebunden. Gäste aus anderen Organisationen bestätigst du nach ihrer ersten Anmeldung einmal. Eine Sitzung gilt zwölf Stunden.</p><div id="people"></div></article>
   </div>
-  <article class="panel pad">
+  <article class="panel pad" data-server>
     <h2>Anmeldung mit Microsoft Entra ID</h2>
     <p id="lStatus"></p>
     <details id="lSettings" open><summary>Einrichtung</summary>

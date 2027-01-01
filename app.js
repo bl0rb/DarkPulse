@@ -157,7 +157,7 @@ function tiles(id,list,first=99){
 
 // Mehrere Abfragen zugleich melden das nur einmal.
 let leaving=false
-function signedOut(){if(!leaving){leaving=true;tellExpired()}location.reload()}
+function signedOut(){if(!leaving){leaving=true;if(!ME.app)tellExpired()}location.reload()}
 // Ohne Verbindung meldet der Browser nur „Failed to fetch“. Der Typ des Fehlers bleibt, daran erkennen ihn andere Stellen.
 const reach=(path,options)=>fetch(path,options).catch(()=>{throw new TypeError('Keine Verbindung zum lokalen Server')})
 async function get(path,params){
@@ -328,7 +328,7 @@ function setLook(change){
 }
 // Diagramme messen ihre Schrift beim Zeichnen. Nach einer neuen Dichte entstehen sie noch einmal.
 const recolor=()=>{resized();if(page==='meldungen')drawTrend();if(page==='ransomware')drawRansom()}
-const tellTheme=()=>tellApp({hell:shownTheme()==='paper',system:look.thema==='system'})
+const tellTheme=()=>tellApp({hell:isLight(),system:look.thema==='system',design:shownTheme()})
 // Andere offene Fenster ziehen mit.
 addEventListener('storage',e=>{if(e.key==='aussehen'&&e.newValue){applyLook(parsed(e.newValue));still=look.bewegung==='aus'}})
 
@@ -359,7 +359,7 @@ function showPage(focus){
  for(const p of [...PAGE_IDS,'aus'])$('page-'+p).hidden=p!==page
  const title=page==='aus'?pageName(P_OFF):page==='meldungen'||page==='einstellungen'||page==='tenable'?pageName(page)||PAGES[page]:PAGES[page]
  $('pageTitle').words=title
- document.title=T(title)+' · DarkPulse'
+ document.title=T(title)+' · '+APP_NAME
  drawSide()
  if(page==='einstellungen')settingsPart(part,moved)
  if(page==='aus')offPage(P_OFF)
@@ -1662,7 +1662,7 @@ const loginSite=()=>isLocal?location.origin.replace('127.0.0.1','localhost'):'ht
 let lDirty=false
 function accessPage({me}){
  $('peopleBox').hidden=!me.microsoft
- $('pBox').hidden=!me.local
+ $('pBox').hidden=!me.local||!!ME.app
  $('pName').value=me.local?me.name:''
  $('lStatus').words=(me.microsoft?'Eingeschaltet.':'Ausgeschaltet. Nur das Admin-Konto kommt hinein.')+' Du bist angemeldet als '+[me.name,me.mail].filter(Boolean).join(', ')+'.'
  $('lRedirect').textContent=loginSite()+'/login/antwort'
@@ -1722,11 +1722,36 @@ function aiBoxes({ai,watch}){
   if(el.hidden)continue
   fill(el,h('div',{cls:'flex'},headline('KI-Zusammenfassung','funke'),tag('KI-generiert','purple')),
    t?t.text.split('\n').map(p=>h('p',{text:p})):h('p',{text:ai.running?'Der Text wird gerade erzeugt …':'Noch kein Text vorhanden.'}),
-   t?h('p',{cls:'caption',text:'Zeitraum: '+AI_SCOPE[part]+' · erzeugt '+stamp(t.created)+' mit '+t.model+' · kann Fehler enthalten'}):null,
+   t?h('p',{cls:'caption',text:'Zeitraum: '+AI_SCOPE[part]+' · erzeugt '+stamp(t.created)+' mit '+t.model+' · kann Fehler enthalten'},state?.me.admin?[' · ',promptLink(part)]:null):null,
    error?h('p',{cls:'caption'},'Letzter Versuch gescheitert: '+error+'. ',state?.me.admin?h('a',{href:'#einstellungen/ki',text:'KI-Einstellungen'}):null):null)
  }
 }
-let aiDirty=false
+let aiDirty=false,promptWanted='',promptSeq=0
+// Vom KI-Text direkt zu seinem Prompt in den Einstellungen
+const promptLink=part=>h('a',{href:'#einstellungen/ki',onclick:()=>{promptWanted=part},text:'Prompt anpassen'})
+const PROMPTS={regeln:['Grundregeln','Stil, Länge und Sprache. Sie gehen bei jeder Anfrage voran.'],uebersicht:['Übersicht','Zusammenfassung für die Leitung, auch im Dashboard.'],meldungen:['Meldungen','Zusammenfassung über der Liste der Meldungen.'],ransomware:['Ransomware','Zusammenfassung auf der Seite Ransomware.'],
+ auswertung:['Auswertung','Zusammenfassung auf der Seite Auswertung.'],watchlist:['Watchlist','Nur wenn Angaben aus der Watchlist mitgesendet werden.'],persoenlich:['Persönliches Morgenbriefing','Nur mit einem Modell im eigenen Netz.']}
+function promptForm({part,text,own},most){
+ const [name,where]=PROMPTS[part],box=h('textarea',{id:'prompt-'+part,rows:part==='regeln'?8:4,maxlength:most,translate:'no',oninput:()=>{form.dataset.neu='1'}}),say=h('p',{role:'status',cls:'caption'}),bad=h('p',{role:'alert',cls:'errorText'})
+ box.value=text
+ const send=async value=>{
+  say.textContent=bad.textContent=''
+  try{const d=await post('/ki/prompts/speichern',{teil:part,text:value}),now=d.prompts.find(p=>p.part===part);box.value=now.text;delete form.dataset.neu;mark(now.own);say.words='Gespeichert. Der Text entsteht beim nächsten Durchlauf neu.';await refreshOverview();watchJob()}catch(e){bad.words=e.message}
+ }
+ const state=h('span',{cls:'tag'}),back=h('button',{type:'button',onclick:()=>sure('Zurück zur Vorgabe?','Dein eigener Text für „'+T(name)+'“ geht dabei verloren.','Zurücksetzen',()=>send('')),text:'Zurück zur Vorgabe'})
+ const mark=on=>{state.words=on?'Angepasst':'Vorgabe';state.className='tag'+(on?'':' plain');back.hidden=!on}
+ const form=h('form',{cls:'promptForm',onsubmit:e=>{e.preventDefault();send(box.value)}},h('label',{for:'prompt-'+part},h('b',{text:name}),' ',state),h('p',{cls:'caption',text:where}),box,h('div',{cls:'flex'},h('button',{type:'submit',text:'Speichern'}),back),say,bad)
+ mark(own)
+ return form
+}
+async function promptPage(){
+ const token=++promptSeq,box=$('aiPrompts')
+ // Angefangene Änderungen bleiben stehen, auch wenn die Übersicht inzwischen neu geladen wird.
+ if(!box.childElementCount){
+  try{const d=await get('/ki/prompts');if(token!==promptSeq)return;box.replaceChildren(...d.prompts.map(p=>promptForm(p,d.most)));$('aiAlways').textContent=d.always}catch(e){if(token===promptSeq)$('aiError').words=e.message;return}
+ }
+ if(promptWanted){const field=$('prompt-'+promptWanted);promptWanted='';field?.scrollIntoView({block:'center'});field?.focus({preventScroll:true})}
+}
 function aiPage({ai}){
  if(!aiDirty){$('aiUrl').value=ai.url;$('aiModel').value=ai.model;$('aiEnabled').checked=ai.enabled;$('aiWatch').checked=ai.watch;$('aiPersonal').checked=ai.personal;$('aiKey').value=''}
  $('aiKey').placeholder=T(ai.key?'Gespeichert (leer = behalten)':'Bei lokalen Modellen oft unnötig')
@@ -1811,14 +1836,60 @@ setInterval(tick,5000)
 const STAGES=[['Schwachstellen',BLUE,['CISA','modified','CVE List','Microsoft','FIRST EPSS']],['Warnungen',AMBER,['GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England']],
  ['Vorfälle',VIOLET,['ransomware.live','RansomLook','Have I Been Pwned']],['Berichte',CYAN,[]],['',GREEN,['TED','Tenable','Auswertung']]]
 const stageOf=name=>STAGES.find(s=>s[2].includes(name))||STAGES[3]
-// Der Ring um „Aktualisieren“ füllt sich mit jeder fertigen Quelle.
-function ringShow(d,busy){
- const run=d.plan||[],done=Math.max(0,run.indexOf(d.job)),share=busy&&run.length?100*done/run.length:0,button=$('refresh'),failed=!busy&&Object.keys(d.errors).length>0
- button.classList.toggle('busy',busy);button.classList.toggle('failed',failed)
- button.querySelector('.part')?.setAttribute('style','stroke-dashoffset:'+(100-share))
- const text=busy?'Aktualisiere, Schritt '+Math.min(done+1,run.length||1)+' von '+(run.length||1):failed?'Alles aktualisieren, zuletzt mit Fehlern':'Alles aktualisieren'
+let ringPlan='',ringEnd=0
+function arc(r,from,to){
+ const at=a=>(60+r*Math.sin(a)).toFixed(2)+' '+(60-r*Math.cos(a)).toFixed(2),middle=(from+to)/2
+ // Zwei Hälften, weil ein Bogen allein keinen ganzen Kreis zeichnen kann.
+ return `M${at(from)}A${r} ${r} 0 0 1 ${at(middle)}A${r} ${r} 0 0 1 ${at(to)}`
+}
+function drawRings(plan){
+ const stages=STAGES.map(s=>[s[1],plan.filter(name=>stageOf(name)===s)]).filter(s=>s[1].length)
+ // Wenige Ringe werden breiter, damit der Kreis immer gleich groß bleibt.
+ const pitch=Math.min(12,34/stages.length),width=pitch*.62
+ $('rings').querySelector('svg').replaceChildren(
+  ...stages.map(([color,names],i)=>{
+   const r=57-width/2-i*pitch,part=2*Math.PI/names.length,gap=names.length>1?(width+2.2)/r:0
+   return svg('g',{cls:'ring',style:`--tone:${color};--i:${i}`,'stroke-width':width.toFixed(2)},names.map((name,n)=>{
+    const d=arc(r,n*part+gap/2,(n+1)*part-gap/2)
+    return svg('g',{cls:'part',data:{name}},['base','full','light'].map(cls=>svg('path',{cls,d,pathLength:100})))
+   }))
+  }),
+  svg('text',{cls:'count',x:60,y:61}),svg('text',{cls:'of',x:60,y:73}),svg('path',{cls:'check',d:'M49 60.500l8 8 15-17',pathLength:100}),svg('path',{cls:'alert',d:'M60 49v13M60 70v.01'}),
+  svg('path',{cls:'again',d:'M71.500 56.500a12 12 0 1 0-.600 8.500M72.500 47v9.500H63'}))
+}
+// Beim Abruf zeigt der Kreis, was in diesem Lauf ansteht. Sonst steht er für alle Quellen und startet auf Klick einen Abruf.
+function rings(d,busy){
+ const box=$('rings'),run=d.plan||[],at=run.indexOf(d.job),over=!busy&&box.classList.contains('busy')&&run.length>0
+ if(!busy&&!over&&ringEnd)return
+ clearTimeout(ringEnd);ringEnd=0
+ $('progress').hidden=!busy;$('ringStart').setAttribute('aria-disabled',busy)
+ if(busy&&!run.length){box.className='busy';return}
+ const plan=busy||over?run:[...d.sources,...(state?.tenable?.active?['Tenable']:[]),'Auswertung'],done=busy?Math.max(0,at):plan.length
+ const key=plan.join('|')
+ if(ringPlan!==key){ringPlan=key;drawRings(plan)}
+ // Nach einem Neustart kennt nur die Übersicht die Fehler des letzten Abrufs.
+ const failed=plan.filter((name,i)=>i<done&&(d.errors[name]||!busy&&!over&&state?.fetches.find(f=>f.source===name)?.error))
+ box.className=busy?'busy':over?'over'+(failed.length||d.errors.Datenbank?' failed':''):''
+ let late=0
+ for(const part of box.querySelectorAll('.part')){
+  const i=plan.indexOf(part.dataset.name),before=part.classList.contains('done')
+  part.setAttribute('class','part'+(i<done?' done':busy&&i===at?' run':'')+(failed.includes(part.dataset.name)?' bad':''))
+  // Was zwischen zwei Abfragen zusammen fertig wurde, füllt sich nacheinander.
+  if(i<done&&!before)part.style.setProperty('--late',late++*140+'ms')
+ }
+ for(const ring of box.querySelectorAll('.ring'))ring.classList.toggle('now',!!ring.querySelector('.run'))
+ box.querySelector('.count').textContent=num(done);box.querySelector('.of').textContent='/ '+num(plan.length)
+ $('progress').max=plan.length;$('progress').value=done
+ $('progress').setAttribute('aria-valuetext',T('Schritt '+Math.min(done+1,plan.length)+' von '+plan.length))
+ // Der Haken bleibt kurz stehen, dann ist der Kreis wieder bereit.
+ if(over)ringEnd=setTimeout(()=>{ringEnd=0;rings(d,false)},4200)
+}
+// Der Knopf oben nennt beim Darüberfahren denselben Stand wie der Kreis.
+function refreshShow(d,busy){
+ const run=d.plan||[],step=Math.max(0,run.indexOf(d.job))+1,button=$('refresh'),failed=!busy&&Object.keys(d.errors).length>0
+ button.classList.toggle('failed',failed);button.disabled=busy
+ const text=busy?'Aktualisiere, Schritt '+step+' von '+(run.length||1):failed?'Alles aktualisieren, zuletzt mit Fehlern':'Alles aktualisieren'
  for(const name of ['title','aria-label'])button.setAttribute(name,T(text))
- $('progress').hidden=!busy;$('progress').max=run.length||1;$('progress').value=done
 }
 function progress(d){
  const errors=Object.keys(d.errors).length,notes=Object.keys(d.notes||{}).length,busy=!!d.job
@@ -1827,8 +1898,7 @@ function progress(d){
  $('state').words=busy?(stage?stage+' · ':'')+nameOf(d.job)+(d.detail?' · '+d.detail:''):
   d.finished?(errors?'Teilweise aktualisiert, '+plural(errors,'Fehler','Fehler'):'Alle '+d.sources.length+' Quellen geprüft')+(notes?' · '+plural(notes,'Hinweis','Hinweise')+' bei den Datenquellen':'')+' · '+new Date(d.finished).toLocaleTimeString('de-DE'):'Noch kein Abruf seit dem Start'
  if(!busy&&d.next)$('state').textContent+=T(' · nächster Abruf ')+new Date(d.next).toLocaleTimeString(LOCALE,{hour:'2-digit',minute:'2-digit'})
- ringShow(d,busy);alertBadge(d.alerts);tellApp({busy,state:$('state').textContent})
- $('refresh').disabled=busy
+ rings(d,busy);refreshShow(d,busy);alertBadge(d.alerts);tellApp({busy,state:$('state').textContent})
  const outdated=!busy&&(!d.feeds.modified||d.feeds.modified.slice(0,10)<d.end)
  $('notice').words=Object.entries(d.errors).map(([k,v])=>nameOf(k)+' nicht aktualisiert: '+v).join(' · ')+(outdated?' Die CVE-Daten sind nicht von heute. Bitte aktualisieren.':'')
  // Am Zeitstempel erkennt die Seite auch Abrufe, die zwischen zwei Statusabfragen begonnen und geendet haben.
@@ -1848,10 +1918,10 @@ async function watchJob(){
   if(progress(await get('/data',{filter:'kev',days:7}))||!state||stale){await refreshOverview();if(page==='meldungen')load();if(page==='ransomware')loadRansom();if(page==='tenable')loadSystems()}
  }catch(e){fail(e);poll=setTimeout(watchJob,5000)}
 }
-$('refresh').onclick=async()=>{
+$('refresh').onclick=$('ringStart').onclick=async()=>{
  if($('refresh').disabled)return
- $('refresh').disabled=true;$('refresh').classList.add('busy');$('state').words='Aktualisierung wird gestartet …'
- try{await post('/sync');watchJob()}catch(e){$('refresh').disabled=false;$('refresh').classList.remove('busy');$('notice').words='Aktualisierung fehlgeschlagen. '+e.message}
+ $('refresh').disabled=true;$('rings').className='busy';$('state').words='Aktualisierung wird gestartet …'
+ try{await post('/sync');watchJob()}catch(e){$('refresh').disabled=false;$('rings').className='';$('notice').words='Aktualisierung fehlgeschlagen. '+e.message}
 }
 let resizing,mainWidth=0
 const refit=()=>{clearTimeout(resizing);resizing=setTimeout(()=>{if(!$('kiosk').hidden&&state)kioskPage(state);resized();if(page==='meldungen')drawTrend();if(page==='ransomware')drawRansom();if(page==='radar'&&RR.data)radarPage();if(page==='auswertung')drawHistory()},100)}

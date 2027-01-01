@@ -1,4 +1,5 @@
 """Tests für die macOS-App und die Auslieferung: Start des Servers durch die App, Mitteilungen, Stand in der Menüleiste, Vollständigkeit der Programmdateien."""
+import hmac
 import json
 import os
 import re
@@ -61,6 +62,22 @@ class StartTest(unittest.TestCase):
         self.assertNotEqual(self.address(self.start()), address)
         process.stdin.close()  # Das geschieht auch, wenn die App abstürzt.
         self.assertEqual(process.wait(15), 0)
+
+    def test_app_opens_without_a_sign_in(self):
+        """Das Fenster der App kommt mit seinem Beleg hinein. Wer ihn nicht hat, sieht auch auf demselben Rechner nichts."""
+        key = 'k' * 64
+        address = self.address(self.start(LAGEBILD_APP_SCHLUESSEL=key))
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+        with self.assertRaises(urllib.error.HTTPError) as closed:
+            opener.open(address + '/', timeout=10)
+        self.assertEqual(closed.exception.code, 401)
+        page = closed.exception.read()
+        self.assertTrue(b'Im Browser' in page and b'<form' not in page and b'app.js' not in page)
+        closed.exception.close()
+        moment, salt = str(int(time.time())), 'zufall-1'
+        proof = hmac.new(key.encode(), (moment + '.' + salt).encode(), 'sha256').hexdigest()
+        with opener.open(address + '/login/app?zeit={}&zufall={}&beleg={}'.format(moment, salt, proof), timeout=10) as answer:
+            self.assertIn(b'app.js', answer.read())
 
     def test_no_fetch_when_switched_off(self):
         """Takt 0 schaltet auch den ersten Abruf ab. Sonst fragte jeder Testlauf mit leerer Datenbank alle Quellen ab."""
@@ -280,7 +297,7 @@ class NoteTest(unittest.TestCase):
         alertBadge({open:3,last:0});tellApp({own:levelLine('Eigene Stufe',{level:'Hoch',score:62}),world:levelLine('Weltweit',{level:'Erhöht',score:null})})
         show(told)
         """)
-        self.assertEqual(found, dict(signedIn=True, hell=False, system=False, open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
+        self.assertEqual(found, dict(signedIn=True, hell=False, system=False, design='graphite', open=3, alerts='3 offene Hinweise', own='Eigene Stufe: Hoch (62)', world='Weltweit: Erhöht'))
 
 
 if __name__ == '__main__':
