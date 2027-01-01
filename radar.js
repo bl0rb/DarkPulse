@@ -54,7 +54,7 @@ async function radarPage(){
 function radarSet(change){Object.assign(RR,change);localStorage.setItem('radar',JSON.stringify(RR.chosen));radarPage()}
 function radarDraw(r,news){
  const names=P.info.branches.map(b=>b[0])
- fill('raPick',h('button',{type:'button',data:{key:'alle'},'aria-pressed':String(!RR.chosen.length),onclick:()=>radarSet({chosen:[]}),text:'Alle Branchen'}),names.map(n=>h('button',{type:'button',data:{key:n},'aria-pressed':String(RR.chosen.includes(n)),onclick:()=>radarSet({chosen:RR.chosen.includes(n)?RR.chosen.filter(x=>x!==n):[...RR.chosen,n]}),text:n})))
+ fill('raPick',h('button',{type:'button',data:{key:'alle'},'aria-pressed':String(!RR.chosen.length),onclick:()=>radarSet({chosen:[]}),text:'Alle Branchen'}),names.map(n=>h('button',{type:'button',data:{key:n},'aria-pressed':String(RR.chosen.includes(n)),onclick:()=>radarSet({chosen:RR.chosen.includes(n)?RR.chosen.filter(x=>x!==n):[...RR.chosen,n]})},symbol(n,'small'),T(n))))
  fill('raSpan',[['7','7 Tage'],['30','30 Tage'],['90','90 Tage'],['365','365 Tage']].map(([v,text])=>h('button',{type:'button',data:{key:v},'aria-pressed':String(RR.span===v),onclick:()=>radarSet({span:v}),text})))
  $('raBody').hidden=!radarReady(r);fill('raEmpty',radarReady(r)?null:radarEmpty())
  if(!radarReady(r))return
