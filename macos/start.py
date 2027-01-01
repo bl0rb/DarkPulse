@@ -54,6 +54,8 @@ def main(args):
                           LAGEBILD_VERSIONSCHECK='0')  # Das übernimmt die App selbst, siehe Update.swift.
         threading.Thread(target=end_with_window, daemon=True).start()
     import app
+    # Mit diesem Schlüssel weist sich das Fenster der App aus. Er verlässt die Umgebung sofort, damit ihn kein weiteres Programm erbt.
+    app.APP_KEY = os.environ.pop('LAGEBILD_APP_SCHLUESSEL', '') if not args else ''
     app.COOKIE = 'darkpulse_'  # Im selben Browser bleibt so auch ein Lagebild aus Docker angemeldet.
     app.run(args)
 

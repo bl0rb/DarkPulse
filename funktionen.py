@@ -13,9 +13,8 @@ MENU = {key: pages for key, _, pages in REGISTER['menue']}
 FRESH = 'standard'  # Profil für neue Personen
 OWN = 12  # So viele eigene Profile sind möglich.
 
-# Dieselben Namen wie THEMES, ICONS und ACCENTS in theme.js
-THEMES = ('graphite', 'slate', 'sage', 'carbon', 'paper', 'system', 'strix', 'flux', 'eclipse', 'signal', 'prism', 'klassisch')
-ICONS = ('graphite', 'strix', 'flux', 'eclipse', 'signal', 'prism', 'klassisch')
+# Dieselben Namen wie THEMES und ACCENTS in theme.js
+THEMES = ('graphite', 'slate', 'sage', 'carbon', 'paper', 'system', 'strix', 'flux', 'eclipse', 'signal', 'prism', 'klassisch', 'eigen')
 COLUMNS = ('nummer', 'prioritaet', 'titel', 'bezug', 'status', 'verantwortlich', 'faellig', 'wiedervorlage', 'geaendert')
 SORTS = ('dringend', 'faellig', 'prioritaet', 'titel', 'status', 'neu', 'geaendert')
 QUICK = ('meine', 'aktiv', 'ohne', 'ueberfaellig', 'fertig', 'alle')
@@ -26,7 +25,7 @@ PARTS = {
     'navigation': {'ordnung': ([], tuple(PAGES)), 'gruppen': ([], tuple(MENU)), 'aus': ([], tuple(PAGES)), 'favoriten': ([], tuple(PAGES)), 'zu': ([], tuple(MENU)),
                    'start': ('uebersicht', tuple(PAGES)), 'leiste': ('auto', ('auto', 'offen', 'schmal'))},
     'massnahmen': {'ansicht': ('liste', ('liste', 'board')), 'spalten': (['prioritaet', 'titel', 'bezug', 'status', 'verantwortlich', 'faellig'], COLUMNS), 'filter': ('aktiv', QUICK), 'sortierung': ('dringend', SORTS), 'anzahl': (30, SIZES)},
-    'aussehen': {'thema': ('graphite', THEMES), 'akzent': ('', ('', 'blau', 'tuerkis', 'gruen', 'grau', 'violett')), 'dichte': ('standard', ('kompakt', 'standard', 'gross')), 'bewegung': ('dezent', ('dezent', 'aus')), 'icon': ('graphite', ICONS)},
+    'aussehen': {'thema': ('graphite', THEMES), 'akzent': ('', ('', 'blau', 'tuerkis', 'gruen', 'grau', 'violett')), 'dichte': ('standard', ('kompakt', 'standard', 'gross')), 'bewegung': ('dezent', ('dezent', 'aus'))},
 }
 
 

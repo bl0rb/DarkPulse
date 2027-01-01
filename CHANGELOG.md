@@ -1,5 +1,18 @@
 # Änderungen
 
+## 1.0.7 (01.01.2027)
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten. Die Nummer 1.0.6 ist nicht erschienen.
+
+**Zurückwechseln** auf 1.0.5 geht. Die macOS-App verlangt dann wieder ein Passwort. Wer sie erst mit 1.0.7 eingerichtet hat, kennt keines und setzt es mit `start.py passwort`, wie im README zu 1.0.5 beschrieben.
+
+- **macOS-App ohne Anmeldung:** Sie öffnet sich direkt. Andere Benutzer und Programme auf demselben Mac kommen trotzdem nicht an die Seite, denn das Fenster weist sich bei jedem Start neu aus. Das bisherige Admin-Konto behält Namen und Daten. Die Anmeldung mit Microsoft und weitere Personen gibt es nur noch auf dem Server. Wer sie in der App genutzt hat, sieht dort jetzt Einstellungen und Dashboards des Admin-Kontos.
+- **Personalisierung des Servers:** Verwalter legen unter **Einstellungen → Personalisierung** Name, Begrüßung, Logo und eigene Farben für alle fest, auch für die Anmeldeseite. Alle übrigen Farben entstehen daraus und bleiben gut lesbar, siehe [Einstellungen](docs/EINSTELLUNGEN.md#personalisierung-des-servers).
+- **KI-Prompts bearbeiten:** Die Grundregeln und der Auftrag je Seite stehen unter **Einstellungen → KI** und lassen sich anpassen, mit einem Weg zurück zur Vorgabe. „Prompt anpassen“ unter jedem KI-Text führt direkt hin.
+- **Neues Icon:** Es gibt nur noch eines. Es nimmt die Farben des gewählten Designs an, im Kopf, im Browser-Tab, auf der Anmeldeseite und im Dock. Die eigene Auswahl des App-Icons entfällt.
+- **Kreis der Quellen:** Rechts im Seitenkopf steht wieder der große Kreis mit einem Stück je Quelle, jetzt in allen Designs. Er zeigt Fortschritt und Zahl der Quellen, gescheiterte stechen rot heraus, ein Klick startet den Abruf.
+- **Icons für alle Kategorien:** Jede Branche, Angriffsart, Region und Schwachstellenart hat jetzt ein Icon.
+
 ## 1.0.5 (31.12.2026)
 
 **Neue Zählung:** Die Nummern beginnen wieder bei 1.0. Diese Fassung ist neuer als 2.0.0, 2.0.1 und 2.6.0 und enthält alles aus ihnen: eigene Dashboards, Risikoprofil und eigene Bedrohungsstufe, Branchenradar, Hinweise nach Regeln, Maßnahmen, Berichte, Helm-Chart, macOS-App und Mitteilungen. Die früheren Einträge stehen im [Changelog](CHANGELOG.md).

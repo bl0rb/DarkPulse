@@ -548,6 +548,27 @@ class CompareTest(Base):
         stages = re.search(r'const STAGES=.*?\n(?=const)', (app.ROOT / 'app.js').read_text(encoding='utf-8'), re.S).group()
         self.assertEqual([name for name in (*app.SOURCES, app.SCAN, app.REVIEW) if name not in app.RSS and repr(name) not in stages], [])
 
+    def test_rings_show_every_source(self):
+        """Der Kreis im Seitenkopf zeigt je Quelle ein Stück: fertig, gerade dran oder gescheitert, und in der Mitte die Zahl."""
+        self.assertIn('id="rings"', (app.ROOT / 'index.html').read_text(encoding='utf-8'))
+        seen = browser("""
+         const part=name=>{const set=new Set(['part']);return {dataset:{name},style:{setProperty(){}},classList:{contains:c=>set.has(c)},setAttribute:(_,v)=>{set.clear();v.split(' ').forEach(c=>set.add(c))},get cls(){return [...set].slice(1).join(' ')}}}
+         let parts=[];const box=$('rings'),texts={'.count':{},'.of':{}}
+         drawRings=plan=>{parts=plan.map(part)}
+         box.querySelectorAll=s=>s==='.part'?parts:[];box.querySelector=s=>texts[s]
+         box.classList.contains=c=>(box.className||'').split(' ').includes(c)
+         const look=()=>({box:box.className,parts:parts.map(p=>p.dataset.name+':'+p.cls),text:texts['.count'].textContent+texts['.of'].textContent})
+         const sources=['CISA','Cisco','TED'],seen=[]
+         state={fetches:[{source:'CISA',error:'alt'}],tenable:{active:true}}
+         rings({sources,errors:{},plan:[]},false);seen.push(look())
+         rings({sources,errors:{CISA:'Grund'},plan:['CISA','Cisco','Auswertung'],job:'Cisco'},true);seen.push(look())
+         rings({sources,errors:{CISA:'Grund'},plan:['CISA','Cisco','Auswertung'],job:''},false);seen.push(look())
+         show(seen)""")
+        self.assertEqual(seen, [
+            dict(box='', parts=['CISA:done bad', 'Cisco:done', 'TED:done', 'Tenable:done', 'Auswertung:done'], text='5/ 5'),
+            dict(box='busy', parts=['CISA:done bad', 'Cisco:run', 'Auswertung:'], text='1/ 3'),
+            dict(box='over failed', parts=['CISA:done bad', 'Cisco:done', 'Auswertung:done'], text='3/ 3')])
+
     def test_skipped_sources_keep_their_error(self):
         app.status.update(errors={'Cisco': 'HTTP 503', 'Datenbank': 'alt'}, notes={'Cisco': 'offen'})
         with app.database() as db:

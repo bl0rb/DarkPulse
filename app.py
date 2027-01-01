@@ -36,6 +36,7 @@ import eigene
 import ketten
 import ki
 import konto
+import marke
 import funktionen
 import massnahmen
 import melden
@@ -3291,18 +3292,36 @@ def ai_personal(settings):
     return {PERSONAL: [dict(abschnitt=s['title'], punkte=[' – '.join(filter(None, (i['text'], i['detail']))) for i in s['items']]) for s in personal_briefing({})['sections']]}
 
 
+def ai_presets():
+    return {ki.GENERAL: ki.RULES, **AI_TASKS, PERSONAL: PERSONAL_TASK}
+
+
+def ai_prompts(params):
+    own = ki.load(DB)['prompts']
+    return dict(always=ki.ALWAYS, most=ki.MAX_PROMPT, prompts=[dict(part=k, text=own.get(k, text), own=k in own) for k, text in ai_presets().items()])
+
+
+def ai_prompt_save(data):
+    if set(data) != {'teil', 'text'}:
+        raise ValueError('Ungültige Anfrage')
+    with ai_guard:
+        ki.save(DB, ki.update_prompt(ki.load(DB), data['teil'], data['text'], ai_presets()))
+    start_ai()
+    return ai_prompts({})
+
+
 def summarize(settings, force):
     """Eine Anfrage je Seite, aber nur, wenn sich deren Daten seit der letzten Zusammenfassung geändert haben."""
-    facts, tasks = {**ai_facts(settings['watch']), **ai_personal(settings)}, {**AI_TASKS, PERSONAL: PERSONAL_TASK}
+    facts, tasks = {**ai_facts(settings['watch']), **ai_personal(settings)}, {**ai_presets(), **settings['prompts']}
     with database() as db:
-        db.executemany('DELETE FROM summaries WHERE part=?', ((p,) for p in tasks if p not in facts))
+        db.executemany('DELETE FROM summaries WHERE part=?', ((p,) for p in ai_presets() if p not in facts))
         old = dict(db.execute('SELECT part,hash FROM summaries').fetchall())
     ai_work['parts'] = {}
     for part, values in facts.items():
         if ki.load(DB) != settings:
             return  # Zwischendurch geändert oder abgeschaltet. Mit den alten Einstellungen geht nichts mehr hinaus.
         data = json.dumps(values, ensure_ascii=False)
-        mark = digest(data, tasks[part], ki.SYSTEM, settings['url'], settings['model'])
+        mark = digest(data, tasks[part], ki.system(settings), settings['url'], settings['model'])
         if old.get(part) == mark and not force:
             with database() as db:
                 db.execute('UPDATE summaries SET checked=? WHERE part=?', (now(), part))
@@ -4541,7 +4560,10 @@ def preference_row(db, user):
 def preferences(params, user):
     with database() as db:
         settings, changed = preference_row(db, user)
-    return dict(data=funktionen.full(settings), aussehen=settings['aussehen'], stand=changed, verfuegbar=abilities(user), person=dict(id=person_key(user['owner']), name=user['name'], mail=user['mail'], admin=user['role'] == ADMIN, lokal=user['local']))
+    full = funktionen.full(settings)
+    if 'thema' not in settings['aussehen'] and brand()['farben']:
+        full['aussehen']['thema'] = 'eigen'
+    return dict(data=full, aussehen=settings['aussehen'], stand=changed, verfuegbar=abilities(user), person=dict(id=person_key(user['owner']), name=user['name'], mail=user['mail'], admin=user['role'] == ADMIN, lokal=user['local'], app=bool(APP_KEY)))
 
 
 def preference_change(rule):
@@ -4560,11 +4582,40 @@ def preference_change(rule):
     return run
 
 
+# --- Personalisierung -----------------------------------------------------
+# Name, Begrüßung, Logo und Farben dieses Servers, für alle gleich. Regeln stehen in marke.py. Die macOS-App gehört einer Person und hat das nicht.
+
+def brand():
+    return dict(marke.DEFAULTS) if APP_KEY else ki.load(DB, marke.NAME, marke.DEFAULTS)
+
+
+def branded(name):
+    """Eine Seite mit Name, Logo und Farben dieses Servers. Der Name steht in den Vorlagen als „DarkPulse“."""
+    page, known = (ROOT/name).read_text(encoding='utf-8'), marke.shown(brand())
+    if known['name']:
+        page = page.replace('DarkPulse', html.escape(known['name']))
+    page = page.replace('<!--begruessung-->', '<p class="greeting" translate="no">'+html.escape(known['text'])+'</p>' if known['text'] else '', 1)
+    return page.replace('<html lang="de" data-theme="graphite">', '<html lang="de" data-theme="graphite" data-marke="{}">'.format(html.escape(json.dumps(known))), 1)
+
+
+def brand_save(data, user):
+    if APP_KEY:
+        raise ValueError('In der macOS-App gibt es keine Personalisierung')
+    with database() as db:
+        acting_admin(db, user)
+        row = db.execute('SELECT value FROM settings WHERE name=?', (marke.NAME,)).fetchone()
+        new, logo = marke.update(dict(marke.DEFAULTS, **json.loads(row[0])) if row else dict(marke.DEFAULTS), data)
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (marke.NAME, json.dumps(new, ensure_ascii=False)))
+        if logo:
+            db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (marke.LOGO, base64.b64encode(logo[1]).decode()))
+    return marke.shown(new)
+
+
 def start_page(user):
     """Die Seite samt Einstellungen der Person. So stimmen Farben und Menü vom ersten Bild an."""
     start = preferences({}, user)
-    page = (ROOT/'index.html').read_text(encoding='utf-8')
-    page = page.replace('<html lang="de" data-theme="graphite">', '<html lang="de" data-theme="graphite" data-person="{}" data-aussehen="{}">'.format(start['person']['id'], html.escape(json.dumps(start['aussehen']))), 1)
+    page = branded('index.html')
+    page = page.replace('<html lang="de" data-theme="graphite"', '<html lang="de" data-theme="graphite" data-person="{}" data-aussehen="{}"'.format(start['person']['id'], html.escape(json.dumps(start['aussehen']))), 1)
     # Reine Daten, kein Programm. „<“ kann den Block nicht vorzeitig beenden.
     return page.replace('<script type="application/json" id="start"></script>', '<script type="application/json" id="start">'+json.dumps(dict(start, register=funktionen.REGISTER)).replace('<', '\\u003c')+'</script>', 1).encode()
 
@@ -4584,6 +4635,9 @@ SESSION, LOGIN_TIME, DEVICE = 12*60, 10, 180*24*60  # Minuten
 # Offene Einrichtungen und schon benutzte Vorgänge. Der Schlüssel gilt bis zum Neustart und verlässt das Programm nicht.
 setups, used, running, login_lock, KEY = {}, {}, set(), threading.Lock(), secrets.token_bytes(32)
 exchange = threading.BoundedSemaphore(20)
+# Die macOS-App gehört einer Person und hat keine Anmeldung. Ihr Fenster weist sich mit einem Beleg aus, den nur die App erzeugen kann.
+# So bleibt die Seite für andere Benutzer und Programme auf demselben Rechner zu. Den Schlüssel setzt macos/start.py, bei jedem Start ist er neu.
+APP_KEY, APP_TICKET, APP_SESSION, app_used = '', 60, 400*24*60, {}  # Sekunden, Minuten
 LOCAL = 'lokal'  # Steht bei Sitzungen des Admin-Kontos an der Stelle der Objekt-ID.
 # Fehlversuche je Herkunft. Sonst könnte jemand mit dauernden Versuchen den Admin aussperren: Der eigene Rechner, der öffentliche Name
 # und jeder Browser, der schon einmal angemeldet war, zählen getrennt.
@@ -4618,13 +4672,13 @@ def account(db):
 def code_needed():
     """Wer die Seite zuerst öffnet, legt das Admin-Konto an. Erreichen sie auch andere Rechner, gehört ein Code aus dem Protokoll dazu."""
     alone = os.environ.get('LAGEBILD_NUR_LOKAL') == '1' or os.environ.get('LAGEBILD_HOST','127.0.0.1') in ('127.0.0.1','localhost','::1')
-    return not alone or bool(public_site()) or entra.load(DB)['enabled']
+    return not alone or bool(public_site()) or microsoft_on()
 
 
-def open_session(db, address, oid):
+def open_session(db, address, oid, minutes=SESSION):
     token = secrets.token_urlsafe(32)
     db.execute('DELETE FROM sessions WHERE expires<?', (now(),))
-    db.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (hashed(token), address, oid, now(), now(SESSION)))
+    db.execute('INSERT INTO sessions VALUES(?,?,?,?,?)', (hashed(token), address, oid, now(), now(minutes)))
     return token
 
 
@@ -4636,6 +4690,40 @@ def save_account(db, name, password_hash):
 def field(data, name):
     value = data.get(name)
     return value if isinstance(value, str) and len(value) <= 1000 else ''
+
+
+def microsoft_on():
+    return not APP_KEY and entra.load(DB)['enabled']
+
+
+def app_prepare():
+    """Beim Start der App: Das Konto gibt es nur noch für Namen und Zuordnung. Zugänge vom letzten Mal enden, das Passwort eines früheren Kontos bleibt liegen."""
+    with database() as db:
+        db.execute('DELETE FROM sessions')
+        known = account(db)
+    if not known:
+        try:
+            import pwd
+            name = konto.check_name(pwd.getpwuid(os.getuid()).pw_gecos.split(',')[0])
+        except (ImportError, KeyError, ValueError):
+            name = 'admin'
+        fresh = konto.digest(secrets.token_urlsafe(32))
+        with database() as db:
+            save_account(db, name, fresh)
+
+
+def app_login(params):
+    """Zeit und Zufallswert, unterschrieben mit dem Schlüssel der App. Jeder Beleg gilt eine Minute und nur einmal."""
+    moment, salt, proof = (params.get(k, '') for k in ('zeit', 'zufall', 'beleg'))
+    wanted = hmac.new(APP_KEY.encode(), (moment+'.'+salt).encode(), hashlib.sha256).hexdigest()
+    with login_lock:
+        for key in [k for k, end in app_used.items() if end < time.time()]:
+            del app_used[key]
+        if not hmac.compare_digest(wanted.encode(), proof.encode()) or not moment.isdecimal() or abs(time.time()-int(moment)) > APP_TICKET or salt in app_used:
+            raise konto.Denied('Dieser Zugang gilt nicht mehr. Bitte in der App „Ablage → Im Browser öffnen“ wählen', 403)
+        app_used[salt] = int(moment)+APP_TICKET
+    with database() as db:
+        return open_session(db, '', LOCAL, APP_SESSION)
 
 
 def account_create(data, brake):
@@ -4939,15 +5027,16 @@ def people_change(data, user):
 
 # --- Webserver ------------------------------------------------------------
 
+ICON = '/icons/darkpulse.svg'
 STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/symbole.js':('symbole.js','text/javascript'),'/style.css':('style.css','text/css'),
           '/theme.js':('theme.js','text/javascript'),'/login.js':('login.js','text/javascript'),'/sprache.js':('sprache.js','text/javascript'),'/englisch.js':('englisch.js','text/javascript'),
-          **{'/icons/'+name+'.svg':('icons/'+name+'.svg','image/svg+xml') for name in funktionen.ICONS},
+          ICON:('icons/darkpulse.svg','image/svg+xml'),
           '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/aufgabe.js':('aufgabe.js','text/javascript'),'/funktionen.js':('funktionen.js','text/javascript'),'/leiste.js':('leiste.js','text/javascript'),'/einstellungen.js':('einstellungen.js','text/javascript'),'/designs.css':('designs.css','text/css'),'/widgets.json':('widgets.json','application/json'),
           '/world.json':('world.json','application/json')}
-API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/ki/prompts':ai_prompts,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
 # Diese Antworten hängen von der angemeldeten Person ab.
 BY_PERSON = {'/tafeln':board_list,'/massnahmen':task_page,'/einstellungen':preferences}
-POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,
+POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,'/ki/prompts/speichern':ai_prompt_save,
          '/tenable':scan_save,'/tenable/run':start_scan}
 # Diese Aufrufe bekommen zusätzlich die angemeldete Person.
 ACCESS = {'/people':people_change,'/login/off':login_off}
@@ -4958,14 +5047,14 @@ OWN = {'/eigene/speichern':then_rate(own_save),'/eigene/loeschen':then_rate(own_
 # Berichte und Tabellen zum Herunterladen
 FILES = {'/bericht.pdf':(report_file,'application/pdf'),'/bericht.json':(report_json,'application/json'),'/tabelle.csv':(table_file,'text/csv')}
 # Dashboards gehören zur Person, jeder Angemeldete hat eigene.
-BOARDS = {'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose,
+BOARDS = {'/marke/speichern':brand_save,'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose,
           '/einstellungen/speichern':preference_change(funktionen.merge),'/einstellungen/profil':preference_change(funktionen.profile),'/einstellungen/zuruecksetzen':preference_change(lambda settings, data, facts: funktionen.reset(settings, data.get('teil')))}
 # Nur hier sind größere Anfragen erlaubt, und erst nach der Prüfung der Anmeldung.
 LARGE = {'/eigene/pruefen','/eigene/import'}
-SIZES = {**dict.fromkeys(LARGE, 4_000_000), '/profil/speichern': 200_000, '/regeln/speichern': 60_000, '/regeln/probe': 60_000, '/melden': 20_000, '/massnahmen/speichern': 80_000, '/massnahmen/kommentar': 20_000, '/tafeln/speichern': 400_000}
-ADMIN_ONLY = {'/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
+SIZES = {**dict.fromkeys(LARGE, 4_000_000), '/profil/speichern': 200_000, '/regeln/speichern': 60_000, '/regeln/probe': 60_000, '/melden': 20_000, '/massnahmen/speichern': 80_000, '/massnahmen/kommentar': 20_000, '/tafeln/speichern': 400_000, '/ki/prompts/speichern': 20_000, '/marke/speichern': 450_000}
+ADMIN_ONLY = {'/marke/speichern','/ki/prompts','/ki/prompts/speichern','/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
 # Ohne Anmeldung erreichbar: Aussehen der Anmeldeseite und der Anmeldevorgang selbst.
-PUBLIC = {'/style.css','/designs.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,*(path for path in STATIC if path.startswith('/icons/'))}
+PUBLIC = {'/style.css','/designs.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,ICON,'/marke.css','/marke/logo','/login/app'}
 
 
 HIDDEN = 'Einzelheiten sieht ein Verwalter'
@@ -5147,8 +5236,8 @@ class Handler(BaseHTTPRequestHandler):
         note = '<p class="warning" role="alert">'+html.escape(message)+'.</p><p><a href="/login?konto=andere">Mit einem anderen Konto anmelden</a></p>' if message else ''
         with database() as db:
             missing = not account(db)
-        page = (ROOT/'login.html').read_text(encoding='utf-8')
-        for name, shown in (('einrichten',missing),('code',missing and code_needed()),('anmelden',not missing),('microsoft',entra.load(DB)['enabled'])):
+        page = branded('login.html')
+        for name, shown in (('app',APP_KEY),('einrichten',missing),('code',missing and code_needed()),('anmelden',not missing and not APP_KEY),('microsoft',microsoft_on())):
             page = re.sub('<!--{0}-->(.*?)<!--/{0}-->'.format(name), r'\1' if shown else '', page, flags=re.S)
         if setup:
             note = note.split('<p><a')[0]
@@ -5191,7 +5280,7 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get('Origin') not in ('https://'+host, *(['http://'+host] if plain else [])) or u.path not in (*POSTS,*ACCESS,*OWN,*BOARDS,*SIGN_IN,'/login/passwort','/login/setup','/login/ende'):
                     return self.error(403,'Anfrage abgelehnt')
                 if u.path in SIZES:
-                    early = session_user(self.read_cookie('session'), entra.load(DB)['enabled'])
+                    early = session_user(self.read_cookie('session'), microsoft_on())
                     if not early or early['role'] != ADMIN and u.path in ADMIN_ONLY:
                         self.discard_body()
                         return self.error(403 if early else 401, 'Das dürfen nur Verwalter' if early else 'Bitte anmelden')
@@ -5199,17 +5288,19 @@ class Handler(BaseHTTPRequestHandler):
                 if body is None:
                     return self.error(413,'Anfrage zu groß')
             # Erst jetzt, unmittelbar vor der Ausführung, zählt die Berechtigung.
-            microsoft = entra.load(DB)['enabled']
+            microsoft = microsoft_on()
             token = self.read_cookie('session')
             user = session_user(token, microsoft)
             if not user and u.path not in PUBLIC:
                 if u.path == '/' and self.command != 'POST':
-                    return self.login_page()
+                    return self.login_page(code=401 if APP_KEY else 200)  # Am Code erkennt die App, dass ihr Fenster einen neuen Beleg braucht.
                 if u.path == '/briefing.pdf' and self.command != 'POST':
                     return self.login_page(code=401)
                 return self.error(401,'Bitte anmelden')
             if user and user['role'] != ADMIN and u.path in ADMIN_ONLY:
                 return self.error(403,'Das dürfen nur Verwalter')
+            if APP_KEY and (u.path in ACCESS or u.path.startswith('/login') and u.path != '/login/app' and u.path != '/login.js'):
+                return self.error(403,'In der macOS-App gibt es keine Anmeldung')
             if self.command == 'POST':
                 if u.path in SIGN_IN or u.path == '/login/passwort':
                     if self.secure() and not self.headers['Origin'].startswith('https:'):
@@ -5238,11 +5329,19 @@ class Handler(BaseHTTPRequestHandler):
             params = {k:v[0] for k,v in parse_qs(u.query).items()}
             if u.path in ('/login','/login/antwort'):
                 return self.login_flow(u.path, params, host) if self.command == 'GET' else self.error(405,'Nicht erlaubt')
+            if u.path == '/login/app' and APP_KEY and self.command == 'GET':
+                return self.reply(b'','text/plain',303,[self.cookie('session',app_login(params),APP_SESSION)],Location='/')
             if u.path == '/':
                 return self.reply(start_page(user),'text/html')
+            if u.path == '/marke.css':
+                return self.reply(marke.css(brand()['farben']).encode(),'text/css')
+            if u.path == '/marke/logo' and brand()['logo']:
+                # Auch ein SVG mit Programm darin bleibt ein Bild: Direkt geöffnet sperrt es der Browser ein.
+                return self.reply(base64.b64decode(datenbank.setting(DB, marke.LOGO) or ''),brand()['art'],Content_Security_Policy='sandbox')
             if u.path in STATIC:
                 name,kind = STATIC[u.path]
-                return self.reply((ROOT/name).read_bytes(),kind)
+                data = (ROOT/name).read_bytes()
+                return self.reply(marke.icon(data.decode(), params.get('design'), brand()['farben']).encode() if u.path == ICON else data,kind)
             if u.path in API or u.path in BY_PERSON or u.path in FILES or u.path == '/briefing.pdf':
                 evaluate_new_day()
             if u.path == '/people':
@@ -5308,6 +5407,8 @@ def main():
         init()
     except datenbank.StoreError as exc:
         sys.exit(str(exc))
+    if APP_KEY:
+        app_prepare()
     with database() as db:
         missing = not account(db)
     if missing and code_needed():

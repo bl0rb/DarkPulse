@@ -3,12 +3,14 @@
 const E={part:'allgemein',open:new Set(),q:'',more:false}
 // Schlüssel -> [Name, Symbol, Einleitung, nur für Verwalter]
 const E_PARTS={
- allgemein:['Allgemein','zahnrad','Sprache, Arbeitsprofil und alles auf Anfang.'],aussehen:['Erscheinungsbild','pinsel','Farben, Dichte und App-Icon. Jede Änderung ist sofort zu sehen und gilt auf allen Geräten, auf denen du dich anmeldest.'],
+ allgemein:['Allgemein','zahnrad','Sprache, Arbeitsprofil und alles auf Anfang.'],aussehen:['Erscheinungsbild','pinsel','Farben, Dichte und Bewegung. Das Icon passt sich dem Design an. Jede Änderung ist sofort zu sehen und gilt auf allen Geräten, auf denen du dich anmeldest.'],
  module:['Module und Funktionen','raster','Schalte ab, was du nicht brauchst. Es verschwindet aus deiner Oberfläche, die Daten bleiben erhalten. Für andere Personen ändert sich nichts.'],navigation:['Navigation','menue','Was im Menü steht und in welcher Reihenfolge. Ausgeblendete Menüpunkte bleiben über Suche und Verweise erreichbar.'],
  dashboard:['Dashboard','tacho','Welche Darstellungen du sehen willst und mit welchem Dashboard du beginnst. Widgets ordnest du auf der Übersicht unter „Bearbeiten“ an.'],massnahmen:['Maßnahmen','haken','Ansicht, Spalten und Umfang. Was du ausblendest, bleibt gespeichert und wird beim Ändern einer Maßnahme nie überschrieben.'],
  mitteilungen:['Benachrichtigungen','glocke','Mitteilungen gelten für dieses Gerät und kommen, solange DarkPulse geöffnet und jemand angemeldet ist. Welche Module du siehst, ändert daran nichts.'],profil:['Persönliches Profil','person','Dein Konto in dieser Installation.'],
- datenquellen:['Datenquellen','sender','Woher die Daten kommen und wie aktuell sie sind.'],integrationen:['Integrationen','stecker','Tenable und die Kanäle nach außen. Das gilt für alle Personen.',true],ki:['KI','funke','Anschluss für KI-Zusammenfassungen. Das gilt für alle Personen, jede kann die Texte für sich ausblenden.',true],sicherheit:['Benutzer und Sicherheit','schluessel','Wer hineinkommt und wie die Daten geschützt sind.',true]
+ datenquellen:['Datenquellen','sender','Woher die Daten kommen und wie aktuell sie sind.'],integrationen:['Integrationen','stecker','Tenable und die Kanäle nach außen. Das gilt für alle Personen.',true],marke:['Personalisierung','stern','Name, Logo und Farben dieses Servers. Das gilt für alle Personen und auf der Anmeldeseite.',true],ki:['KI','funke','Anschluss und Prompts für KI-Zusammenfassungen. Das gilt für alle Personen, jede kann die Texte für sich ausblenden.',true],sicherheit:['Benutzer und Sicherheit','schluessel','Wer hineinkommt und wie die Daten geschützt sind.',true]
 }
+// Die macOS-App gehört einer Person: keine Anmeldung, keine weiteren Personen und nichts, was nur einen Server betrifft.
+const partOpen=key=>Object.hasOwn(E_PARTS,key)&&(!E_PARTS[key][3]||ME.admin)&&!(ME.app&&key==='marke')
 const E_RESET={aussehen:'aussehen',module:'funktionen',navigation:'navigation',massnahmen:'massnahmen'}
 let sayEnd=0
 function settingsSay(text,bad){
@@ -84,14 +86,14 @@ function arrangeList(keys,row,done){
 // --- Vorschau der Designs -------------------------------------------------
 // Seite, Leiste, Karte, Rahmen, Akzent, Text
 const SWATCH={graphite:['#111315','#151719','#191c1f','#2a2e32','#82a5d9','#a1a8b0'],slate:['#0f141b','#121922','#171e28','#293342','#779bcc','#a3aebd'],sage:['#121716','#161c1a','#1b2220','#2b3531','#8fb5a3','#a3afa9'],carbon:['#101010','#141414','#191919','#2d2d2d','#b4bdc9','#a6a6a6'],paper:['#f4f5f7','#edeff2','#ffffff','#dde1e6','#42658f','#56606c'],
- strix:['#0c0a10','#140e18','#17111b','#3a2c3a','#ff9d4c','#bfaeb8'],flux:['#060c12','#0b1519','#0e1a1e','#1f3a3c','#45f9c0','#9dbcb8'],eclipse:['#080714','#0c0b1f','#10102a','#2b2b55','#ff8a6a','#b3aed0'],signal:['#08111e','#0a1625','#0d1b2a','#1d3a48','#48ebbf','#a3bccb'],prism:['#0c091e','#110e28','#151230','#332d5e','#a98bff','#b5aed6'],klassisch:['#090f19','#0d1521','#111b29','#283548','#50e0c3','#a2b3c9']}
+ strix:['#0c0a10','#140e18','#17111b','#3a2c3a','#ff9d4c','#bfaeb8'],flux:['#060c12','#0b1519','#0e1a1e','#1f3a3c','#45f9c0','#9dbcb8'],eclipse:['#080714','#0c0b1f','#10102a','#2b2b55','#ff8a6a','#b3aed0'],signal:['#08111e','#0a1625','#0d1b2a','#1d3a48','#48ebbf','#a3bccb'],prism:['#0c091e','#110e28','#151230','#332d5e','#a98bff','#b5aed6'],klassisch:['#090f19','#0d1521','#111b29','#283548','#50e0c3','#a2b3c9'],eigen:MARKE.muster}
 function themePreview(name){
  const half=(key,clip)=>{const [page,side,box,line,accent,text]=SWATCH[key],bar=(x,y,w,color,height=4)=>svg('rect',{x,y,width:w,height,rx:2,fill:color})
   return svg('g',clip?{'clip-path':'inset(0 0 0 50%)'}:null,svg('rect',{width:160,height:90,fill:page}),svg('rect',{width:160,height:12,fill:key==='signal'?'#48ebbf':side}),svg('rect',{y:12,width:36,height:78,fill:side}),[22,32,42,52].map((y,i)=>bar(7,y,i===1?22:18,i===1?accent:text)),
    svg('rect',{x:44,y:20,width:50,height:24,rx:3,fill:box,stroke:line}),svg('rect',{x:100,y:20,width:52,height:24,rx:3,fill:box,stroke:line}),svg('rect',{x:44,y:50,width:108,height:33,rx:3,fill:box,stroke:line}),bar(50,26,18,text),bar(50,34,28,accent),bar(106,26,18,text),bar(106,34,20,text),[57,65,73].map((y,i)=>bar(50,y,[80,64,90][i],i?line:text)))}
  return svg('svg',{cls:'preview',viewBox:'0 0 160 90','aria-hidden':'true'},name==='system'?[half('graphite'),half('paper',true)]:half(name))
 }
-const themeCard=name=>h('button',{type:'button',data:{key:'thema '+name},'aria-pressed':String(look.thema===name),onclick:()=>{setLook({thema:name});partDraw()}},themePreview(name),h('b',{text:THEMES[name][0]+(name==='graphite'?' (Standard)':'')}),h('small',{text:THEMES[name][1]}))
+const themeCard=name=>h('button',{type:'button',data:{key:'thema '+name},'aria-pressed':String(look.thema===name),onclick:()=>{setLook({thema:name});partDraw()}},themePreview(name),h('span',{cls:'withIcon'},h('img',{src:iconOf(name==='system'?'graphite':name),alt:''}),h('b',{text:THEMES[name][0]+(name===PLAIN.thema?' (Standard)':'')})),h('small',{text:THEMES[name][1]}))
 
 // --- Teile ----------------------------------------------------------------
 const setSettings=(part,values)=>changeSettings(part,values).then(()=>page==='einstellungen'&&partDraw())
@@ -99,12 +101,11 @@ const E_DRAW={
  allgemein:()=>[prefGroup('',profileLine(),prefRow({icon:'globus',title:T('Sprache'),text:T('Gilt für diesen Browser, auch auf der Anmeldeseite.'),control:choice(wantedLang(),[['auto','Wie der Browser'],['de','Deutsch'],['en','English']],v=>{localStorage.setItem('sprache',v);location.reload()},'Sprache')}),
    prefRow({icon:'heim',title:T('Startseite'),text:T('Diese Seite öffnet sich nach der Anmeldung.'),control:startChoice()}),prefRow({icon:'update',title:T('Version'),text:raw(state?.version?.now||'–'),control:state?.version?.new?link('Was ist neu?',state.version.notes):null})),
   prefGroup('Zurücksetzen',prefRow({icon:'erneuern',title:T('Alle persönlichen Einstellungen zurücksetzen'),text:T('Funktionen, Navigation, Maßnahmen und Erscheinungsbild gelten danach wieder wie bei einem neuen Konto. Daten, Dashboards und eigene Profile bleiben.'),control:h('button',{type:'button',cls:'danger',onclick:()=>sure('Alle persönlichen Einstellungen zurücksetzen?','Danach gilt das Arbeitsprofil „Standard“ und das Design Graphite. Deine Daten, Dashboards und eigenen Profile bleiben erhalten.','Zurücksetzen',()=>resetPart('alles')),text:'Zurücksetzen …'})}))],
- aussehen:()=>[h('h3',{cls:'prefHead',text:'Farbschema'}),h('div',{cls:'picks'},Object.keys(THEMES).filter(n=>!CLASSIC.includes(n)).map(themeCard)),
+ aussehen:()=>[h('h3',{cls:'prefHead',text:'Farbschema'}),h('div',{cls:'picks'},Object.keys(THEMES).filter(n=>themeExists(n)&&!CLASSIC.includes(n)).sort((a,b)=>(b==='eigen')-(a==='eigen')).map(themeCard)),
   h('details',{open:E.more||isClassic(),ontoggle:e=>{E.more=e.currentTarget.open}},h('summary',{text:'Weitere Designs'}),h('p',{cls:'caption',text:'Die bisherigen Designs, mit kräftigen Farben und Effekten.'}),h('div',{cls:'picks'},CLASSIC.map(themeCard))),
-  prefGroup('Darstellung',prefRow({icon:'pinsel',title:T('Akzentfarbe'),text:T(isClassic()?'Die bisherigen Designs haben eine feste Akzentfarbe.':'Für Auswahl und Knöpfe. Farben für Risiken und Zustände bleiben gleich.'),control:choice(isClassic()?'':look.akzent,Object.entries(ACCENTS),v=>{setLook({akzent:v});partDraw()},'Akzentfarbe')}),
+  prefGroup('Darstellung',prefRow({icon:'pinsel',title:T('Akzentfarbe'),text:T(fixedAccent()?'Dieses Design hat eine feste Akzentfarbe.':'Für Auswahl und Knöpfe. Farben für Risiken und Zustände bleiben gleich.'),control:choice(fixedAccent()?'':look.akzent,Object.entries(ACCENTS),v=>{setLook({akzent:v});partDraw()},'Akzentfarbe')}),
    prefRow({icon:'liste',title:T('Dichte'),text:T('Größe von Schrift und Abständen.'),control:picker2(look.dichte,[['kompakt','Kompakt'],['standard','Standard'],['gross','Groß']],v=>{setLook({dichte:v});partDraw()},'Dichte')}),
-   prefRow({icon:'funke',title:T('Animationen'),text:T(calm.matches?'Dein Gerät wünscht weniger Bewegung, deshalb sind sie aus.':'Kurze Übergänge beim Öffnen und Umschalten.'),control:picker2(look.bewegung,[['dezent','Dezent'],['aus','Aus']],v=>{setLook({bewegung:v});partDraw()},'Animationen')})),
-  h('h3',{cls:'prefHead',text:'App-Icon'}),h('p',{cls:'caption',text:'Unabhängig vom Farbschema. Es erscheint im Kopf und im Browser-Tab. Das Symbol der macOS-App im Dock ist fest.'}),h('div',{cls:'picks small'},Object.entries(ICONS).map(([k,n])=>h('button',{type:'button',data:{key:'icon '+k},'aria-pressed':String(look.icon===k),onclick:()=>{setLook({icon:k});partDraw()}},h('img',{src:'/icons/'+k+'.svg',alt:''}),h('b',{text:n}))))],
+   prefRow({icon:'funke',title:T('Animationen'),text:T(calm.matches?'Dein Gerät wünscht weniger Bewegung, deshalb sind sie aus.':'Kurze Übergänge beim Öffnen und Umschalten.'),control:picker2(look.bewegung,[['dezent','Dezent'],['aus','Aus']],v=>{setLook({bewegung:v});partDraw()},'Animationen')})),],
  module:()=>{
   const [on,all]=modulesOn()
   return [prefGroup('',prefRow({icon:'person',title:h('span',null,T('Arbeitsprofil'),': ',raw(profileName(SET.profil)),SET.profil&&customised()?' ('+T('angepasst')+')':''),text:T(num(on)+' von '+num(all)+' verfügbaren Modulen sind an.'),control:h('button',{type:'button',disabled:SET.profile.length>=12,onclick:keepProfile,text:'Als eigenes Profil speichern'})})),
@@ -144,7 +145,7 @@ const E_DRAW={
   return [can?null:h('p',{cls:'warning',text:'Dieser Browser kann keine Mitteilungen anzeigen.'}),prefGroup(macApp?'Mitteilungen von macOS':'Mitteilungen des Browsers',Object.entries(NOTE_TEXT).map(([id,[name,text]])=>prefRow({title:T(name),text:[T(text),noteOn(id)&&!isFeatureEnabled(module[id])?' '+T('Das Modul ist ausgeschaltet, die Mitteilung kommt trotzdem.'):''],control:toggle(noteOn(id),name,async v=>{settingsSay('');await switchNote(id,v);partDraw()},!can)}))),
    prefGroup('In der Oberfläche',featureRow('alerts.badge','plain')),h('p',{cls:'caption'},T('E-Mail, Teams und Webhook richtet ein Verwalter für alle ein. Diese Kanäle bleiben von deinen Einstellungen unberührt.'),ME.admin?[' ',h('a',{href:'#einstellungen/integrationen',text:'Zu den Kanälen'})]:null)]
  },
- profil:()=>prefGroup('',prefRow({icon:'person',title:raw(ME.name||ME.mail||'–'),text:raw([ME.name?ME.mail:'',T(ME.admin?'Verwalter':'Mitglied'),ME.lokal?T('Admin-Konto dieser Installation'):T('Anmeldung mit Microsoft')].filter(Boolean).join(' · ')),control:h('button',{type:'button',onclick:signOut,text:'Abmelden'})}))
+ profil:()=>prefGroup('',prefRow({icon:'person',title:raw(ME.name||ME.mail||'–'),text:raw([ME.name?ME.mail:'',T(ME.admin?'Verwalter':'Mitglied'),ME.app?T('Diese App hat keine Anmeldung'):ME.lokal?T('Admin-Konto dieser Installation'):T('Anmeldung mit Microsoft')].filter(Boolean).join(' · ')),control:ME.app?null:h('button',{type:'button',onclick:signOut,text:'Abmelden'})}))
 }
 async function startBoard(v){
  try{await settled();await post('/tafeln/wahl',{start:+v,wechsel:B.wechsel,takt:B.takt});B.start=+v;B.edit=false;useBoard(+v);if(page==='uebersicht')drawBoard();settingsSay('Gespeichert')}
@@ -165,11 +166,13 @@ async function resetPart(teil){
 
 // --- Suche ----------------------------------------------------------------
 // Neben allen Funktionen auch, was in den Formularen und Listen steht.
-const E_WORDS=[['allgemein','Sprache','Deutsch, English'],['allgemein','Startseite',''],['allgemein','Alle persönlichen Einstellungen zurücksetzen',''],['aussehen','Farbschema','Graphite, Slate, Sage, Carbon, Paper, System, hell, dunkel'],['aussehen','Akzentfarbe',''],['aussehen','Dichte','Kompakt, Standard, Groß'],['aussehen','Animationen','Bewegung'],['aussehen','App-Icon','Symbol'],['module','Arbeitsprofile','Minimal, Standard, Security Operations, Threat Intelligence, Management, Vollständig'],['navigation','Favoriten','Oben anheften'],['navigation','Seitenleiste','Ausgeklappt, Eingeklappt'],['navigation','Reihenfolge im Menü','Gruppen, Menüpunkte'],['dashboard','Standarddashboard',''],['massnahmen','Spalten der Liste',''],['massnahmen','Standardfilter',''],['massnahmen','Sortierung',''],['massnahmen','Einträge pro Seite',''],['mitteilungen','Mitteilungen auf diesem Gerät','Browser, macOS'],['profil','Passwort ändern','Admin-Konto'],['profil','Abmelden',''],['datenquellen','Stand je Quelle','Fehler, Abruf'],['datenquellen','Aufbewahrung','Archiv, Verlauf',true],
- ['integrationen','Tenable Security Center','API-Schlüssel, Zertifikat',true],['integrationen','E-Mail','Mailserver, SMTP',true],['integrationen','Microsoft Teams','Webhook',true],['integrationen','Webhook','',true],['integrationen','Ruhezeit','',true],['ki','KI-Endpunkt','Modell, API-Schlüssel',true],['sicherheit','Person einladen','Rolle, Mitglied, Verwalter',true],['sicherheit','Anmeldung mit Microsoft Entra ID','',true],['sicherheit','Verschlüsselte Daten','Schlüssel, Sicherung',true]]
+const E_WORDS=[['allgemein','Sprache','Deutsch, English'],['allgemein','Startseite',''],['allgemein','Alle persönlichen Einstellungen zurücksetzen',''],['aussehen','Farbschema','Graphite, Slate, Sage, Carbon, Paper, System, hell, dunkel'],['aussehen','Akzentfarbe',''],['aussehen','Dichte','Kompakt, Standard, Groß'],['aussehen','Animationen','Bewegung'],['module','Arbeitsprofile','Minimal, Standard, Security Operations, Threat Intelligence, Management, Vollständig'],['navigation','Favoriten','Oben anheften'],['navigation','Seitenleiste','Ausgeklappt, Eingeklappt'],['navigation','Reihenfolge im Menü','Gruppen, Menüpunkte'],['dashboard','Standarddashboard',''],['massnahmen','Spalten der Liste',''],['massnahmen','Standardfilter',''],['massnahmen','Sortierung',''],['massnahmen','Einträge pro Seite',''],['mitteilungen','Mitteilungen auf diesem Gerät','Browser, macOS'],['profil','Passwort ändern','Admin-Konto'],['profil','Abmelden',''],['datenquellen','Stand je Quelle','Fehler, Abruf'],['datenquellen','Aufbewahrung','Archiv, Verlauf',true],
+ ['integrationen','Tenable Security Center','API-Schlüssel, Zertifikat',true],['integrationen','E-Mail','Mailserver, SMTP',true],['integrationen','Microsoft Teams','Webhook',true],['integrationen','Webhook','',true],['integrationen','Ruhezeit','',true],['marke','Name und Logo','Firma, Icon, Anmeldeseite',true],['marke','Farben des Servers','Farbpalette, Firmenfarben',true],['ki','KI-Endpunkt','Modell, API-Schlüssel',true],['ki','Prompts','Grundregeln, Aufträge an die KI',true],['sicherheit','Person einladen','Rolle, Mitglied, Verwalter',true],['sicherheit','Anmeldung mit Microsoft Entra ID','',true],['sicherheit','Verschlüsselte Daten','Schlüssel, Sicherung',true]]
+// Gibt es in der macOS-App nicht
+const NOT_IN_APP=new Set(['Passwort ändern','Abmelden','Person einladen','Anmeldung mit Microsoft Entra ID'])
 function searchDraw(){
  const words=E.q.toLowerCase().split(/\s+/).filter(Boolean),hit=(...texts)=>words.every(w=>texts.map(t=>t+' '+T(t)).join(' ').toLowerCase().includes(w))
- const features=Object.entries(REG.funktionen).filter(([k,f])=>hit(f.name,f.text,parentOf(k)?featureName(parentOf(k)):'')).map(([k])=>k),places=E_WORDS.filter(([part,name,more,admin])=>(!admin||ME.admin)&&hit(name,more,E_PARTS[part][0]))
+ const features=Object.entries(REG.funktionen).filter(([k,f])=>hit(f.name,f.text,parentOf(k)?featureName(parentOf(k)):'')).map(([k])=>k),places=E_WORDS.filter(([part,name,more,admin])=>(!admin||ME.admin)&&partOpen(part)&&!(ME.app&&NOT_IN_APP.has(name))&&hit(name,more,E_PARTS[part][0]))
  fill('peMade',h('div',{cls:'prefTitle'},h('h2',{text:'Suche in den Einstellungen'})),places.length?prefGroup('Einstellungen',places.map(([part,name])=>prefRow({icon:E_PARTS[part][1],title:h('a',{href:'#einstellungen/'+part,onclick:()=>{E.q='';$('peSearch').value='';if(E.part===part)settingsPart(part,true)},text:name}),text:T(E_PARTS[part][0])}))):null,
   features.length?prefGroup('Funktionen',features.map(k=>featureRow(k,'plain'))):null,places.length||features.length?null:none('Keine Einstellung passt zu dieser Suche.'))
 }
@@ -186,11 +189,11 @@ function partDraw(){
 }
 // part kommt aus der Adresse: #einstellungen/navigation
 function settingsPart(part,moved){
- const known=Object.hasOwn(E_PARTS,part)&&(!E_PARTS[part][3]||ME.admin)?part:'allgemein',other=known!==E.part
+ const known=partOpen(part)?part:'allgemein',other=known!==E.part
  E.part=known
  if(moved||!$('peNav').childElementCount){
   const search=h('input',{type:'search',id:'peSearch',placeholder:'Einstellung suchen …','aria-label':'Einstellung suchen',autocomplete:'off',value:E.q,oninput:e=>{E.q=e.target.value;partDraw()}}),item=([key,[name,icon]])=>h('a',{href:'#einstellungen/'+key,data:{part:key},onclick:()=>{E.q='';search.value='';if(E.part===key)partDraw()}},shape(icon),T(name))
-  const own=Object.entries(E_PARTS).filter(p=>!p[1][3]),all=Object.entries(E_PARTS).filter(p=>p[1][3])
+  const own=Object.entries(E_PARTS).filter(p=>!p[1][3]),all=Object.entries(E_PARTS).filter(p=>p[1][3]&&partOpen(p[0]))
   fill('peNav',search,own.map(item),ME.admin?[h('small',{text:'Für alle, nur Verwalter'}),all.map(item)]:null)
  }
  if(other||moved)$('peSay').textContent=''
@@ -205,9 +208,43 @@ function settingsPage(d){
 }
 function settingsLoad(d=state){
  if(E.part==='datenquellen'){sourcePage(d);if(ME.admin)keepPage()}
- if(E.part==='ki')aiPage(d)
+ if(E.part==='ki'){aiPage(d);promptPage()}
  if(E.part==='integrationen'){scanPage(d);channelPage()}
  if(E.part==='profil'||E.part==='sicherheit')accessPage(d)
  if(E.part==='sicherheit')loadPeople()
 }
-function bindSettings(){}
+
+// --- Personalisierung des Servers -----------------------------------------
+const M_FIELDS={seite:'mSeite',flaeche:'mFlaeche',text:'mSchrift',akzent:'mAkzent'}
+const blend=(a,b,share)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-share)+parseInt(b.slice(i,i+2),16)*share).toString(16).padStart(2,'0')).join('')
+const readFile=file=>new Promise((done,fail)=>{const r=new FileReader();r.onload=()=>done(r.result);r.onerror=()=>fail(Error('Das Logo ließ sich nicht lesen'));r.readAsDataURL(file)})
+function bindBrand(){
+ let logo // undefined: unverändert, leer: entfernen, sonst Inhalt als Base64
+ const colours=()=>Object.fromEntries(Object.entries(M_FIELDS).map(([k,id])=>[k,$(id).value]))
+ const draw=()=>{
+  const {seite,flaeche,text,akzent}=colours()
+  $('mColours').hidden=!$('mOwn').checked
+  SWATCH.entwurf=[seite,blend(seite,flaeche,.5),flaeche,blend(flaeche,text,.13),akzent,blend(text,flaeche,.3)]
+  $('mPreview').replaceChildren(themePreview('entwurf'))
+ }
+ const showLogo=src=>{$('mShown').src=src||iconOf(shownTheme());$('mNoLogo').hidden=!src}
+ const start=MARKE.farben?.seite?MARKE.farben:{seite:'#111315',flaeche:'#191c1f',text:'#e4e7eb',akzent:'#82a5d9'}
+ $('mTitel').placeholder='DarkPulse';$('mTitel').value=MARKE.name||'';$('mText').value=MARKE.text||'';$('mOwn').checked=ownColours
+ for(const [k,id] of Object.entries(M_FIELDS)){$(id).value=start[k];$(id).oninput=draw}
+ $('mOwn').onchange=draw;draw();showLogo(MARKE.logo)
+ $('mFile').onchange=async e=>{
+  const file=e.target.files[0];$('mError').textContent=''
+  if(!file)return
+  if(file.size>300000){$('mError').words='Das Logo darf höchstens 300 KB groß sein';e.target.value='';return}
+  try{const url=await readFile(file);logo=url.slice(url.indexOf(',')+1);showLogo(url)}catch(x){$('mError').words=x.message}
+ }
+ $('mNoLogo').onclick=()=>{logo='';$('mFile').value='';showLogo('')}
+ // Danach neu laden: Name, Logo und Farben stecken in der Seite selbst.
+ const send=async data=>{$('mError').textContent='';try{await post('/marke/speichern',data);location.reload()}catch(x){$('mError').words=x.message}}
+ $('mForm').onsubmit=e=>{e.preventDefault();send({name:$('mTitel').value,text:$('mText').value,farben:$('mOwn').checked?colours():{},...(logo===undefined?{}:{logo})})}
+ $('mReset').onclick=()=>sure('Personalisierung zurücksetzen?','Name, Text, Logo und Farben dieses Servers gelten danach wieder wie am Anfang.','Zurücksetzen',()=>send({name:'',text:'',farben:{},logo:''}))
+}
+function bindSettings(){
+ for(const el of document.querySelectorAll(ME.app?'[data-server]':'[data-mac]'))el.dataset.off=''
+ if(!ME.app)bindBrand()
+}

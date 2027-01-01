@@ -128,7 +128,7 @@ Nicht geprüft: die neue Oberfläche in Firefox, Bedienung im Fenster der macOS-
 
 ## Nächste Schritte
 
-1. Version 1.0.5 veröffentlichen, mit ihr kommt das erste Update, das die App selbst einspielen kann, ab der Version danach
+1. Version 1.0.7 veröffentlichen, das erste Update, das die App ab 1.0.5 selbst einspielen kann
 2. Vor dem Update Datenbank und Schlüssel sichern
 3. E-Mail und Teams mit dem Testknopf unter „Hinweise“ erproben
 4. Angriffstechniken je Gruppe (MITRE ATT&CK), falls gewünscht

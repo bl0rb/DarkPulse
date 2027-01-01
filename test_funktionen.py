@@ -55,10 +55,7 @@ class RegisterTest(unittest.TestCase):
         code = (app.ROOT/'theme.js').read_text(encoding='utf-8')
         keys = lambda name: tuple(re.findall(r"(?:[{,]\s*)'?(\w*)'?:[\['\"]", re.search(r'const '+name+r'=(\{.*?\})\n', code, re.S)[1]))
         self.assertEqual(keys('THEMES'), funktionen.THEMES)
-        self.assertEqual(keys('ICONS'), funktionen.ICONS)
         self.assertEqual(keys('ACCENTS'), funktionen.PARTS['aussehen']['akzent'][1])
-        for icon in funktionen.ICONS:
-            self.assertTrue((app.ROOT/'icons'/(icon+'.svg')).exists(), icon)
         tasks = (app.ROOT/'massnahmen.js').read_text(encoding='utf-8')
         for name, wanted in (('T_COLUMNS', funktionen.COLUMNS), ('T_SORTS', funktionen.SORTS), ('T_QUICK', funktionen.QUICK)):
             self.assertEqual(set(re.findall(r"(?:[{,])(\w+):[\[']", re.search('const '+name+r'=(\{.*\})', tasks)[1])) & set(wanted), set(wanted), name)
@@ -605,12 +602,12 @@ class PageTest(unittest.TestCase):
          set('localStorage',new Proxy({getItem:k=>stock[k]??null,setItem:(k,v)=>{stock[k]=String(v)},removeItem:k=>{delete stock[k]}},{ownKeys:()=>Object.keys(stock),getOwnPropertyDescriptor:()=>({enumerable:true,configurable:true})}))
          set('sessionStorage',{clear(){session=0}});set('matchMedia',()=>({matches:false}));set('innerWidth',1400);set('document',{documentElement:root,querySelector:()=>null,querySelectorAll:()=>[]})
          """+(app.ROOT/'theme.js').read_text(encoding='utf-8').replace("'use strict'", '').replace('const root=document.documentElement,', 'const ')+"""
-         console.log(JSON.stringify([look.thema,look.icon,root.dataset.side,stock.radar??null,stock.sprache,session]))"""
+         console.log(JSON.stringify([look.thema,root.dataset.side,stock.radar??null,stock.sprache,session]))"""
         run = lambda data: json.loads(subprocess.run(['node', '-e', script % json.dumps(data)], capture_output=True, text=True, check=True).stdout)
-        self.assertEqual(run(dict(person='neu', aussehen='{}')), ['graphite', 'graphite', 'offen', None, 'en', 0])
-        self.assertEqual(run(dict(person='alt', aussehen='{}')), ['strix', 'strix', 'schmal', '["Banken"]', 'en', 1], 'Die frühere Wahl gilt weiter, samt Icon')
-        self.assertEqual(run(dict(person='alt', aussehen='{"thema":"sage"}')), ['sage', 'strix', 'schmal', '["Banken"]', 'en', 1])
-        self.assertEqual(run({}), ['paper', 'strix', 'schmal', '["Banken"]', 'en', 1], 'Die Anmeldeseite zeigt das letzte Design')
+        self.assertEqual(run(dict(person='neu', aussehen='{}')), ['graphite', 'offen', None, 'en', 0])
+        self.assertEqual(run(dict(person='alt', aussehen='{}')), ['strix', 'schmal', '["Banken"]', 'en', 1], 'Die frühere Wahl gilt weiter')
+        self.assertEqual(run(dict(person='alt', aussehen='{"thema":"sage"}')), ['sage', 'schmal', '["Banken"]', 'en', 1])
+        self.assertEqual(run({}), ['paper', 'schmal', '["Banken"]', 'en', 1], 'Die Anmeldeseite zeigt das letzte Design')
 
 
 if __name__ == '__main__':

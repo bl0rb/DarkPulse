@@ -4,6 +4,7 @@
 !VERSION
 !datenbank.py
 !konto.py
+!marke.py
 !requirements.txt
 !analysis.py
 !archiv.py

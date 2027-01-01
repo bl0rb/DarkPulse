@@ -310,13 +310,12 @@ dialog ul{padding-left:1.286rem;margin:.429rem 0}dialog button{max-width:100%;wh
 /* --- Rahmen: Kopf, Leiste, Inhalt ----------------------------------------- */
 #top{position:sticky;top:0;z-index:30;display:grid;grid-template-columns:minmax(max-content,1fr) minmax(0,34rem) minmax(max-content,1fr);align-items:center;gap:1.143rem;height:var(--head-h);padding:0 .857rem;background:var(--head);color:var(--ink);border-bottom:1px solid var(--line)}
 .brandBox,.headTools{display:flex;align-items:center;gap:.429rem;min-width:0}.headTools{grid-column:-2;justify-content:flex-end}
-.brand{display:flex;align-items:center;gap:.571rem;color:var(--ink);text-decoration:none;font-weight:600;font-size:1.071rem}.brand img{width:1.857rem;height:1.857rem}
+.brand{display:flex;align-items:center;gap:.571rem;color:var(--ink);text-decoration:none;font-weight:600;font-size:1.071rem}.brand img{height:1.857rem;width:auto;max-width:9rem;object-fit:contain}
 #headPage{color:var(--muted);font-size:var(--small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#headPage:not(:empty):before{content:'/';margin-right:.571rem;color:var(--hint)}
 #qForm{position:relative}#qForm input{width:100%;padding-left:2.143rem;appearance:none}#qForm .icon{position:absolute;left:.714rem;top:50%;translate:0 -50%;color:var(--hint);pointer-events:none}
 .headTools .iconButton{border-color:transparent;background:none;color:var(--muted);font-size:1.071rem;text-decoration:none;min-height:var(--control-height);border-radius:var(--r-control)}.headTools .iconButton:hover{background:var(--hover);color:var(--ink)}
 .headTools .count{position:absolute;top:0;right:-.071rem;outline:2px solid var(--head)}
-/* Aktualisieren: Der Ring um das Symbol zeigt, wie viele Quellen schon fertig sind. */
-#refresh .ring{position:absolute;inset:.143rem;fill:none;stroke-width:2;rotate:-90deg}#refresh .ring circle{stroke:var(--track)}#refresh .ring .part{stroke:var(--accent);stroke-dasharray:100 100;stroke-dashoffset:100;transition:stroke-dashoffset .4s}#refresh .ring{opacity:0}#refresh.busy .ring{opacity:1}#refresh.busy{opacity:1}#refresh.failed{color:var(--warning)}
+#refresh.failed{color:var(--warning)}
 .avatar{display:inline-grid;place-items:center;width:1.857rem;height:1.857rem;border-radius:50%;background:var(--active);color:var(--ink);font-size:.786rem;font-weight:600}
 .menuHead{padding:.571rem .714rem;display:grid}.menuHead b{font-weight:600}.menuHead small{overflow-wrap:anywhere}
 .shell{display:grid;grid-template-columns:var(--side-w) minmax(0,1fr);transition:grid-template-columns var(--slide)}
@@ -341,7 +340,28 @@ dialog ul{padding-left:1.286rem;margin:.429rem 0}dialog button{max-width:100%;wh
 main{width:100%;max-width:150rem;min-width:0;margin-inline:auto;padding:1.429rem var(--gutter) 2.286rem}
 [id]{scroll-margin-top:calc(var(--head-h) + 1rem)}
 .page:not(#page-uebersicht){container:page/inline-size}
-.pageHead{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:.286rem 1.143rem;margin-bottom:var(--pad)}.pageHead>div{min-width:0}
+.pageHead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) auto;align-items:center;gap:.286rem 1.143rem;margin-bottom:var(--pad)}.pageHead>div{min-width:0}
+/* Der Kreis der Quellen: ein Ring je Bereich, ein Stück je Quelle. Die Farben kommen aus dem Design, siehe STAGES in app.js. */
+#rings{position:relative;width:6.286rem;height:6.286rem}#ringStart{display:block;width:100%;height:100%;min-height:0;padding:0;border:0;border-radius:50%;background:none;opacity:1}#ringStart[aria-disabled=true]{cursor:default}#rings svg{display:block;width:100%;height:100%;overflow:visible}
+#rings .part path{fill:none;stroke:var(--tone);stroke-linecap:round}#rings .part .base{opacity:.34}
+#rings .part .full{opacity:0;stroke-dasharray:100 300;stroke-dashoffset:101}#rings .part .light{opacity:0;stroke:var(--ink)}
+#rings .done .full{opacity:1;stroke-dashoffset:0}#rings .run .base{opacity:.7}#rings .bad{--tone:var(--critical)}
+#rings text{fill:var(--ink);text-anchor:middle;font-weight:600;font-variant-numeric:tabular-nums}#rings .count{font-size:17px}#rings .of{font-size:9px;font-weight:500;fill:var(--muted)}
+#rings :is(.check,.alert,.again){fill:none;stroke:var(--good);stroke-width:5;stroke-linecap:round;stroke-linejoin:round;opacity:0;stroke-dasharray:100 300}#rings .alert{stroke:var(--warning);stroke-dasharray:none}
+#rings .again{stroke:var(--ink);stroke-width:3.5;stroke-dasharray:none;transform-origin:60px 60px}#rings:not(.busy) text{opacity:0}#rings:not(.busy,.over) .again{opacity:1}#rings:not(.busy,.over) .done:not(.bad) .full{opacity:.7}#ringStart:is(:hover,:focus-visible):not([aria-disabled=true]) .done .full{opacity:1}#rings.over:not(.failed) .check,#rings.failed .alert{opacity:1}
+/* Orange und Rot liegen in den ruhigen Designs nah beieinander. Deshalb treten nach einem Lauf mit Fehlern alle anderen Quellen zurück. */
+#rings:not(.busy):has(.bad) .done:not(.bad) .full{opacity:.35!important}
+@media(max-width:62em){.pageHead{grid-template-columns:minmax(0,1fr) auto}#state{grid-area:2/1/auto/-1}}@media(max-width:48em){#rings{width:5.143rem;height:5.143rem}#state{min-height:3em}}
+@media(prefers-reduced-motion:no-preference){
+ :root:not(.still) #rings .full{transition:stroke-dashoffset 1.5s cubic-bezier(.45,.05,.25,1) var(--late,0ms),opacity .2s var(--late,0ms),stroke .5s}
+ :root:not(.still) #rings .base{transition:opacity .8s}:root:not(.still) #rings text{transition:opacity .5s}
+ :root:not(.still) #rings .ring{transform-origin:60px 60px;animation:ringIn 1.7s cubic-bezier(.2,.8,.25,1) calc(var(--i)*.14s) backwards}
+ :root:not(.still) #rings .run .base{animation:ringWait 1.6s ease-in-out infinite alternate}
+ :root:not(.still) #rings .run .light{opacity:.95;stroke-dasharray:14 106;animation:ringLight 2.4s linear infinite}
+ :root:not(.still) #rings .again{transition:rotate .9s cubic-bezier(.3,1.3,.5,1),opacity .4s}:root:not(.still) #ringStart:is(:hover,:focus-visible):not([aria-disabled=true]) .again{rotate:180deg}
+ :root:not(.still) #rings.over .check{animation:ringCheck 1.1s .7s ease-out backwards}
+}
+@keyframes ringIn{from{opacity:0;rotate:-150deg;scale:.55}}@keyframes ringWait{to{opacity:.3}}@keyframes ringLight{from{stroke-dashoffset:14}to{stroke-dashoffset:-106}}@keyframes ringCheck{from{stroke-dashoffset:101;opacity:0}20%{opacity:1}to{stroke-dashoffset:0}}
 #state{display:flex;align-items:center;gap:.571rem}#state:before{content:'';flex:none;width:.5rem;height:.5rem;border-radius:50%;background:var(--idle)}#state.done:before{background:var(--good)}#state.busy:before{background:var(--warning)}
 .credit{margin:2rem 0 0;text-align:center;color:var(--hint);font-size:var(--small)}
 /* Handy: Die Leiste liegt über der Seite und schließt sich nach der Wahl. */
@@ -489,8 +509,11 @@ body:has(#kiosk:not([hidden])){overflow:hidden}
 .prefRow{display:flex;align-items:center;gap:.857rem;padding:.714rem 1.143rem;border-top:1px solid var(--line)}.prefRow:first-child{border-top:0}.prefRow>.what{flex:1;min-width:0}.prefRow .what b{display:block;font-weight:500}.prefRow .what small{display:block}.prefRow>.icon{color:var(--muted);width:1.286rem;height:1.286rem}.prefRow :is(select,input:not([type=checkbox])){width:16rem;max-width:45%}.prefRow.off .what b{color:var(--muted)}
 .prefRow.sub{padding-left:3.286rem}.prefRow.found{box-shadow:inset 3px 0 0 var(--accent)}.subHead{padding:.857rem 1.143rem .143rem 3.286rem;border-top:1px solid var(--line);color:var(--hint);font-size:var(--small)}.subHead+.prefRow{border-top:0}
 .prefRow .fold{width:2rem;min-height:2rem}.fold:after{content:'';width:.429rem;height:.429rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:45deg;translate:0 -.143rem;transition:rotate var(--quick)}.fold[aria-expanded=true]:after{rotate:225deg;translate:0 .143rem}.fold.none{visibility:hidden}
-.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr));gap:.857rem;margin:.571rem 0 1.143rem}.picks button{display:grid;gap:.429rem;align-content:start;padding:.571rem;text-align:left;white-space:normal;background:var(--box);border-radius:var(--r-panel)}.picks button:hover{background:var(--hover)}.picks [aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.pickBox{position:relative;display:grid}.pickBox>.iconButton{position:absolute;top:.286rem;right:.286rem;background:var(--box);border-color:transparent}.picks b{font-weight:600}.picks small{font-weight:400}.picks .withIcon{padding:.143rem .286rem}
-.picks.small{grid-template-columns:repeat(auto-fill,minmax(7rem,1fr))}.picks.small button{justify-items:center;text-align:center}.picks img{width:3.429rem;height:3.429rem}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr));gap:.857rem;margin:.571rem 0 1.143rem}.picks button{display:grid;gap:.429rem;align-content:start;padding:.571rem;text-align:left;white-space:normal;background:var(--box);border-radius:var(--r-panel)}.picks button:hover{background:var(--hover)}.picks [aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.pickBox{position:relative;display:grid}.pickBox>.iconButton{position:absolute;top:.286rem;right:.286rem;background:var(--box);border-color:transparent}.picks b{font-weight:600}.picks small{font-weight:400}.picks .withIcon{display:flex;align-items:center;gap:.429rem;padding:.143rem .286rem}.picks .withIcon img{width:1.429rem;height:1.429rem}
+/* Personalisierung und Prompts */
+.logoBox{display:inline-grid;place-items:center;height:4.571rem;min-width:4.571rem;max-width:14rem;padding:.571rem;border:1px solid var(--line);border-radius:var(--r-control);background:var(--side)}.logoBox img{display:block;height:3.429rem;max-width:12.857rem;object-fit:contain}
+.colourRow{display:flex;flex-wrap:wrap;align-items:end;gap:1.143rem;margin:.857rem 0}.colourRow label{display:grid;gap:.286rem;color:var(--muted);font-size:var(--small)}.colourRow input{width:5.714rem;padding:.143rem;cursor:pointer}.colourRow .preview{width:11.429rem}
+.promptForm{padding:1.143rem 0;border-top:1px solid var(--line)}.promptForm:first-child{border-top:0;padding-top:.286rem}.promptForm p{margin:.286rem 0 .571rem}.promptForm .flex{margin-top:.571rem}.fixedRules{white-space:pre-line}
 /* Vorschau eines Designs in seinen eigenen Farben */
 .preview{display:block;width:100%;aspect-ratio:16/9;border-radius:var(--r-control);border:1px solid var(--edge)}
 .arrange{list-style:none;margin:0;padding:0}.arrange .prefRow{background:var(--box);border-top:1px solid var(--line)}.prefGroup>.arrange:first-child>:first-child .prefRow{border-top:0}.arrange .prefRow.moving{opacity:.5}.arrange .prefRow.goal{box-shadow:inset 0 2px 0 var(--accent)}.handle{cursor:grab;color:var(--hint);touch-action:none}.star[aria-pressed=true]{color:var(--warning)}
@@ -503,7 +526,7 @@ body:has(#kiosk:not([hidden])){overflow:hidden}
 /* --- Anmeldeseite --------------------------------------------------------- */
 .login{position:relative;width:min(100% - 2*var(--gutter),27rem);margin:12vh auto 0;padding:2rem;text-align:center;border-radius:var(--r-dialog);max-width:none}.login .button{justify-content:center;width:100%;min-height:2.857rem}.login .warning{text-align:left}
 .login .aiForm{grid-template-columns:minmax(0,1fr);text-align:left;margin:1.143rem 0}.login .aiForm input{min-height:2.857rem}.login .microsoft{gap:.857rem;margin-top:1.143rem;background:#fff;color:#1b1b1b;border-color:#8c8c8c;font-weight:600}.login .microsoft:hover{background:#f0f0f0;color:#1b1b1b}
-.login .button.primary{color:var(--primary-ink);border-color:transparent}.login .langSelect{position:absolute;top:1rem;right:1rem;width:5.714rem}.loginIcon{display:block;margin:0 auto .857rem}.login .credit{margin:1.714rem 0 0}
+.login .button.primary{color:var(--primary-ink);border-color:transparent}.login .langSelect{position:absolute;top:1rem;right:1rem;width:5.714rem}.loginIcon{display:block;width:auto;height:5.143rem;max-width:100%;object-fit:contain;margin:0 auto .857rem}.login .greeting{color:var(--muted);margin:.286rem 0 1.143rem}.login .credit{margin:1.714rem 0 0}
 @media(max-width:22em){.metrics,.cards{grid-template-columns:minmax(0,1fr)!important}}
 @media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important}}
 :root.still *{transition-duration:.01ms!important}

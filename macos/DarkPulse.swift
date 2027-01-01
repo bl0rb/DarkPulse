@@ -3,6 +3,7 @@
 // Die App startet den Server (start.py, dasselbe Programm wie im Container) und zeigt seine Seite in einer WebKit-Ansicht.
 // Alles Fachliche steckt im Server und in der Seite. Hier geht es nur um Fenster, Menüs, Dateien und Mitteilungen.
 import AppKit
+import CryptoKit
 import UserNotifications
 import WebKit
 
@@ -36,6 +37,8 @@ func lagebild(_ arguments: [String]) -> Process {
 /// Der laufende Server. Seine Ausgabe geht ins Protokoll, die erste Adresse darin ist die Seite.
 final class Server {
     private let process = lagebild([])
+    /// Die App hat keine Anmeldung. Nur wer diesen Schlüssel kennt, kommt an die Seite, und er gilt bis zum Ende dieses Servers.
+    private let key = SymmetricKey(size: .bits256).withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
     private let input = Pipe(), output = Pipe()
     private var log: FileHandle?, pending = Data(), found = false
     private(set) var lastLines: [String] = []
@@ -66,7 +69,17 @@ final class Server {
             // Kurz warten, damit die letzten Zeilen mit dem Grund schon gelesen sind.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.ended?() }
         }
+        process.environment?["LAGEBILD_APP_SCHLUESSEL"] = key
         try process.run()
+    }
+
+    /// Adresse, die den Aufrufer hineinlässt. Sie gilt eine Minute und nur einmal, siehe app_login in app.py.
+    func entrance(_ home: URL) -> URL {
+        let time = String(Int(Date().timeIntervalSince1970)), salt = UUID().uuidString
+        let proof = HMAC<SHA256>.authenticationCode(for: Data("\(time).\(salt)".utf8), using: SymmetricKey(data: Data(key.utf8)))
+        var parts = URLComponents(url: home.appendingPathComponent("login/app"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [.init(name: "zeit", value: time), .init(name: "zufall", value: salt), .init(name: "beleg", value: proof.map { String(format: "%02x", $0) }.joined())]
+        return parts.url!
     }
 
     private func take(_ data: Data) {
@@ -106,7 +119,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     private var window: NSWindow!, web: WKWebView!, starting: NSStackView!
     private var item: NSStatusItem!
     private var status: [String: Any] = [:]
-    private var signingIn = false, quitting = false, backingUp = false, hideAfterFullScreen = false
+    private var design = "", quitting = false, backingUp = false, hideAfterFullScreen = false
     private var saving: [ObjectIdentifier: (part: URL, target: URL)] = [:]
     private var activity: NSObjectProtocol?
     private let updater = Updater()
@@ -121,6 +134,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         NSWindow.allowsAutomaticWindowTabbing = false  // Es gibt nur ein Fenster.
         NSApp.mainMenu = mainMenu()
         makeWindow()
+        if let kept = UserDefaults.standard.data(forKey: "icon") { showIcon(kept) }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "DarkPulse")
         item.button?.imagePosition = .imageLeading
@@ -141,10 +155,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         starting.isHidden = false
         web.isHidden = true
         server.ready = { [weak self] url in
-            // „localhost“, weil Microsoft nur dorthin zurückschickt. Unter 127.0.0.1 gälte die Anmeldung beim nächsten Start nicht mehr.
+            // „localhost“ wie bisher, denn das Fenster merkt sich Einstellungen je Adresse.
             guard let self, let port = url.port, let url = URL(string: "http://localhost:\(port)") else { return }
             home = url
-            web.load(URLRequest(url: url))
+            enter()
         }
         server.ended = { [weak self] in self?.serverEnded() }
         do { try server.start() } catch { serverEnded(error.localizedDescription) }
@@ -304,7 +318,6 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     }
 
     func isHome(_ url: URL?) -> Bool {
-        // localhost gehört dazu, weil Microsoft nach der Anmeldung nur dorthin zurückschickt.
         guard let url, let home else { return false }
         return url.scheme == "http" && url.port == home.port && ["127.0.0.1", "localhost"].contains(url.host ?? "")
     }
@@ -375,10 +388,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         func line(_ text: String) { menu.addItem(entry(text, nil)) }
-        if home == nil {
+        if home == nil || status["signedIn"] as? Bool != true {
             line(t("Lagebild startet …", "Lagebild is starting …"))
-        } else if status["signedIn"] as? Bool != true {
-            line(t("Nicht angemeldet", "Not signed in"))
         } else {
             for name in ["own", "world"] { if let text = status[name] as? String, !text.isEmpty { menu.addItem(entry(text, #selector(openOverview))) } }
             if let text = status["state"] as? String, !text.isEmpty { line(text) }
@@ -403,6 +414,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
     func take(_ status: [String: Any]) {
         self.status = status
+        if let wanted = status["design"] as? String, wanted != design { dressIcon(wanted) }
         if let light = status["hell"] as? Bool {
             let system = status["system"] as? Bool == true, kept = UserDefaults.standard
             if light != kept.bool(forKey: "hell") || system != kept.bool(forKey: "system") {
@@ -412,6 +424,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             }
         }
         showStatus()
+    }
+
+    /// Das Symbol im Dock nimmt die Farben des gewählten Designs an. Der Server färbt es, damit Seite und App dasselbe zeigen.
+    /// Im Finder bleibt das Symbol aus der App, denn die darf sich nicht selbst verändern.
+    private func dressIcon(_ wanted: String) {
+        guard let home, var parts = URLComponents(url: home.appendingPathComponent("icons/darkpulse.svg"), resolvingAgainstBaseURL: false) else { return }
+        design = wanted
+        parts.queryItems = [.init(name: "design", value: wanted)]
+        URLSession.shared.dataTask(with: parts.url!) { [weak self] data, answer, _ in
+            guard let data, (answer as? HTTPURLResponse)?.statusCode == 200 else { return }
+            DispatchQueue.main.async {
+                guard let self, self.design == wanted, self.showIcon(data) else { return }
+                UserDefaults.standard.set(data, forKey: "icon")  // Beim nächsten Start gleich das richtige
+            }
+        }.resume()
+    }
+
+    @discardableResult private func showIcon(_ data: Data) -> Bool {
+        guard let shape = NSImage(data: data), shape.isValid else { return false }
+        // Ränder wie bei allen Symbolen von macOS: 824 von 1024 Punkten
+        NSApp.applicationIconImage = NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { _ in
+            shape.draw(in: NSRect(x: 100, y: 100, width: 824, height: 824))
+            return true
+        }
+        return true
     }
 
     private func showStatus() {
@@ -436,9 +473,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     @objc func openNotes() { go("einstellungen/mitteilungen") }
     @objc func openOverview() { go("uebersicht") }
     @objc func refresh() { web.evaluateJavaScript("document.getElementById('refresh')?.click()") }
-    @objc func openInBrowser() { if let home { NSWorkspace.shared.open(home) } }
+    @objc func openInBrowser() { if let home, let server { NSWorkspace.shared.open(server.entrance(home)) } }
+    private func enter() { if let home, let server { web.load(URLRequest(url: server.entrance(home))) } }
     /// Nicht „reload“: So heißt schon eine Methode der WebKit-Ansicht, und die käme im Menü zuerst an die Reihe.
-    @objc func reloadPage() { if isHome(web.url) { web.reload() } else if let home { web.load(URLRequest(url: home)) } }
+    @objc func reloadPage() { if isHome(web.url) { web.reload() } else { enter() } }
     @objc func larger() { zoom(min(web.pageZoom + 0.1, 3)) }
     @objc func smaller() { zoom(max(web.pageZoom - 0.1, 0.5)) }
     @objc func actualSize() { zoom(1) }
@@ -523,12 +561,7 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         if action.shouldPerformDownload { return decisionHandler(isHome(web.url) ? .download : .cancel) }
-        if isHome(url) {
-            // Von hier führt der Weg über Microsoft und womöglich weitere Anmeldeseiten zurück. So lange bleibt alles im Fenster.
-            if action.targetFrame?.isMainFrame ?? true { signingIn = url.path == "/login" || url.path == "/login/setup" }
-            return decisionHandler(.allow)
-        }
-        if signingIn || !isHome(web.url) || url.host == "login.microsoftonline.com" { return decisionHandler(url.scheme == "https" || url.absoluteString == "about:blank" ? .allow : .cancel) }
+        if isHome(url) || url.absoluteString == "about:blank" { return decisionHandler(.allow) }
         outside(url)
         decisionHandler(.cancel)
     }
@@ -539,6 +572,11 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     }
 
     func webView(_ web: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        // Der Zugang fehlt, etwa weil jemand die Cookies gelöscht hat. Die App holt sich dann einfach einen neuen.
+        if response.isForMainFrame, isHome(response.response.url), (response.response as? HTTPURLResponse)?.statusCode == 401 {
+            decisionHandler(.cancel)
+            return enter()
+        }
         let kind = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         decisionHandler(isHome(response.response.url) && kind.hasPrefix("attachment") ? .download : .allow)
     }
@@ -546,14 +584,13 @@ extension App: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         starting.isHidden = true
         web.isHidden = false
-        if isHome(web.url) { signingIn = false } else { take([:]) }
+        if !isHome(web.url) { take([:]) }
     }
 
     func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // Ein abgebrochener Aufruf ist kein Fehler, etwa wenn aus einer Seite ein Download wird.
         let error = error as NSError
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled), !(error.domain == "WebKitErrorDomain" && error.code == 102), server?.running == true else { return }
-        signingIn = false
         tell(t("Die Seite ließ sich nicht laden", "The page could not be loaded"), error.localizedDescription)
     }
 
@@ -779,7 +816,7 @@ extension App: UNUserNotificationCenterDelegate {
     }
 }
 
-/// Nimmt Nachrichten der Seite an, aber nur von Lagebild selbst, nie von einer Anmeldeseite.
+/// Nimmt Nachrichten der Seite an, aber nur von Lagebild selbst.
 final class Bridge: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private weak var app: App?
     init(_ app: App) { self.app = app }
@@ -793,7 +830,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWith
         static requestPermission() { return send({frage: true}) }
         static clicked(tag) {
           const note = shown.get(tag)
-          // Nach einem Neuladen, etwa nach der Anmeldung, kennt die Seite ältere Mitteilungen nicht mehr.
+          // Nach einem Neuladen kennt die Seite ältere Mitteilungen nicht mehr.
           if (note) note.onclick?.(); else location.hash = /^lagebild\\d*$/.test(tag) ? '#hinweise' : '#uebersicht'
         }
         constructor(title, {body = '', tag = String(Math.random())} = {}) {
