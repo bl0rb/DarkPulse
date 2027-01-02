@@ -13,6 +13,7 @@ Beim Start ergänzt Lagebild fehlende Tabellen und Spalten selbst. Bestehende Ta
 | 2.5 | `tasks`, `task_log` |
 | 1.0.5 | `preferences` für persönliche Einstellungen. In `tasks` kommen die Felder `person` und `empfehlung` im gespeicherten JSON dazu, die Tabelle bleibt gleich |
 | 1.0.7 | In `settings` kommen `marke` und `marke_logo` für die Personalisierung dazu, bei `ki` das Feld `prompts`. Die Tabellen bleiben gleich |
+| 1.0.8 | `guidance` für Meldungen von NIST und BSI, in `meta` der Eintrag `nist_timelines` mit den Fristen je Verfahren |
 
 **Persönliche Einstellungen:** Beim ersten Start mit dieser Tabelle bekommt jedes vorhandene Konto einen Eintrag ohne Arbeitsprofil und behält damit alles, was es kannte. Der Merker `preferences_since` in `meta` sorgt dafür, dass das nur einmal geschieht. Spätere Konten haben keinen Eintrag und beginnen mit dem Profil „Standard“. Die bisherige Wahl des Designs stand nur im Browser und wandert beim ersten Öffnen ins Konto.
 
@@ -36,6 +37,7 @@ Alle Aufrufe brauchen eine Sitzung, Änderungen zusätzlich eine passende `Origi
 | `GET /risiken` | „Was betrifft uns wirklich?“ |
 | `GET /data`, `GET /ransomware` | neu: `relevance=35`, `60` oder `80` und `sort=relevance` |
 | `GET /radar?branche=A\|B&tage=30` | Branchenradar, 7, 30, 90 oder 365 Tage |
+| `GET /empfehlungen` | Empfehlungen, Fristen je Verfahren und Meldungen von NIST und BSI |
 | `GET /verlauf?tage=90&a=…&b=…` | Tageswerte, Risiken und Vergleich zweier Tage |
 | `POST /archiv/dauer` (V) | Aufbewahrung |
 | `GET /akteure`, `/akteure?id=…`, `POST /akteure/merken` | Angreifergruppen, beobachten und Schreibweisen zusammenlegen |
@@ -99,7 +101,7 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 
 | Grenze | Wert |
 | --- | --- |
-| RSS-Feed oder einzelner Hinweis, entpackt | 10 MB |
+| RSS-Feed, Übersichtsseite oder einzelner Hinweis, entpackt | 10 MB |
 | NVD, CVE List, EPSS, Microsoft, KEV, GitHub, Have I Been Pwned, Ransomware-Quellen und TED, entpackt | 100 MB, davon höchstens 75 MB übertragen |
 | Einzelne Hinweise je Quelle und Abruf | 260 Stück und zehn Minuten. Der Rest bleibt offen, wird bei der Quelle genannt und kommt beim nächsten Abruf zuerst |
 | Gleichzeitige Verbindungen zum Webserver | 128, weitere erhalten sofort die Antwort 503 |

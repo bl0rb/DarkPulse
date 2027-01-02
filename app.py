@@ -21,7 +21,7 @@ import webbrowser
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote, urlencode
@@ -33,6 +33,7 @@ import berichte
 import entra
 import deutsch
 import eigene
+import empfehlungen
 import ketten
 import ki
 import konto
@@ -71,6 +72,10 @@ CERT_VDE = 'https://certvde.com/de/advisories/feeds/rss/'
 AWS = 'https://aws.amazon.com/security/security-bulletins/rss/feed/'
 NHS = 'https://digital.nhs.uk/feed/cyber-alerts-feed.xml'
 BREACHES = 'https://haveibeenpwned.com/api/v3/breaches'
+NIST_STATUS = 'https://csrc.nist.gov/csrc/media/Projects/crypto-transitions/data/crypto-status.json'
+GUIDANCE = {'NIST CSRC': ('https://csrc.nist.gov/news', sources.nist_news),
+            'BSI Meldungen': ('https://www.bsi.bund.de/DE/Service-Navi/Presse/Alle-Meldungen-News/alle-meldungen-news_node.html', sources.bsi_news)}
+TIMELINES = 'NIST Kryptofristen'
 CISCO = 'https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml'
 FORTINET = 'https://filestore.fortinet.com/fortiguard/rss/ir.xml'
 MSRC = 'https://api.msrc.microsoft.com/cvrf/v3.0/'
@@ -83,6 +88,7 @@ lock = threading.Lock()
 
 # So lange gilt eine Meldung nach dem ersten Abruf als neu oder geändert, in Minuten.
 NEW_FOR = 24*60
+GUIDANCE_DAYS = 365
 
 
 # --- Datenbank ------------------------------------------------------------
@@ -132,6 +138,7 @@ def init():
             discovered TEXT, url TEXT, press TEXT, period TEXT);
         CREATE TABLE IF NOT EXISTS breaches(id TEXT PRIMARY KEY, title TEXT, domain TEXT, happened TEXT, added TEXT, accounts INTEGER, data TEXT,
             status TEXT, kind TEXT, summary TEXT, url TEXT);
+        CREATE TABLE IF NOT EXISTS guidance(url TEXT PRIMARY KEY, source TEXT, title TEXT, day TEXT);
         CREATE TABLE IF NOT EXISTS rejected(id TEXT PRIMARY KEY, day TEXT);
         CREATE TABLE IF NOT EXISTS seen(source TEXT, id TEXT, hash TEXT, first_seen TEXT, last_seen TEXT, state TEXT, since TEXT, PRIMARY KEY(source,id));
         CREATE INDEX IF NOT EXISTS seen_state ON seen(state,id);
@@ -760,6 +767,41 @@ def breaches():
         db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', ('Have I Been Pwned', max((b['added'] for b in entries), default=now())))
 
 
+def nist_timelines():
+    """Fristen je Verfahren aus dem Katalog von NIST. Der frühere Stand bleibt zum Vergleich, falls NIST eine Frist verschiebt."""
+    rows = empfehlungen.catalogue(document(NIST_STATUS))
+    with database() as db:
+        empfehlungen.compare(rows, json.loads(get_meta(db, 'nist_timelines') or '[]'), window()[1])
+        set_meta(db, 'nist_timelines', json.dumps(rows, ensure_ascii=False))
+        track(db, TIMELINES, {empfehlungen.key_of(r): digest(r['stufen']) for r in rows})
+        db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', (TIMELINES, now()))
+
+
+def guidance_news(source):
+    """Überschriften einer Übersichtsseite. Sie bleiben ein Jahr, denn Empfehlungen gelten länger als 30 Tage."""
+    url, read = GUIDANCE[source]
+    entries = read(document(url))
+    note_unread(source, entries.bad)
+    oldest = (dt.date.fromisoformat(window()[1])-dt.timedelta(days=GUIDANCE_DAYS)).isoformat()
+    entries = [e for e in entries if e['day'] >= oldest]
+    with database() as db:
+        # Nachträge stehen unter der alten Adresse mit neuem Datum und gelten als geändert.
+        db.executemany('INSERT OR REPLACE INTO guidance VALUES(?,?,?,?)', ((e['url'], source, e['title'], e['day']) for e in entries))
+        track(db, source, {e['url']: digest(e['title'], e['day']) for e in entries})
+        db.execute('INSERT OR REPLACE INTO feeds VALUES(?,?)', (source, max((e['day'] for e in entries), default=now())))
+
+
+def guidance(params):
+    """Empfehlungen und Fristen von NIST und BSI, dazu die neuesten Meldungen beider Stellen."""
+    with database() as db:
+        db.row_factory = sqlite3.Row
+        rows = json.loads(get_meta(db, 'nist_timelines') or '[]')
+        news = rows_of(db, """SELECT g.*,(SELECT state FROM seen WHERE seen.id=g.url AND seen.source=g.source) state FROM guidance g ORDER BY day DESC,title""")
+        fetched = {r['source']: dict(ok=r['ok'], error=bool(r['error'])) for r in db.execute('SELECT source,ok,error FROM fetches WHERE source IN ('+in_list((TIMELINES, *GUIDANCE))+')')}
+    return dict(empfehlungen.overview(rows, window()[1]), geprueft=empfehlungen.CHECKED, meldungen=[dict(n, krypto=bool(empfehlungen.CRYPTO.search(n['title']))) for n in news],
+                quellen=[dict(name=name, **fetched.get(name, dict(ok=None, error=False))) for name in (TIMELINES, *GUIDANCE)])
+
+
 def fortinet():
     store_advisories('Fortinet', load_details('Fortinet', feed('Fortinet', sources.fortinet, FORTINET),
                                               lambda e: e['csaf'] if e['csaf'].startswith('https://filestore.fortinet.com/') else '', apply_csaf))
@@ -955,9 +997,10 @@ def prune():
         old = (dt.date.fromisoformat(end)-dt.timedelta(days=60)).isoformat()
         db.execute('DELETE FROM seen WHERE last_seen<?',(old,))
         db.execute('DELETE FROM rejected WHERE day<?',(old,))
+        db.execute('DELETE FROM guidance WHERE day<?',((dt.date.fromisoformat(end)-dt.timedelta(days=GUIDANCE_DAYS)).isoformat(),))
         db.execute("UPDATE seen SET state='' WHERE state<>'' AND since<?",(now(-NEW_FOR),))
         db.execute("""UPDATE seen SET state='' WHERE state<>'' AND id NOT IN (SELECT id FROM n UNION SELECT id FROM k UNION SELECT id FROM advisories
-                      UNION SELECT title FROM reports UNION SELECT id FROM claims UNION SELECT id FROM breaches)""")
+                      UNION SELECT title FROM reports UNION SELECT id FROM claims UNION SELECT id FROM breaches UNION SELECT url FROM guidance) AND source<>?""", (TIMELINES,))
         db.execute('DELETE FROM briefings WHERE created<?',(start,))
     changed()
 
@@ -2070,9 +2113,10 @@ def search(params):
 
 HANDLERS = {'modified': nvd, 'Microsoft': msrc, 'GitHub Advisories': github, 'Cisco': cisco, 'Fortinet': fortinet,
             'BSI / CERT-Bund': bsi, 'CERT-EU': cert_eu, 'CERT.at': cert_at, 'CERT-FR': cert_fr, 'CERT@VDE': cert_vde, 'AWS': aws, 'NHS England': nhs,
-            'Have I Been Pwned': breaches, 'FIRST EPSS': epss, 'ransomware.live': ransomware_live, 'RansomLook': ransomlook, 'TED': awards}
+            'Have I Been Pwned': breaches, 'FIRST EPSS': epss, 'ransomware.live': ransomware_live, 'RansomLook': ransomlook, 'TED': awards,
+            TIMELINES: nist_timelines, **{name: partial(guidance_news, name) for name in GUIDANCE}}
 SOURCES = ['CISA','modified','CVE List','Microsoft','GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England','FIRST EPSS',
-           'ransomware.live','RansomLook','Have I Been Pwned','TED',*RSS]
+           'ransomware.live','RansomLook','Have I Been Pwned','TED',TIMELINES,*GUIDANCE,*RSS]
 # Diese Anbieter begrenzen Abrufe. Innerhalb der Frist gilt der letzte Stand als aktuell. Auch ein gescheiterter Abruf zählt.
 COOLDOWN = {'ransomware.live': 30, 'RansomLook': 30, 'GitHub Advisories': 15}
 
@@ -2080,7 +2124,8 @@ COOLDOWN = {'ransomware.live': 30, 'RansomLook': 30, 'GitHub Advisories': 15}
 # Der automatische Abruf richtet sich nach dem Rhythmus der Anbieter. Häufiger gäbe es dort nichts Neues, nur unnötige Last.
 # Abgezogen werden zwei Minuten Spielraum. Bei ransomware.live sind sie aufgeschlagen, weil 30 Minuten dort Pflicht sind.
 PACE = {'GitHub Advisories': 15, 'ransomware.live': 32, 'RansomLook': 30, 'CISA': 60, 'modified': 120, 'CVE List': 60, 'Microsoft': 120, 'Cisco': 60, 'Fortinet': 60, 'BSI / CERT-Bund': 30, 'CERT-EU': 60,
-        'CERT.at': 60, 'CERT-FR': 60, 'CERT@VDE': 240, 'AWS': 120, 'NHS England': 60, 'Have I Been Pwned': 60, 'CERT-EU Analysen': 240, 'SANS ISC': 30, 'FIRST EPSS': 240, 'BornCity': 60, 'Google News Deutsch': 30, 'CISA ICS Medical': 240, 'TED': 720}
+        'CERT.at': 60, 'CERT-FR': 60, 'CERT@VDE': 240, 'AWS': 120, 'NHS England': 60, 'Have I Been Pwned': 60, 'CERT-EU Analysen': 240, 'SANS ISC': 30, 'FIRST EPSS': 240, 'BornCity': 60, 'Google News Deutsch': 30, 'CISA ICS Medical': 240, 'TED': 720,
+        TIMELINES: 720, **dict.fromkeys(GUIDANCE, 240)}
 
 
 def cooling(name, limits=COOLDOWN):
@@ -5031,9 +5076,9 @@ ICON = '/icons/darkpulse.svg'
 STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),'/symbole.js':('symbole.js','text/javascript'),'/style.css':('style.css','text/css'),
           '/theme.js':('theme.js','text/javascript'),'/login.js':('login.js','text/javascript'),'/sprache.js':('sprache.js','text/javascript'),'/englisch.js':('englisch.js','text/javascript'),
           ICON:('icons/darkpulse.svg','image/svg+xml'),
-          '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/aufgabe.js':('aufgabe.js','text/javascript'),'/funktionen.js':('funktionen.js','text/javascript'),'/leiste.js':('leiste.js','text/javascript'),'/einstellungen.js':('einstellungen.js','text/javascript'),'/designs.css':('designs.css','text/css'),'/widgets.json':('widgets.json','application/json'),
+          '/raster.js':('raster.js','text/javascript'),'/widgets.js':('widgets.js','text/javascript'),'/profil.js':('profil.js','text/javascript'),'/radar.js':('radar.js','text/javascript'),'/empfehlungen.js':('empfehlungen.js','text/javascript'),'/hinweise.js':('hinweise.js','text/javascript'),'/verlauf.js':('verlauf.js','text/javascript'),'/massnahmen.js':('massnahmen.js','text/javascript'),'/aufgabe.js':('aufgabe.js','text/javascript'),'/funktionen.js':('funktionen.js','text/javascript'),'/leiste.js':('leiste.js','text/javascript'),'/einstellungen.js':('einstellungen.js','text/javascript'),'/designs.css':('designs.css','text/css'),'/widgets.json':('widgets.json','application/json'),
           '/world.json':('world.json','application/json')}
-API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/ki/prompts':ai_prompts,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
+API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/ki/prompts':ai_prompts,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/empfehlungen':guidance,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
 # Diese Antworten hängen von der angemeldeten Person ab.
 BY_PERSON = {'/tafeln':board_list,'/massnahmen':task_page,'/einstellungen':preferences}
 POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,'/ki/prompts/speichern':ai_prompt_save,

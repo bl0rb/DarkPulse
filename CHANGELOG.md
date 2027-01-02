@@ -1,5 +1,16 @@
 # Änderungen
 
+## 1.0.8 (02.01.2027)
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten.
+
+**Zurückwechseln** auf 1.0.7 geht. Wer das neue Widget „Fristen von NIST und BSI“ auf ein Dashboard gelegt hat, entfernt es vorher, denn die ältere Fassung kennt es nicht.
+
+- **Empfehlungen von NIST und BSI:** Eine neue Seite und ein Widget zeigen Fristen und Empfehlungen zu Kryptografie, etwa das Ende von P-256 und Ed25519 nach 2027 und den Rat des BSI zu mindestens 384 Bit. Jede Empfehlung nennt Geltung, Einschränkungen und Quelle. Eine Maßnahme ist einen Klick entfernt, bei festem Datum mit Frist.
+- **Fristen direkt von NIST:** Der Stand je Verfahren kommt zweimal täglich aus dem Katalog von NIST. Ändert NIST etwas, stehen das frühere Datum und ein Hinweis dabei.
+- **Neue Meldungen beider Stellen** erscheinen automatisch als Überschrift mit Link und bleiben zwölf Monate. Damit sind es 30 Quellen.
+- **Modul abschaltbar:** In den Profilen „Minimal“ und „Management“ ist es aus, sonst an.
+
 ## 1.0.7 (01.01.2027)
 
 **Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten. Die Nummer 1.0.6 ist nicht erschienen.

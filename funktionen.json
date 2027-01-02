@@ -50,6 +50,7 @@
  "threatActors": {"name": "Angreifergruppen", "text": "Profile der Gruppen, mit eigener Beobachtungsliste.", "bereich": "lage", "symbol": "maske", "standard": true},
  "sectorRadar": {"name": "Branchenradar", "text": "Wie stark einzelne Branchen gerade betroffen sind.", "bereich": "lage", "symbol": "raster", "standard": true},
  "worldMap": {"name": "Weltkarte", "text": "Alle Karten, auf der Übersicht, bei Meldungen und Ransomware.", "bereich": "lage", "symbol": "globus", "standard": true},
+ "guidance": {"name": "Empfehlungen", "text": "Fristen und Empfehlungen von NIST und BSI zu Kryptografie.", "bereich": "lage", "symbol": "kalender", "standard": true},
  "ticker": {"name": "Nachrichtenticker", "text": "Laufband mit den neuesten Schlagzeilen.", "bereich": "lage", "symbol": "sender", "standard": true},
 
  "watchlist": {"name": "Watchlist", "text": "Eure Produkte, abgeglichen mit jeder Schwachstelle.", "bereich": "umgebung", "symbol": "auge", "standard": true},
@@ -86,7 +87,7 @@
 },
 "menue": [
  ["arbeit", "Arbeitsbereich", ["uebersicht", "hinweise", "massnahmen", "briefing"]],
- ["lage", "Bedrohungslage", ["meldungen", "ransomware", "gruppen", "radar"]],
+ ["lage", "Bedrohungslage", ["meldungen", "ransomware", "gruppen", "radar", "empfehlungen"]],
  ["umgebung", "Meine Umgebung", ["watchlist", "lieferketten", "risikoprofil", "tenable"]],
  ["analyse", "Analyse", ["auswertung", "verlauf"]]
 ],
@@ -99,6 +100,7 @@
  "ransomware": {"name": "Ransomware", "symbol": "schloss", "funktionen": ["ransomware"]},
  "gruppen": {"name": "Angreifergruppen", "symbol": "maske", "funktionen": ["threatActors"]},
  "radar": {"name": "Branchenradar", "symbol": "raster", "funktionen": ["sectorRadar"]},
+ "empfehlungen": {"name": "Empfehlungen", "symbol": "kalender", "funktionen": ["guidance"]},
  "watchlist": {"name": "Watchlist", "symbol": "auge", "funktionen": ["watchlist"]},
  "lieferketten": {"name": "Lieferketten", "symbol": "netz", "funktionen": ["supplyChain"]},
  "risikoprofil": {"name": "Risikoprofil", "symbol": "schild", "funktionen": ["riskProfile"]},
@@ -110,11 +112,11 @@
  "minimal": {"name": "Minimal", "text": "Ein schlanker Schwachstellenmonitor.", "symbol": "auge", "vorlage": "schwachstellen",
   "an": ["dashboard", "news", "cves", "watchlist", "search", "metrics", "advice"]},
  "standard": {"name": "Standard", "text": "Für den täglichen Security-Betrieb.", "symbol": "schild", "vorlage": "start",
-  "an": ["dashboard", "alerts", "tasks", "briefing", "search", "news", "cves", "advisories", "worldMap", "watchlist", "riskProfile", "relevance", "analytics", "reports", "ai", "metrics", "charts", "trends", "rankings", "advice", "activity"]},
+  "an": ["dashboard", "alerts", "tasks", "briefing", "search", "news", "cves", "advisories", "guidance", "worldMap", "watchlist", "riskProfile", "relevance", "analytics", "reports", "ai", "metrics", "charts", "trends", "rankings", "advice", "activity"]},
  "betrieb": {"name": "Security Operations", "text": "Für operative Security-Teams, mit Kanban und Tenable.", "symbol": "sirene", "vorlage": "soc",
-  "an": ["dashboard", "alerts", "tasks", "tasks.kanban", "search", "news", "cves", "advisories", "ransomware", "ticker", "watchlist", "relevance", "tenable", "analytics", "history", "reports", "ai", "metrics", "charts", "trends", "rankings", "advice", "activity"]},
+  "an": ["dashboard", "alerts", "tasks", "tasks.kanban", "search", "news", "cves", "advisories", "guidance", "ransomware", "ticker", "watchlist", "relevance", "tenable", "analytics", "history", "reports", "ai", "metrics", "charts", "trends", "rankings", "advice", "activity"]},
  "lage": {"name": "Threat Intelligence", "text": "Für die Beobachtung der Bedrohungslage.", "symbol": "globus", "vorlage": "start",
-  "an": ["dashboard", "briefing", "search", "news", "cves", "advisories", "ransomware", "threatActors", "sectorRadar", "worldMap", "ticker", "watchlist", "supplyChain", "relevance", "analytics", "history", "reports", "ai", "metrics", "charts", "trends", "rankings", "activity"]},
+  "an": ["dashboard", "briefing", "search", "news", "cves", "advisories", "guidance", "ransomware", "threatActors", "sectorRadar", "worldMap", "ticker", "watchlist", "supplyChain", "relevance", "analytics", "history", "reports", "ai", "metrics", "charts", "trends", "rankings", "activity"]},
  "leitung": {"name": "Management", "text": "Für Geschäftsführung und IT-Leitung.", "symbol": "koffer", "vorlage": "leitung",
   "an": ["dashboard", "briefing", "riskProfile", "relevance", "reports", "ai", "metrics", "charts", "trends", "rankings", "advice"], "aus": ["reports.csv"]},
  "alles": {"name": "Vollständig", "text": "Alles, was verfügbar und für dich erlaubt ist.", "symbol": "raster", "vorlage": "start", "an": "*"}

@@ -28,6 +28,7 @@ import app
 import datenbank
 import deutsch
 import eigene
+import empfehlungen
 import funktionen
 import entra
 import hersteller
@@ -2023,7 +2024,7 @@ class NewSourceTest(Base):
         large = {url for url, most in found.items() if most == 75000000}
         self.assertEqual(large, {app.KEV, app.NVD.format('modified'), app.RELEASE, app.EPSS, app.MSRC + 'updates', app.BREACHES, app.RANSOMLOOK, app.ketten.TED,
                                  app.GITHUB.format('2025-01-01', '2025-01-30T23:59:59Z'), app.RANSOMWARE_LIVE.format(2024, 12)})
-        small = {app.BSI, app.CERT_EU, app.CERT_AT, app.CERT_FR[0], app.CERT_VDE, app.AWS, app.NHS, app.CISCO, app.FORTINET, *app.RSS.values()}
+        small = {app.BSI, app.CERT_EU, app.CERT_AT, app.CERT_FR[0], app.CERT_VDE, app.AWS, app.NHS, app.CISCO, app.FORTINET, app.NIST_STATUS, *(url for url, _ in app.GUIDANCE.values()), *app.RSS.values()}
         self.assertEqual({url: most for url, most in found.items() if url not in large}, dict.fromkeys(small, 10000000))
         # Entpackt gilt dieselbe Grenze. curl selbst zählt nur, was übertragen wird.
         with self.curl(b'x' * 10000001, 0):
@@ -4433,7 +4434,8 @@ class LanguageTest(unittest.TestCase):
         self.assertEqual(self.missing([*(f[k] for part in ('funktionen', 'profile') for f in funktionen.REGISTER[part].values() for k in ('name', 'text', 'gruppe') if k in f), *funktionen.REGISTER['bereiche'].values(), *funktionen.REGISTER['bedingungen'].values(), *(p['name'] for p in funktionen.PAGES.values())]), [], 'funktionen.json')
         self.assertEqual(self.missing(t for name, text, _ in tafeln.TEMPLATES.values() for t in (name, text)), [], 'Vorlagen')
         self.assertEqual(self.missing([*profil.BRANCH_NAMES, *profil.KINDS, *profil.STEPS, *(t[k] for t in profil.templates() for k in ('name', 'text')), *(v[0] for v in regeln.FIELDS.values()), *(t['name'] for t in regeln.templates()), *(n for f in regeln.FIELDS.values() if f[1] == 'wahl' for n in f[2].values())]), [], 'Auswahllisten')
-        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js', 'aufgabe.js', 'funktionen.js', 'leiste.js', 'einstellungen.js', 'theme.js'):
+        self.assertEqual(self.missing([*(t for e in empfehlungen.ENTRIES for t in (e['titel'], e['kurz'], e['grenzen'], e['fuer'], e['fristart'], *e['tun'], *(q['text'] for q in e['quellen']))), *empfehlungen.USES.values()]), [], 'empfehlungen.json')
+        for name in ('app.js', 'login.js', 'raster.js', 'widgets.js', 'profil.js', 'radar.js', 'empfehlungen.js', 'hinweise.js', 'verlauf.js', 'massnahmen.js', 'aufgabe.js', 'funktionen.js', 'leiste.js', 'einstellungen.js', 'theme.js'):
             lines = [l for l in (app.ROOT / name).read_text(encoding='utf-8').split('\n') if not l.lstrip().startswith('//') and "mailto:" not in l]
             code = re.sub(r'const SUGGEST=\{.*?\n\}', '', '\n'.join(lines), flags=re.S)
             # Nur Texte mit Leerzeichen oder Umlaut, einzelne Wörter sind im Programm oft Schlüssel.
