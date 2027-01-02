@@ -45,13 +45,14 @@ Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versione
 | `regeln.py` | Benachrichtigungsregeln, Ruhezeiten, Entdoppelung, Eskalation |
 | `melden.py` | Versand per E-Mail, Teams und Webhook |
 | `archiv.py` | Tageswerte, Branchenradar, Vergleich von Stichtagen, Angreiferprofile |
+| `empfehlungen.py`, `empfehlungen.json` | Empfehlungen von NIST und BSI, Fristen aus dem Katalog von NIST |
 | `massnahmen.py` | Maßnahmen: Felder, Status, Verlauf |
 | `berichte.py` | Persönliche Briefings und Berichtsvorlagen |
 | `raster.js` | Raster: Verschieben, Größe, Kollisionen, Tastatur, Rückgängig |
 | `widgets.json` | Zentrales Widget-Register, gelesen von Server und Browser |
 | `widgets.js` | Dashboards und Darstellung der Widgets |
 | `macos/`, `charts/darkpulse/` | macOS-App und Helm-Chart, siehe [TECHNIK.md](TECHNIK.md#macos-app) |
-| `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` | Seiten und Widgets der jeweiligen Bereiche |
+| `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js`, `empfehlungen.js` | Seiten und Widgets der jeweiligen Bereiche |
 | `funktionen.py`, `funktionen.json`, `funktionen.js` | Persönliche Funktionsauswahl: Register, Prüfung, Wirkung in der Oberfläche |
 | `leiste.js`, `einstellungen.js`, `aufgabe.js` | Kopf und Menü, Einstellungsseite, einzelne Maßnahme |
 | `theme.js`, `style.css`, `designs.css` | Aussehen: Auswahl, Designsystem, die sechs älteren Designs |
@@ -128,7 +129,7 @@ Nicht geprüft: die neue Oberfläche in Firefox, Bedienung im Fenster der macOS-
 
 ## Nächste Schritte
 
-1. Version 1.0.7 veröffentlichen, das erste Update, das die App ab 1.0.5 selbst einspielen kann
+1. Version 1.0.8 veröffentlichen
 2. Vor dem Update Datenbank und Schlüssel sichern
 3. E-Mail und Teams mit dem Testknopf unter „Hinweise“ erproben
 4. Angriffstechniken je Gruppe (MITRE ATT&CK), falls gewünscht

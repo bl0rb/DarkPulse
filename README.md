@@ -6,7 +6,7 @@
 
 **Die Sicherheitslage auf einen Blick. Auf dem eigenen Server, auf Deutsch und Englisch.**
 
-Morgens um acht: Eine neue Lücke macht Schlagzeilen, ein Lieferant ist gehackt worden, und die Leitung fragt: „Betrifft uns das?“ Die Antwort steckt in 27 verschiedenen Quellen. Oder in Lagebild.
+Morgens um acht: Eine neue Lücke macht Schlagzeilen, ein Lieferant ist gehackt worden, und die Leitung fragt: „Betrifft uns das?“ Die Antwort steckt in 30 verschiedenen Quellen. Oder in Lagebild.
 
 Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und ausgenutzte Schwachstellen, Warnungen von Herstellern und Behörden, Ransomware-Vorfälle und Presseberichte. Es gleicht sie mit euren Produkten und Lieferanten ab und zeigt, was heute zu tun ist, mit Beleg und Link zur Quelle.
 
@@ -44,7 +44,7 @@ Lagebild sammelt alle 15 Minuten, was für die IT-Sicherheit zählt: neue und au
 
 **Was es nicht ist:** kein Virenscanner und kein Ersatz für ein Sicherheitsteam. Lagebild zeigt, was öffentlich bekannt ist und was ihr hinterlegt habt. „Kein Treffer“ heißt nicht „sicher“.
 
-> **In English:** Lagebild is a self-hosted security dashboard. Every 15 minutes it collects vulnerabilities, confirmed exploitation, vendor and government advisories, ransomware incidents and news from 27 public sources, and matches them with your own products and suppliers. The interface is available in German and English. It runs with Docker, on Kubernetes with a Helm chart, or as a macOS app. The quickest start is `docker compose up -d`, then open <http://127.0.0.1:64411>.
+> **In English:** Lagebild is a self-hosted security dashboard. Every 15 minutes it collects vulnerabilities, confirmed exploitation, vendor and government advisories, ransomware incidents and news from 30 public sources, and matches them with your own products and suppliers. The interface is available in German and English. It runs with Docker, on Kubernetes with a Helm chart, or as a macOS app. The quickest start is `docker compose up -d`, then open <http://127.0.0.1:64411>.
 
 **Inhalt:** [Warum Lagebild?](#warum-lagebild) · [Drei Wege zum Start](#drei-wege-zum-start) · [Nutzung](#nutzung) · [Funktionen](#funktionen) · [Datenquellen](#datenquellen) · [Sicherheit](#sicherheit) · [Entwicklung](#entwicklung)
 
@@ -65,7 +65,7 @@ Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt,
 | Weg | So geht es |
 | --- | --- |
 | **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
-| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.7 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.8 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
 | **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
 
 Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
@@ -87,7 +87,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
-| Bestimmte Version | `LAGEBILD_VERSION=1.0.7 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=1.0.8 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -138,7 +138,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start mit Helm
 
 ```bash
-helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.7 --namespace lagebild --create-namespace
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.8 --namespace lagebild --create-namespace
 ```
 
 Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
@@ -212,6 +212,7 @@ Die App nimmt nur Verbindungen vom eigenen Rechner an und läuft auch neben Dock
 | Welche Schwachstellen und Meldungen gibt es zu einem Thema? | **Meldungen** oder das Suchfeld |
 | Welche Gruppen greifen welche Branchen an? | **Ransomware** und **Angreifergruppen** |
 | Was passiert in unserer Branche? | **Branchenradar** |
+| Welche Verfahren empfehlen NIST und BSI, und bis wann müssen wir umstellen? | **Empfehlungen** |
 | Wie hat sich unsere eigene Lage entwickelt? | **Verlauf** |
 | Was zählt für uns besonders? | **Risikoprofil** |
 | Wie entwickelt sich das über Jahre? | **Auswertung** |
@@ -239,6 +240,7 @@ Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit
 - **Hinweise:** Regeln mit UND und ODER, Ruhezeit, Tageszusammenfassung und Eskalation, auf Wunsch als [Mitteilung](#mitteilungen), per E-Mail, Teams oder Webhook
 - **Maßnahmen:** aus Hinweisen, Meldungen, Schwachstellen und Risiken, mit Verantwortlichen, Frist, Wiedervorlage, Kommentaren und Verlauf. Als Liste mit wählbaren Spalten oder als Kanban-Board, siehe [Maßnahmen](#maßnahmen)
 - **Branchenradar, Angreifergruppen und Verlauf:** Entwicklungen über bis zu ein Jahr, soweit Daten vorliegen
+- **Empfehlungen von NIST und BSI:** Fristen und Empfehlungen zu Kryptografie, etwa das Ende von P-256 und Ed25519 nach 2027 oder der Rat zu mindestens 384 Bit, mit Geltung, Einschränkungen, Quelle und Maßnahme samt Frist, siehe [Empfehlungen](#empfehlungen-von-nist-und-bsi)
 - **Persönliche Briefings und Berichte:** sechs Briefings und acht Berichtsvorlagen, als PDF oder JSON, dazu Tabellen für Excel
 - **Vorlage „Lage auf einen Blick“:** Management-Ansicht mit Bedrohungsstufe, sechs Kennzahlen mit Verlauf und Sprung auf die passende Seite, Weltkarte und Säulen je Tag, die zehn neuesten [wichtigen Meldungen](#wichtige-meldungen), den am stärksten betroffenen Lieferanten als Kettenbild und den drei dringendsten Updates. Ist eine KI eingerichtet, steht dort auch eine kurze Zusammenfassung für die Leitung. Ein Klick auf Land oder Säule schlüsselt weiter auf, die Länder stehen auch als Liste neben der Karte. Die Kennzahlen gelten für die letzten 7 Tage mit heute, der Vergleich zur Vorwoche rechnet nur mit vollen Tagen (UTC). Gezählt werden wahlweise gebündelte Ransomware-Vorfälle, meist unbestätigte Behauptungen der Täter, oder Presseberichte, nie beides zusammen
 - **Briefing:** relevante Änderungen, Beobachtungspunkte und priorisierte Updates nach festen Regeln, „Was ist neu?“ für die letzten 24 Stunden, Nachrichtenticker und die offengelegte Berechnung der Bedrohungsstufe
@@ -258,7 +260,7 @@ Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit
 
 ### Automatischer Abruf
 
-Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, die deutsche Nachrichtensuche, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at, CERT-FR, NHS England und Have I Been Pwned stündlich, NVD, Microsoft und AWS alle zwei Stunden, BornCity stündlich, EPSS, CERT@VDE, CISA ICS Medical und die CERT-EU-Analysen alle vier Stunden, TED zweimal täglich. Bei GitHub, Ransomware.live und RansomLook gilt der Abstand auch nach einem gescheiterten Abruf und beim Abruf von Hand. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
+Alle 15 Minuten startet ein Abruf. Jede Quelle wird dabei höchstens so oft angefragt, wie sie neue Daten veröffentlicht: Berichte und GitHub alle 15 Minuten, BSI, SANS ISC, die deutsche Nachrichtensuche, Ransomware.live und RansomLook alle 30 Minuten, CISA, CVE List, Cisco, Fortinet, CERT-EU, CERT.at, CERT-FR, NHS England und Have I Been Pwned stündlich, NVD, Microsoft und AWS alle zwei Stunden, BornCity stündlich, EPSS, CERT@VDE, CISA ICS Medical, die CERT-EU-Analysen und die Meldungen von NIST und BSI alle vier Stunden, TED und die Fristen von NIST zweimal täglich. Bei GitHub, Ransomware.live und RansomLook gilt der Abstand auch nach einem gescheiterten Abruf und beim Abruf von Hand. Die Abstände stehen in `PACE` und `COOLDOWN` in `app.py`.
 
 „Neu“ und „Geändert“ bleiben 24 Stunden stehen.
 
@@ -284,6 +286,16 @@ Unter **Einstellungen → Benachrichtigungen** lassen sich acht Arten einzeln ei
 - **Wichtige Meldungen** sind die [wichtigen Meldungen](#wichtige-meldungen) der Startseite. Jeder Vorfall meldet sich einmal, weitere Berichte dazu nicht. Ein Klick öffnet Bewertung und Berichte. Kommen mehr als drei auf einmal, fasst Lagebild sie zusammen.
 
 Sie kommen, solange Lagebild geöffnet und jemand angemeldet ist. Endet die Sitzung nach zwölf Stunden, sagt eine letzte Mitteilung Bescheid. Wer auch dann nichts verpassen will, richtet eine Regel mit E-Mail oder Teams ein.
+
+### Empfehlungen von NIST und BSI
+
+Die Seite **Empfehlungen** besteht aus drei Teilen:
+
+- **Empfehlungen und Fristen:** geprüfte Zusammenfassungen mit Geltung, Einschränkungen und Link zum Original. Ein Klick legt daraus eine Maßnahme an, die Frist ist schon eingetragen. Die Texte stehen in `empfehlungen.json` und kommen mit einer neuen Version, nicht automatisch.
+- **Fristen je Verfahren laut NIST:** automatisch aus dem [Katalog von NIST](https://csrc.nist.gov/projects/crypto-transitions/timelines). Verschiebt NIST eine Frist, steht das alte Datum daneben, und die passende Zusammenfassung weist darauf hin.
+- **Neue Meldungen von NIST und BSI:** Überschriften mit Link, auf Wunsch nur zu Kryptografie. Sie bleiben zwölf Monate. Trägt das BSI etwas unter derselben Adresse nach, gilt die Meldung als geändert.
+
+Die Seite zeigt, was beide Stellen empfehlen. Welche Verfahren eure Systeme nutzen, prüft Lagebild nicht. Die Meldungen zählen weder für die Bedrohungsstufe noch als Vorfall.
 
 ### Maßnahmen
 
@@ -448,7 +460,7 @@ Berichte, die nur aus der deutschen Nachrichtensuche stammen, zählen erst mit, 
 
 ## Datenquellen
 
-Geprüft am 29.12.2026. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nur Angaben aus dem 30-Tage-Fenster gespeichert, bei Berichten nur Überschrift, Datum und Link.
+Geprüft am 29.12.2026, NIST und BSI-Meldungen am 02.01.2027. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nur Angaben aus dem 30-Tage-Fenster gespeichert, bei Berichten nur Überschrift, Datum und Link. Ausgenommen sind die Meldungen von NIST und BSI, sie bleiben zwölf Monate.
 
 | Quelle | Nutzen | Bedingungen |
 | --- | --- | --- |
@@ -462,6 +474,9 @@ Geprüft am 29.12.2026. Alle Quellen sind ohne Schlüssel abrufbar. Es werden nu
 | [GitHub Advisories](https://github.com/advisories) | Softwarepakete und korrigierte Versionen | CC BY 4.0, 60 Anfragen je Stunde |
 | [BSI / CERT-Bund](https://wid.cert-bund.de/) | Deutschsprachige Warnungen | Nichtkommerziell, keine Spiegelung. Der Feed reicht nur wenige Tage zurück |
 | [CERT-EU](https://cert.europa.eu/) | Europäische Warnungen | CC BY 4.0 |
+| [NIST, Fristen für Kryptografie](https://csrc.nist.gov/projects/crypto-transitions) | Status und Fristen je Verfahren, als JSON. Das Format ist noch nicht endgültig (Schema 0.3.0). Ändert es sich, bleibt der letzte Stand stehen, und die Quelle zeigt einen Fehler | [US-Behörde](https://www.nist.gov/copyrights-disclaimers), Quellenangabe erbeten |
+| [NIST CSRC](https://csrc.nist.gov/news) | Neue Veröffentlichungen. Ein Feed dafür fehlt, gelesen wird die Übersichtsseite | [US-Behörde](https://www.nist.gov/copyrights-disclaimers), Quellenangabe erbeten |
+| [BSI, alle Meldungen](https://www.bsi.bund.de/DE/Service-Navi/Presse/Alle-Meldungen-News/alle-meldungen-news_node.html) | Meldungen und Empfehlungen. Der Presse-Feed des BSI enthält sie nicht, gelesen wird die Übersichtsseite | [Nichtkommerziell](https://www.bsi.bund.de/DE/Service/Nutzungsbedingungen/Nutzungsbedingungen_node.html), nur Überschrift und Link |
 | [CERT.at](https://www.cert.at/de/services/feeds/) | Österreichische Warnungen und Tagesbericht | Auf der Seite der Feeds ist keine Lizenz genannt |
 | [CERT-FR](https://www.cert.cyber.gouv.fr/) | Französische Warnungen und Hinweise mit CVE-Nummern. Überschrift und Zusammenfassung werden nach festen Regeln auf Deutsch gebildet | [Licence Ouverte 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/), Quelle und Datum nennen |
 | [CERT@VDE](https://certvde.com/de/advisories/) | Warnungen zu Industrieanlagen und Steuerungen, CVE und Updates aus CSAF | Keine ausdrückliche Lizenz gefunden, die Dokumente sind mit TLP:WHITE gekennzeichnet |
@@ -532,7 +547,7 @@ Bei jedem Pull Request prüft GitHub die Tests mit Python 3.9 und 3.15, das Java
 
 Datenbank, Schnittstellen und Grenzen beschreibt [docs/TECHNIK.md](docs/TECHNIK.md), neue Widgets [docs/DASHBOARD.md](docs/DASHBOARD.md), Funktionen und Designs [docs/EINSTELLUNGEN.md](docs/EINSTELLUNGEN.md), den Arbeitsstand [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG.md).
 
-`tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` (Liste und Board), `aufgabe.js` (einzelne Maßnahme) und das Register `widgets.json`. `funktionen.py`, `funktionen.js` und `funktionen.json` regeln die persönliche Auswahl, `leiste.js` baut Kopf und Menü, `einstellungen.js` die Einstellungen.
+`tafeln.py` prüft Dashboards, `profil.py` das Risikoprofil, `risiko.py` bewertet, `archiv.py` wertet Zeiträume und Gruppen aus, `empfehlungen.py` liest die Fristen von NIST, `regeln.py` und `melden.py` erzeugen und versenden Hinweise, `massnahmen.py` und `berichte.py` regeln Maßnahmen, Briefings und Berichte. In der Oberfläche gehören dazu `raster.js`, `widgets.js`, `profil.js`, `radar.js`, `hinweise.js`, `verlauf.js`, `massnahmen.js` (Liste und Board), `aufgabe.js` (einzelne Maßnahme) und das Register `widgets.json`. `funktionen.py`, `funktionen.js` und `funktionen.json` regeln die persönliche Auswahl, `leiste.js` baut Kopf und Menü, `einstellungen.js` die Einstellungen.
 
 `app.py` enthält Datenbank, Abruf und Webserver, `datenbank.py` die Verschlüsselung, `konto.py` die Prüfung des Admin-Passworts, `marke.py` Personalisierung und Farben des Icons, `sources.py` die Parser, `deutsch.py` die Regeln für deutsche Überschriften, `wichtig.py` die Wichtigkeit von Meldungen, `suche.py` den Volltextindex, `ketten.py` die Regeln der Lieferketten, `eigene.py` die Regeln der eigenen Lieferantenliste, `analysis.py` die Auswertungsregeln, `pdf.py` den PDF-Export, `ki.py` den KI-Anschluss, `tenable.py` die Verbindung zum Security Center und `entra.py` die Anmeldung bei Microsoft. Die Oberfläche besteht aus `index.html`, `login.html`, `login.js`, `sprache.js`, `englisch.js`, `style.css`, `app.js`, `symbole.js` (eigene Symbole) und `theme.js` (Aussehen). Alle Texte stehen auf Deutsch im Programm. `englisch.js` ist das Wörterbuch, `sprache.js` und `sprache.py` übersetzen damit beim Anzeigen und im PDF. Wer einen Text ändert, ergänzt den Eintrag, sonst schlägt `LanguageTest` fehl.
 

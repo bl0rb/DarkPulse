@@ -30,6 +30,10 @@ Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG
 - [x] **macOS-App** ohne Anmeldung
 - [x] **Ein Icon**, das sich dem Design anpasst
 
+## Empfehlungen (1.0.8)
+
+- [x] **Fristen und Empfehlungen** von NIST und BSI zu Kryptografie, mit Maßnahme und Frist
+
 ### Mögliche nächste Schritte
 
 - **Angriffstechniken** je Gruppe aus MITRE ATT&CK. Dafür braucht es eine weitere Quelle und die Prüfung ihrer Bedingungen.

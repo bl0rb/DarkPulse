@@ -330,6 +330,45 @@ def cert_at(raw):
     return result
 
 
+# --- Empfehlungen von NIST und BSI ----------------------------------------
+# Für beide gibt es keinen Feed mit diesen Meldungen. Gelesen werden nur Überschrift, Tag und Adresse aus den Übersichtsseiten.
+
+ENGLISH_MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December')
+
+
+def listing(raw, start, read):
+    """Eine Übersichtsseite in ihre Einträge zerlegen. Ohne einen einzigen lesbaren hat sich wohl der Aufbau geändert."""
+    page = raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw
+    found = each([part[:5000] for part in page.split(start)[1:]], read)
+    if not found:
+        raise ValueError('Keine Meldungen auf der Übersichtsseite gefunden')
+    return found
+
+
+def nist_news(raw):
+    def read(part):
+        head = re.search(r'<a\s[^>]*href="(/News/\d{4}/[\w.-]+)"[^>]*>([^<]+)</a>', part)
+        when = re.search(r'id="news-date-\d+"[^>]*>\s*([A-Z][a-z]+) (\d{1,2}), (\d{4})\s*<', part)
+        if not head or not when:
+            raise ValueError('Meldung ohne Überschrift oder Datum')
+        day = dt.date(int(when[3]), ENGLISH_MONTHS.index(when[1])+1, int(when[2])).isoformat()
+        return dict(url='https://csrc.nist.gov'+head[1], title=text(head[2], 300), day=day)
+    return listing(raw, '<div class="news-list-item"', read)
+
+
+def bsi_news(raw):
+    def read(part):
+        when = re.search(r'<td[^>]*>\s*(\d\d)\.(\d\d)\.(\d{4})\s*</td>', part)
+        if not when:
+            return None  # Kopfzeile oder eine andere Tabelle
+        head = re.search(r'<a\s[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', part)
+        url = https(html.unescape(head[1])) if head else ''
+        if not url.startswith('https://www.bsi.bund.de/'):
+            raise ValueError('Meldung ohne Adresse beim BSI')
+        return dict(url=url, title=text(head[2], 300), day=dt.date(int(when[3]), int(when[2]), int(when[1])).isoformat())
+    return listing(raw, '<tr', read)
+
+
 # --- Weitere Behörden und Hersteller --------------------------------------
 
 EXPLOITED = re.compile(r"actively exploited|under active exploitation|exploited in the wild|activement exploit|exploitation active", re.I)

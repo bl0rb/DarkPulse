@@ -42,6 +42,9 @@
 !widgets.js
 !profil.js
 !radar.js
+!empfehlungen.py
+!empfehlungen.json
+!empfehlungen.js
 !hinweise.js
 !verlauf.js
 !massnahmen.js

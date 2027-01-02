@@ -97,9 +97,10 @@ const SYMBOLS={
  'Insider-Bedrohungen':['person',AMBER],Spionage:['auge',VIOLET],Sabotage:['flamme',RED],'Aktive Ausnutzung':['kaefer',AMBER],'Schadsoftware-Kampagnen':['virus',PINK],'Sonstige Angriffe':['angriff',RED],
  'Deutschland, Österreich, Schweiz':['ort',BLUE],'Europäische Union':['ort',BLUE],Europa:['ort',BLUE],Weltweit:['globus',BLUE],
  kritisch:['flamme',RED],hoch:['sirene',AMBER],mittel:['sirene',BLUE],niedrig:['sirene',GREY],'ohne Stufe':['sirene',GREY],
+ NIST:['saeulenhaus',BLUE],BSI:['saeulenhaus',AMBER],
  critical:['flamme',RED],kev:['auge',AMBER],updates:['update',GREEN],new:['funke',CYAN]
 }
-const HEAD_SYMBOLS=[[/lieferanten/i,'netz'],[/handeln/i,'blitz'],[/watchlist|treffer|einträge/i,'auge'],[/briefing/i,'urkunde'],[/neu/i,'funke'],[/karte|weltweit|länder|nach land|maptitle/i,'globus'],[/verlauf|seit 1999|je tag|charttitle/i,'verlauf'],[/branche/i,'raster'],[/gruppen/i,'maske'],[/hersteller/i,'wuerfel'],[/datenpannen/i,'leck'],[/zero-day|ausgenutzt/i,'kaefer'],
+const HEAD_SYMBOLS=[[/fristen/i,'kalender'],[/lieferanten/i,'netz'],[/handeln/i,'blitz'],[/watchlist|treffer|einträge/i,'auge'],[/briefing/i,'urkunde'],[/neu/i,'funke'],[/karte|weltweit|länder|nach land|maptitle/i,'globus'],[/verlauf|seit 1999|je tag|charttitle/i,'verlauf'],[/branche/i,'raster'],[/gruppen/i,'maske'],[/hersteller/i,'wuerfel'],[/datenpannen/i,'leck'],[/zero-day|ausgenutzt/i,'kaefer'],
  [/opfer|vorfälle/i,'angriff'],[/wer beliefert/i,'netz'],[/meldungen|berichte|thema/i,'zeitung'],[/hinzufügen|einladen/i,'plus'],[/system|cves/i,'server'],[/person/i,'person'],[/anmeldung/i,'schluessel'],[/quelle/i,'sender'],[/endpunkt|gesendet|prompts/i,'funke'],[/name und text/i,'stern'],[/liest|abdeckung|dringlichkeit|bewertet/i,'buch'],
  [/^list$/i,'zeitung'],[/ratitle/i,'raster'],[/bedrohungs(?:lage|stufen)/i,'tacho'],[/entwicklungen/i,'lupe'],[/angriffsarten/i,'angriff'],[/organisation/i,'haus'],[/abhängigkeiten/i,'netz'],[/namen und firmen/i,'stern'],[/technologien/i,'chip'],[/hinweise/i,'sirene'],[/regeln/i,'liste'],
  [/konto/i,'person'],[/aufbewahrung/i,'server'],[/kanäle/i,'bote'],[/verschlüsselt/i,'schloss'],[/stichtage/i,'kalender'],[/offene risiken/i,'flamme'],[/beendete risiken/i,'schild']]

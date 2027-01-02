@@ -531,7 +531,7 @@ class PageTest(unittest.TestCase):
         found = self.page("""
          location.hash='#einstellungen/navigation';showPage(false);const sent=[];answer=(path,o)=>{sent.push(JSON.parse(o.body).navigation);return new Promise(()=>{})}
          const seen=[filledGroups()];moveGroup('umgebung',-1);await rest();seen.push(SET.navigation.gruppen,filledGroups())
-         SET.navigation.favoriten=['briefing'];SET.navigation.aus=['briefing'];drawSide();show([...seen,$('sideNav').textContent.includes('Favoriten')])""", dict(funktionen=dict.fromkeys(('news', 'cves', 'advisories', 'ransomware', 'threatActors', 'sectorRadar'), False)))
+         SET.navigation.favoriten=['briefing'];SET.navigation.aus=['briefing'];drawSide();show([...seen,$('sideNav').textContent.includes('Favoriten')])""", dict(funktionen=dict.fromkeys(('news', 'cves', 'advisories', 'ransomware', 'threatActors', 'sectorRadar', 'guidance'), False)))
         self.assertEqual(found, [['arbeit', 'umgebung', 'analyse'], ['umgebung', 'lage', 'arbeit', 'analyse'], ['umgebung', 'arbeit', 'analyse'], False])
 
     def test_order_of_favourites_keeps_switched_off_ones(self):

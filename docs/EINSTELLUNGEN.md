@@ -16,9 +16,9 @@ Ein Profil ist ein Ausgangspunkt, danach lässt sich alles einzeln ändern. Vor 
 | Profil | Seiten im Menü | Erstes Dashboard, solange du kein eigenes hast |
 | --- | --- | --- |
 | **Minimal** | Übersicht, Meldungen, Watchlist | Vulnerability Management |
-| **Standard** | Übersicht, Hinweise, Maßnahmen, Briefing, Meldungen, Watchlist, Risikoprofil, Auswertung | Lage auf einen Blick |
-| **Security Operations** | Übersicht, Hinweise, Maßnahmen, Meldungen, Ransomware, Watchlist, Tenable, Auswertung, Verlauf | SOC Dashboard |
-| **Threat Intelligence** | Übersicht, Briefing, Meldungen, Ransomware, Angreifergruppen, Branchenradar, Watchlist, Lieferketten, Auswertung, Verlauf | Lage auf einen Blick |
+| **Standard** | Übersicht, Hinweise, Maßnahmen, Briefing, Meldungen, Empfehlungen, Watchlist, Risikoprofil, Auswertung | Lage auf einen Blick |
+| **Security Operations** | Übersicht, Hinweise, Maßnahmen, Meldungen, Ransomware, Empfehlungen, Watchlist, Tenable, Auswertung, Verlauf | SOC Dashboard |
+| **Threat Intelligence** | Übersicht, Briefing, Meldungen, Ransomware, Angreifergruppen, Branchenradar, Empfehlungen, Watchlist, Lieferketten, Auswertung, Verlauf | Lage auf einen Blick |
 | **Management** | Übersicht, Briefing, Risikoprofil | Executive Dashboard |
 | **Vollständig** | alle verfügbaren und erlaubten | Lage auf einen Blick |
 
@@ -69,6 +69,7 @@ Neue Personen beginnen mit **Standard**. Das Kanban-Board ist dort aus. Wer Lage
 | **Ransomware** | `ransomware` | an | – |
 | **Angreifergruppen** | `threatActors` | an | – |
 | **Branchenradar** | `sectorRadar` | an | – |
+| **Empfehlungen** | `guidance` | an | – |
 | **Weltkarte** | `worldMap` | an | – |
 | **Nachrichtenticker** | `ticker` | an | – |
 

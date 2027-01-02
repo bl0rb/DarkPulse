@@ -19,6 +19,7 @@
 <script src="/widgets.js" defer></script>
 <script src="/profil.js" defer></script>
 <script src="/radar.js" defer></script>
+<script src="/empfehlungen.js" defer></script>
 <script src="/hinweise.js" defer></script>
 <script src="/verlauf.js" defer></script>
 <script src="/massnahmen.js" defer></script>
@@ -202,6 +203,13 @@
   <div class="columns"><article class="panel pad"><h2>Betroffene Organisationen</h2><div id="raVictims"></div></article><article class="panel pad" data-f="supplyChain.own"><h2>Eigene Lieferanten in dieser Auswahl</h2><div id="raSuppliers"></div></article></div>
   <h2 class="listTitle" data-f="news">Berichte der letzten 30 Tage</h2><section class="panel list" data-f="news"><div id="raNews"></div></section>
   </div>
+</section>
+
+<section class="page" id="page-empfehlungen" hidden>
+  <div id="emFailed"></div>
+  <article class="panel pad"><h2>Empfehlungen und Fristen</h2><p class="caption">Was NIST und BSI zuletzt zu Kryptografie empfohlen haben, das Dringendste zuerst. <span id="emChecked"></span></p><div class="segments" id="emPick" role="group" aria-label="Stelle"></div><div id="emRows"></div></article>
+  <article class="panel pad" id="emPlanPart"><h2>Fristen je Verfahren laut NIST</h2><p class="caption">Direkt aus dem <a href="https://csrc.nist.gov/projects/crypto-transitions/timelines" target="_blank" rel="noopener">Katalog von NIST</a>. Die Fristen gelten für neue Signaturen, neuen Schlüsselaustausch und neuen Schutz. Alte Signaturen zu prüfen und alte Daten zu lesen, bleibt länger erlaubt. Zugelassene Hybridverfahren mit ML-KEM oder ML-DSA sind nicht betroffen.</p><div id="emPlan"></div></article>
+  <article class="panel pad"><h2>Neue Meldungen von NIST und BSI</h2><p class="caption">Überschriften der letzten zwölf Monate, seit Lagebild sie sammelt. Die Kennzeichnung „Kryptografie“ entsteht automatisch aus der Überschrift.</p><div class="segments" id="emKind" role="group" aria-label="Meldungen"></div><div id="emNews"></div></article>
 </section>
 
 <section class="page" id="page-lieferketten" hidden>

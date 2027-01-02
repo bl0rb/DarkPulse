@@ -333,7 +333,7 @@ const tellTheme=()=>tellApp({hell:isLight(),system:look.thema==='system',design:
 addEventListener('storage',e=>{if(e.key==='aussehen'&&e.newValue){applyLook(parsed(e.newValue));still=look.bewegung==='aus'}})
 
 // --- Seiten ---------------------------------------------------------------
-const PAGES={uebersicht:'Lage auf einen Blick',risikoprofil:'Risikoprofil',radar:'Branchenradar',hinweise:'Hinweise',massnahmen:'Maßnahmen',gruppen:'Angreifergruppen',verlauf:'Verlauf',briefing:'Briefing',meldungen:'Meldungen',ransomware:'Ransomware-Radar',auswertung:'Auswertung',lieferketten:'Lieferketten',watchlist:'Watchlist',tenable:'Eigene Systeme',ki:'KI-Zusammenfassungen',quellen:'Datenquellen',zugang:'Zugang',suche:'Suche',einstellungen:'Einstellungen'}
+const PAGES={uebersicht:'Lage auf einen Blick',risikoprofil:'Risikoprofil',radar:'Branchenradar',empfehlungen:'Empfehlungen',hinweise:'Hinweise',massnahmen:'Maßnahmen',gruppen:'Angreifergruppen',verlauf:'Verlauf',briefing:'Briefing',meldungen:'Meldungen',ransomware:'Ransomware-Radar',auswertung:'Auswertung',lieferketten:'Lieferketten',watchlist:'Watchlist',tenable:'Eigene Systeme',ki:'KI-Zusammenfassungen',quellen:'Datenquellen',zugang:'Zugang',suche:'Suche',einstellungen:'Einstellungen'}
 let page='',P_OFF='',world={},state=null,stale=false,finished=null,seen=null,poll
 // Alte und neue Seite blenden ineinander, sofern der Browser das kann.
 // Adresse -> [Seite, Teil]. Die früheren Seiten der Einrichtung stehen jetzt in den Einstellungen, ihre Adressen gelten weiter.
@@ -399,6 +399,7 @@ function render(){
  if(page==='watchlist')watchPage(d)
  if(page==='risikoprofil')profilePage()
  if(page==='radar')radarPage()
+ if(page==='empfehlungen')guidePage()
  if(page==='hinweise')alertPage()
  if(page==='massnahmen')taskPage()
  if(page==='gruppen')groupPage()
@@ -1788,6 +1789,8 @@ const INFO={CISA:['Bestätigte Ausnutzung','an Werktagen','Gemeinfrei (US-Behör
  'TED':['IT-Vergaben öffentlicher Auftraggeber','an Werktagen','Frei nachnutzbar, Inhalte CC BY 4.0','https://ted.europa.eu/de/legal-notice'],'BornCity':['Deutschsprachige Meldungen zu Sicherheitsvorfällen','täglich','Urheberrechtlich geschützt, nur Überschrift und Link','https://borncity.com/blog/'],'CISA ICS Medical':['Warnungen zu Medizingeräten','unregelmäßig','US-Behörde, gemeinfrei','https://www.cisa.gov/news-events/cybersecurity-advisories'],
  'SANS ISC':['Technische Analysen','fast täglich','CC BY-NC-SA 4.0, nur Überschrift und Link','https://isc.sans.edu/'],'CERT-EU Analysen':['Lageberichte und Leitfäden','monatlich',CC,'https://cert.europa.eu/legal-notice'],
  BleepingComputer:['Berichte','laufend','Nur Überschrift und Link','https://www.bleepingcomputer.com/'],'The Hacker News':['Berichte','laufend','Nur Überschrift und Link','https://thehackernews.com/'],'Google News':['Berichte weiterer Medien','laufend','Nur Überschrift und Link','https://news.google.com/'],
+ 'NIST Kryptofristen':['Fristen für kryptografische Verfahren','bei Änderungen','US-Behörde, Quelle nennen','https://www.nist.gov/copyrights-disclaimers'],'NIST CSRC':['Neue Veröffentlichungen zur IT-Sicherheit','bei Bedarf','US-Behörde, Quelle nennen','https://www.nist.gov/copyrights-disclaimers'],
+ 'BSI Meldungen':['Meldungen und Empfehlungen des BSI','bei Bedarf','Nichtkommerziell, nur Überschrift und Link','https://www.bsi.bund.de/DE/Service/Nutzungsbedingungen/Nutzungsbedingungen_node.html'],
  'Google News Deutsch':['Berichte deutschsprachiger Medien','laufend','Nur Überschrift und Link','https://news.google.com/']}
 function sourcePage(d){
  const at=f=>f.stamp?(f.stamp.length>10?stamp(/[zZ]|[+-]\d\d:\d\d$/.test(f.stamp)?f.stamp:f.stamp.slice(0,23)+'Z'):date(f.stamp)):'–'
@@ -1833,7 +1836,7 @@ setInterval(tick,5000)
 
 // --- Aktualisierung -------------------------------------------------------
 // Ein Ring je Bereich, darin ein Stück je Quelle, die in diesem Lauf an der Reihe ist. Was nicht genannt ist, sind Berichte.
-const STAGES=[['Schwachstellen',BLUE,['CISA','modified','CVE List','Microsoft','FIRST EPSS']],['Warnungen',AMBER,['GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England']],
+const STAGES=[['Schwachstellen',BLUE,['CISA','modified','CVE List','Microsoft','FIRST EPSS']],['Warnungen',AMBER,['GitHub Advisories','Cisco','Fortinet','BSI / CERT-Bund','CERT-EU','CERT.at','CERT-FR','CERT@VDE','AWS','NHS England','NIST Kryptofristen','NIST CSRC','BSI Meldungen']],
  ['Vorfälle',VIOLET,['ransomware.live','RansomLook','Have I Been Pwned']],['Berichte',CYAN,[]],['',GREEN,['TED','Tenable','Auswertung']]]
 const stageOf=name=>STAGES.find(s=>s[2].includes(name))||STAGES[3]
 let ringPlan='',ringEnd=0
