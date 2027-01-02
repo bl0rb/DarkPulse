@@ -7,6 +7,7 @@ const E_PARTS={
  module:['Module und Funktionen','raster','Schalte ab, was du nicht brauchst. Es verschwindet aus deiner Oberfläche, die Daten bleiben erhalten. Für andere Personen ändert sich nichts.'],navigation:['Navigation','menue','Was im Menü steht und in welcher Reihenfolge. Ausgeblendete Menüpunkte bleiben über Suche und Verweise erreichbar.'],
  dashboard:['Dashboard','tacho','Welche Darstellungen du sehen willst und mit welchem Dashboard du beginnst. Widgets ordnest du auf der Übersicht unter „Bearbeiten“ an.'],massnahmen:['Maßnahmen','haken','Ansicht, Spalten und Umfang. Was du ausblendest, bleibt gespeichert und wird beim Ändern einer Maßnahme nie überschrieben.'],
  mitteilungen:['Benachrichtigungen','glocke','Mitteilungen gelten für dieses Gerät und kommen, solange DarkPulse geöffnet und jemand angemeldet ist. Welche Module du siehst, ändert daran nichts.'],profil:['Persönliches Profil','person','Dein Konto in dieser Installation.'],
+ mcp:['KI-Programme','code','Claude und andere KI-Programme lesen die Lage aus DarkPulse, über das Model Context Protocol (MCP). Sie können nichts ändern.'],
  datenquellen:['Datenquellen','sender','Woher die Daten kommen und wie aktuell sie sind.'],integrationen:['Integrationen','stecker','Tenable und die Kanäle nach außen. Das gilt für alle Personen.',true],marke:['Personalisierung','stern','Name, Logo und Farben dieses Servers. Das gilt für alle Personen und auf der Anmeldeseite.',true],ki:['KI','funke','Anschluss und Prompts für KI-Zusammenfassungen. Das gilt für alle Personen, jede kann die Texte für sich ausblenden.',true],sicherheit:['Benutzer und Sicherheit','schluessel','Wer hineinkommt und wie die Daten geschützt sind.',true]
 }
 // Die macOS-App gehört einer Person: keine Anmeldung, keine weiteren Personen und nichts, was nur einen Server betrifft.
@@ -145,7 +146,8 @@ const E_DRAW={
   return [can?null:h('p',{cls:'warning',text:'Dieser Browser kann keine Mitteilungen anzeigen.'}),prefGroup(macApp?'Mitteilungen von macOS':'Mitteilungen des Browsers',Object.entries(NOTE_TEXT).map(([id,[name,text]])=>prefRow({title:T(name),text:[T(text),noteOn(id)&&!isFeatureEnabled(module[id])?' '+T('Das Modul ist ausgeschaltet, die Mitteilung kommt trotzdem.'):''],control:toggle(noteOn(id),name,async v=>{settingsSay('');await switchNote(id,v);partDraw()},!can)}))),
    prefGroup('In der Oberfläche',featureRow('alerts.badge','plain')),h('p',{cls:'caption'},T('E-Mail, Teams und Webhook richtet ein Verwalter für alle ein. Diese Kanäle bleiben von deinen Einstellungen unberührt.'),ME.admin?[' ',h('a',{href:'#einstellungen/integrationen',text:'Zu den Kanälen'})]:null)]
  },
- profil:()=>prefGroup('',prefRow({icon:'person',title:raw(ME.name||ME.mail||'–'),text:raw([ME.name?ME.mail:'',T(ME.admin?'Verwalter':'Mitglied'),ME.app?T('Diese App hat keine Anmeldung'):ME.lokal?T('Admin-Konto dieser Installation'):T('Anmeldung mit Microsoft')].filter(Boolean).join(' · ')),control:ME.app?null:h('button',{type:'button',onclick:signOut,text:'Abmelden'})}))
+ profil:()=>prefGroup('',prefRow({icon:'person',title:raw(ME.name||ME.mail||'–'),text:raw([ME.name?ME.mail:'',T(ME.admin?'Verwalter':'Mitglied'),ME.app?T('Diese App hat keine Anmeldung'):ME.lokal?T('Admin-Konto dieser Installation'):T('Anmeldung mit Microsoft')].filter(Boolean).join(' · ')),control:ME.app?null:h('button',{type:'button',onclick:signOut,text:'Abmelden'})})),
+ mcp:()=>mcpDraw()
 }
 async function startBoard(v){
  try{await settled();await post('/tafeln/wahl',{start:+v,wechsel:B.wechsel,takt:B.takt});B.start=+v;B.edit=false;useBoard(+v);if(page==='uebersicht')drawBoard();settingsSay('Gespeichert')}
@@ -167,7 +169,7 @@ async function resetPart(teil){
 // --- Suche ----------------------------------------------------------------
 // Neben allen Funktionen auch, was in den Formularen und Listen steht.
 const E_WORDS=[['allgemein','Sprache','Deutsch, English'],['allgemein','Startseite',''],['allgemein','Alle persönlichen Einstellungen zurücksetzen',''],['aussehen','Farbschema','Graphite, Slate, Sage, Carbon, Paper, System, hell, dunkel'],['aussehen','Akzentfarbe',''],['aussehen','Dichte','Kompakt, Standard, Groß'],['aussehen','Animationen','Bewegung'],['module','Arbeitsprofile','Minimal, Standard, Security Operations, Threat Intelligence, Management, Vollständig'],['navigation','Favoriten','Oben anheften'],['navigation','Seitenleiste','Ausgeklappt, Eingeklappt'],['navigation','Reihenfolge im Menü','Gruppen, Menüpunkte'],['dashboard','Standarddashboard',''],['massnahmen','Spalten der Liste',''],['massnahmen','Standardfilter',''],['massnahmen','Sortierung',''],['massnahmen','Einträge pro Seite',''],['mitteilungen','Mitteilungen auf diesem Gerät','Browser, macOS'],['profil','Passwort ändern','Admin-Konto'],['profil','Abmelden',''],['datenquellen','Stand je Quelle','Fehler, Abruf'],['datenquellen','Aufbewahrung','Archiv, Verlauf',true],
- ['integrationen','Tenable Security Center','API-Schlüssel, Zertifikat',true],['integrationen','E-Mail','Mailserver, SMTP',true],['integrationen','Microsoft Teams','Webhook',true],['integrationen','Webhook','',true],['integrationen','Ruhezeit','',true],['marke','Name und Logo','Firma, Icon, Anmeldeseite',true],['marke','Farben des Servers','Farbpalette, Firmenfarben',true],['ki','KI-Endpunkt','Modell, API-Schlüssel',true],['ki','Prompts','Grundregeln, Aufträge an die KI',true],['sicherheit','Person einladen','Rolle, Mitglied, Verwalter',true],['sicherheit','Anmeldung mit Microsoft Entra ID','',true],['sicherheit','Verschlüsselte Daten','Schlüssel, Sicherung',true]]
+ ['mcp','Zugänge für KI-Programme','MCP, Model Context Protocol, Claude, Zugangsschlüssel, Token'],['integrationen','Tenable Security Center','API-Schlüssel, Zertifikat',true],['integrationen','E-Mail','Mailserver, SMTP',true],['integrationen','Microsoft Teams','Webhook',true],['integrationen','Webhook','',true],['integrationen','Ruhezeit','',true],['marke','Name und Logo','Firma, Icon, Anmeldeseite',true],['marke','Farben des Servers','Farbpalette, Firmenfarben',true],['ki','KI-Endpunkt','Modell, API-Schlüssel',true],['ki','Prompts','Grundregeln, Aufträge an die KI',true],['sicherheit','Person einladen','Rolle, Mitglied, Verwalter',true],['sicherheit','Anmeldung mit Microsoft Entra ID','',true],['sicherheit','Verschlüsselte Daten','Schlüssel, Sicherung',true]]
 // Gibt es in der macOS-App nicht
 const NOT_IN_APP=new Set(['Passwort ändern','Abmelden','Person einladen','Anmeldung mit Microsoft Entra ID'])
 function searchDraw(){
@@ -212,6 +214,57 @@ function settingsLoad(d=state){
  if(E.part==='integrationen'){scanPage(d);channelPage()}
  if(E.part==='profil'||E.part==='sicherheit')accessPage(d)
  if(E.part==='sicherheit')loadPeople()
+ if(E.part==='mcp')mcpLoad()
+}
+
+// --- Zugänge für KI-Programme (MCP) ----------------------------------------
+const MC={data:null,seq:0,busy:false,failed:false}
+async function mcpLoad(){
+ const token=++MC.seq
+ try{const d=await get('/mcp/zugaenge');if(token!==MC.seq||E.part!=='mcp')return;const same=JSON.stringify(d)===JSON.stringify(MC.data);MC.data=d;if(MC.failed){MC.failed=false;$('peSay').textContent=''}if(!same||!$('peMade').querySelector('.mcpBox'))partDraw()}
+ catch(e){if(token===MC.seq){settingsSay(e.message,true);MC.failed=true}}
+}
+async function mcpSend(path,body){
+ if(MC.busy)return
+ MC.busy=true;MC.failed=false;partDraw()
+ try{const d=await post('/mcp/'+path,body);await mcpLoad();return d}
+ catch(e){settingsSay('Nicht gespeichert. '+e.message+'.',true)}
+ finally{MC.busy=false;partDraw()}
+}
+const mcpAddress=()=>location.origin+'/mcp'
+const mcpScope=own=>own?'Öffentliche Lage und eigene Daten':'Nur die öffentliche Lage'
+function mcpDraw(){
+ const d=MC.data
+ if(!d)return h('p',{cls:'caption',text:'Wird geladen …'})
+ const set=change=>mcpSend('einrichten',change).then(ok=>ok&&settingsSay('Gespeichert'))
+ const row=t=>prefRow({key:'zugang '+t.id,icon:'schluessel',title:h('span',null,raw(t.name),t.mine?null:h('small',null,' · ',raw(t.person||'–'))),
+  text:[T(t.own&&!d.eigene?'Zurzeit nur die öffentliche Lage, eigene Daten sind nicht freigegeben':mcpScope(t.own)),' · ',t.expired?h('span',{cls:'idle',text:'abgelaufen'}):T('gültig bis '+date(t.expires)),' · ',t.used?T('zuletzt benutzt '+stamp(t.used)):T('noch nie benutzt')],
+  control:h('button',{type:'button',data:{key:'widerrufen '+t.id},'aria-label':T('Widerrufen: ')+t.name,onclick:()=>sure('Diesen Zugang widerrufen?','Das Programm, das ihn benutzt, kommt sofort nicht mehr an die Daten.','Widerrufen',()=>mcpSend('loeschen',{id:t.id}).then(ok=>ok&&settingsSay('Zugang widerrufen'))),text:'Widerrufen'})})
+ return h('div',{cls:'mcpBox'},
+  ME.admin?prefGroup('Für alle, nur Verwalter',
+   prefRow({icon:'code',title:T('Zugang für KI-Programme'),text:T('Was ein KI-Programm liest, geht meist an dessen Anbieter. Deshalb ist der Zugang aus, bis du ihn einschaltest. Ausschalten sperrt alle Zugänge sofort.'),control:toggle(d.an,'Zugang für KI-Programme',v=>set({an:v}),MC.busy)}),
+   prefRow({icon:'schild',title:T('Eigene Daten freigeben'),text:T('Erlaubt Zugänge, die auch Watchlist, Lieferanten, Maßnahmen und eigene Risiken lesen. Darin stehen Systemnamen und IP-Adressen und aus dem Risikoprofil der Name eurer Organisation, wichtige Namen und Schlüsselwörter. Ohne diese Freigabe gibt es nur öffentliche Meldungen.'),control:toggle(d.eigene,'Eigene Daten freigeben',v=>set({eigene:v}),!d.an||MC.busy)})):null,
+  d.an?null:h('p',{cls:'caption',text:ME.admin?'Zurzeit ist der Zugang aus.':'Ein Verwalter hat den Zugang für KI-Programme nicht eingeschaltet.'}),
+  prefGroup('Zugänge',d.rows.length?d.rows.map(row):h('p',{cls:'caption mcpNone',text:'Noch kein Zugang angelegt.'})),
+  ME.lokal?null:h('p',{cls:'caption',text:'Dein Zugang ruht, wenn du dich sieben Tage lang nicht angemeldet hast. Nach der nächsten Anmeldung geht er weiter.'}),
+  d.an?h('p',null,h('button',{type:'button',cls:'primary',data:{key:'zugang neu'},onclick:mcpNew,text:'+ Neuer Zugang'})):null)
+}
+function mcpNew(){
+ const name=h('input',{maxlength:60,required:true,autocomplete:'off',placeholder:T('z. B. Claude Code auf meinem Laptop')}),error=h('p',{cls:'errorText',role:'alert'})
+ const go=h('button',{type:'submit',cls:'primary',text:'Anlegen'}),days=h('select',null,[[90,'90 Tage'],[30,'30 Tage'],[365,'365 Tage']].map(([v,n])=>option(n,v))),own=h('select',null,[['',mcpScope(false)],...(MC.data.eigene?[['1',mcpScope(true)]]:[])].map(([v,n])=>option(n,v)))
+ formDialog('Neuer Zugang',h('form',{cls:'aiForm',onsubmit:async e=>{
+  e.preventDefault();if(go.disabled)return;go.disabled=true;error.words=''
+  try{const {key}=await post('/mcp/anlegen',{name:name.value,tage:+days.value,eigene:!!own.value});mcpShow(key);mcpLoad()}catch(x){error.words=x.message;go.disabled=false}
+ }},h('label',{cls:'wide'},T('Name'),name),h('label',null,T('Gültig für'),days),h('label',null,T('Darf lesen'),own),
+  MC.data.eigene?h('p',{cls:'caption wide',text:'Eigene Daten nur freigeben, wenn ihr dem Anbieter des KI-Programms vertraut.'}):null,error,h('div',{cls:'flex'},go,h('button',{type:'button',onclick:closeDialog,text:'Abbrechen'}))))
+ name.focus()
+}
+// Den Schlüssel gibt es nur hier. Danach kennt ihn auch der Server nicht mehr.
+function mcpShow(key){
+ const copy=(title,text)=>{const button=h('button',{type:'button',onclick:async()=>{try{await navigator.clipboard.writeText(text);button.words='Kopiert'}catch{button.words='Bitte von Hand kopieren'}},text:'Kopieren'});return [h('h3',{text:title}),h('pre',{cls:'codeBox'},raw(text)),h('p',null,button)]}
+ const entry=JSON.stringify({mcpServers:{darkpulse:{type:'http',url:mcpAddress(),headers:{Authorization:'Bearer '+key}}}},null,1)
+ formDialog('Zugang angelegt',h('p',{cls:'warning',text:'Der Schlüssel steht nur jetzt hier. Behandle ihn wie ein Passwort.'}),copy('Claude Code',`claude mcp add --transport http --scope user darkpulse ${mcpAddress()} --header "Authorization: Bearer ${key}"`),
+  copy('Andere Programme, als JSON',entry),copy('Nur der Schlüssel',key),h('p',null,h('button',{type:'button',cls:'primary',onclick:closeDialog,text:'Fertig'})))
 }
 
 // --- Personalisierung des Servers -----------------------------------------

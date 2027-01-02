@@ -530,3 +530,4 @@ body:has(#kiosk:not([hidden])){overflow:hidden}
 @media(max-width:22em){.metrics,.cards{grid-template-columns:minmax(0,1fr)!important}}
 @media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important}}
 :root.still *{transition-duration:.01ms!important}
+.codeBox{margin:.286rem 0 .571rem;padding:.714rem .857rem;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--box);font-size:var(--small);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}.mcpNone{margin:0;padding:.857rem 1.143rem}

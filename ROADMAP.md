@@ -34,6 +34,10 @@ Einzelheiten und Entscheidungen stehen in [docs/ENTWICKLUNG.md](docs/ENTWICKLUNG
 
 - [x] **Fristen und Empfehlungen** von NIST und BSI zu Kryptografie, mit Maßnahme und Frist
 
+## KI-Programme (1.0.9)
+
+- [x] **Lesender Zugang** über das Model Context Protocol (MCP), mit persönlichen Schlüsseln und getrennter Freigabe für eigene Daten
+
 ### Mögliche nächste Schritte
 
 - **Angriffstechniken** je Gruppe aus MITRE ATT&CK. Dafür braucht es eine weitere Quelle und die Prüfung ihrer Bedingungen.
