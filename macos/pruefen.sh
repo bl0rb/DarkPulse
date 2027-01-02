@@ -5,7 +5,14 @@ set -euo pipefail
 
 ORT=$(mktemp -d) DATEN=$(mktemp -d)
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$ORT" "$1"
-trap 'hdiutil detach -quiet "$ORT"' EXIT
+# Kurz nach dem Ende der App hält macOS das Image manchmal noch fest. Das Ergebnis der Prüfung bleibt davon unberührt, in beide Richtungen.
+auswerfen() {
+  local ergebnis=$?
+  for _ in $(seq 10); do hdiutil detach -quiet "$ORT" && return "$ergebnis"; sleep 1; done
+  hdiutil detach -quiet -force "$ORT" || echo "Das Disk-Image ließ sich nicht auswerfen: $ORT"
+  return "$ergebnis"
+}
+trap 'auswerfen' EXIT
 APP="$ORT/DarkPulse.app" INNEN="$ORT/DarkPulse.app/Contents/Resources"
 codesign --verify --deep --strict "$APP"
 for datei in "$APP/Contents/MacOS/DarkPulse" "$INNEN/python/bin/python3" "$INNEN"/python/lib/python*/site-packages/sqlcipher3/*.so; do
