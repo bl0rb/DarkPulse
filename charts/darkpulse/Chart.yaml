@@ -3,8 +3,8 @@ name: darkpulse
 description: Lagebild, das selbst betriebene Lagezentrum für IT-Sicherheit
 type: application
 # Beim Release setzt release.yml beide Werte aus dem Git-Tag.
-version: 1.0.8
-appVersion: "1.0.8"
+version: 1.0.9
+appVersion: "1.0.9"
 home: https://github.com/bl0rb/DarkPulse
 sources:
   - https://github.com/bl0rb/DarkPulse

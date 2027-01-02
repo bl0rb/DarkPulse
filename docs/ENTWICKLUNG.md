@@ -32,7 +32,7 @@ Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versione
 4. **Die weltweite Stufe bleibt unverändert.** `analysis.threat` wird nicht angefasst, die eigene Stufe entsteht daneben.
 5. **Historie beginnt mit dem Update.** Ein Archiv hält Vorfälle und Tageswerte über die 30 Tage hinaus. Auswertungen nennen immer den Zeitraum, für den Daten vorliegen. Nachgeladen oder geschätzt wird nichts.
 6. **Ein Datenabruf für alle Widgets.** Widgets lesen aus gemeinsam geladenen Antworten und fragen nicht einzeln an.
-7. **Vertrauliches bleibt im eigenen Netz.** Profil, Lieferanten, Maßnahmen und Tenable-Funde gehen an keinen fremden KI-Dienst. Nur das Morgenbriefing darf, mit Freigabe, an ein Modell im eigenen Netz. Externe Benachrichtigungen sind aus, bis ein Verwalter sie einrichtet.
+7. **Vertrauliches bleibt im eigenen Netz.** Profil, Lieferanten, Maßnahmen und Tenable-Funde gehen an keinen fremden KI-Dienst. Nur das Morgenbriefing darf, mit Freigabe, an ein Modell im eigenen Netz. Die einzige Ausnahme sind Zugänge für KI-Programme (MCP), wenn ein Verwalter eigene Daten eigens dafür freigibt. Externe Benachrichtigungen sind aus, bis ein Verwalter sie einrichtet.
 8. **Migration nur ergänzend.** Neue Tabellen mit `CREATE TABLE IF NOT EXISTS`, neue Spalten mit `ALTER TABLE`. Bestehende Daten werden weder umgebaut noch gelöscht.
 
 ## Module
@@ -46,6 +46,7 @@ Die Meilensteine hießen im Auftrag 3.0 bis 3.5. Sie erscheinen als 2er-Versione
 | `melden.py` | Versand per E-Mail, Teams und Webhook |
 | `archiv.py` | Tageswerte, Branchenradar, Vergleich von Stichtagen, Angreiferprofile |
 | `empfehlungen.py`, `empfehlungen.json` | Empfehlungen von NIST und BSI, Fristen aus dem Katalog von NIST |
+| `mcp_server.py` | Zugang für KI-Programme: Nachrichten nach MCP, Werkzeuge, Prüfung der Angaben |
 | `massnahmen.py` | Maßnahmen: Felder, Status, Verlauf |
 | `berichte.py` | Persönliche Briefings und Berichtsvorlagen |
 | `raster.js` | Raster: Verschieben, Größe, Kollisionen, Tastatur, Rückgängig |
@@ -129,7 +130,7 @@ Nicht geprüft: die neue Oberfläche in Firefox, Bedienung im Fenster der macOS-
 
 ## Nächste Schritte
 
-1. Version 1.0.8 veröffentlichen
+1. Version 1.0.9 veröffentlichen
 2. Vor dem Update Datenbank und Schlüssel sichern
 3. E-Mail und Teams mit dem Testknopf unter „Hinweise“ erproben
 4. Angriffstechniken je Gruppe (MITRE ATT&CK), falls gewünscht

@@ -40,12 +40,14 @@ import konto
 import marke
 import funktionen
 import massnahmen
+import mcp_server
 import melden
 import pdf
 import profil
 import regeln
 import risiko
 import sources
+import sprache
 import suche
 import tafeln
 import tenable
@@ -163,6 +165,7 @@ def init():
         CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, mail TEXT, oid TEXT, created TEXT, expires TEXT);
         CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL, hash TEXT NOT NULL, changed TEXT);
         CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE, owner TEXT, name TEXT, own INTEGER, created TEXT, expires TEXT, used TEXT);
         CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, author TEXT, mark TEXT, data TEXT);
         CREATE TABLE IF NOT EXISTS days(day TEXT PRIMARY KEY, data TEXT);
         CREATE TABLE IF NOT EXISTS archive(key TEXT PRIMARY KEY, day TEXT, data TEXT);
@@ -4006,12 +4009,12 @@ def current_risks():
 URGENT = {4: 'Heute handeln', 3: 'Diese Woche', 2: 'Einplanen', 1: 'Beobachten'}
 
 
-def load_affects(most=30):
+def load_affects(most=30, start=0):
     """„Was betrifft uns wirklich?“: eigene Risiken mit Begründung, Betroffenem, Maßnahme und Quellen.
 
     most=None liefert alle, dann ohne die Namen der Systeme: Bei Tausenden Risiken dauerte die Suche danach zu lange.
     """
-    rows, systems, result = current_risks()['own'][:most], cached('systems', load_systems), []
+    rows, systems, result = current_risks()['own'][start:][:most], cached('systems', load_systems), []
     with database() as db:
         db.row_factory = sqlite3.Row
         ids = [r['cve'] for r in rows if r.get('cve')]
@@ -4042,7 +4045,9 @@ def affects(params):
     risks = current_risks()
     with database() as db:
         tasks = {b['ref']: dict(id=t['id'], status=t['status'], frist=t['frist']) for t in reversed(task_rows(db)) for b in t['bezug'] if b['art'] == 'risiko'}
-    return dict(rows=[dict(r, task=tasks.get(r['key'])) for r in cached('affects', load_affects)], total=len(risks['own']), level={k: risks['level'][k] for k in ('level', 'score', 'step', 'missing', 'coverage')})
+    start = params.get('start', 0)  # Nur für den Zugang der KI-Programme, die Oberfläche zeigt die ersten 30.
+    rows = load_affects(30, start) if type(start) is int and start else cached('affects', load_affects)
+    return dict(rows=[dict(r, task=tasks.get(r['key'])) for r in rows], total=len(risks['own']), level={k: risks['level'][k] for k in ('level', 'score', 'step', 'missing', 'coverage')})
 
 
 def graded(rated):
@@ -4666,8 +4671,8 @@ def start_page(user):
 
 
 def board_orphans(db):
-    """Wer keinen Zugang mehr hat, hinterlässt auch keine Dashboards und Einstellungen."""
-    for table in ('dashboards', 'dashboard_prefs', 'preferences'):
+    """Wer keinen Zugang mehr hat, hinterlässt auch keine Dashboards, Einstellungen und Zugänge für KI-Programme."""
+    for table in ('dashboards', 'dashboard_prefs', 'preferences', 'tokens'):
         db.execute(f'DELETE FROM {table} WHERE owner<>? AND owner NOT IN (SELECT oid FROM people WHERE oid IS NOT NULL)', (LOCAL,))
 
 
@@ -4730,6 +4735,7 @@ def open_session(db, address, oid, minutes=SESSION):
 def save_account(db, name, password_hash):
     db.execute('INSERT OR REPLACE INTO account VALUES(1,?,?,?)', (name, password_hash, now()))
     db.execute('DELETE FROM sessions WHERE oid=?', (LOCAL,))
+    db.execute('DELETE FROM tokens WHERE owner=?', (LOCAL,))  # Ein neues Passwort sperrt alles aus, was mit dem alten entstand.
 
 
 def field(data, name):
@@ -5070,6 +5076,264 @@ def people_change(data, user):
             raise ValueError('Ungültige Anfrage')
 
 
+# --- Zugang für KI-Programme (MCP) ----------------------------------------
+# Nachrichten und Beschreibungen stehen in mcp_server.py. Hier entstehen die Antworten.
+#
+# Jede Zeile nennt ihre Felder ausdrücklich. Viele Abfragen der Oberfläche tragen Eigenes an öffentlichen Meldungen,
+# etwa Treffer der Watchlist, betroffene Systeme oder wichtige Namen. Ein neues Feld dort darf hier nie von selbst hinausgehen.
+
+MCP_BODY, MCP_RATE, MCP_TOKENS, MCP_DAYS = 64_000, 120, 20, (30, 90, 365)
+MCP_SEEN = 7  # Tage. So lange nach der letzten Anmeldung mit Microsoft gilt ein Zugang. Ob ein Konto in Entra gesperrt ist, zeigt erst die nächste Anmeldung.
+mcp_calls, mcp_lock = defaultdict(list), threading.Lock()
+
+
+def mcp_settings():
+    """Beides ist aus, bis ein Verwalter es einschaltet. Denn was ein KI-Programm liest, geht meist an dessen Anbieter."""
+    return dict(dict(an=False, eigene=False), **json.loads(datenbank.setting(DB, 'mcp') or '{}'))
+
+
+def mcp_setup(data, user):
+    if not data or set(data)-{'an', 'eigene'} or any(type(v) is not bool for v in data.values()):
+        raise ValueError('Ungültige Anfrage')
+    with database() as db:
+        acting_admin(db, user)
+        # Nur der geänderte Schalter kommt an. Sonst schaltete eine veraltete Seite den anderen zurück.
+        row = db.execute("SELECT value FROM settings WHERE name='mcp'").fetchone()
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', ('mcp', json.dumps(dict(json.loads(row[0]) if row else {}, **data))))
+
+
+def mcp_allowed(number):
+    """Höchstens so viele Anfragen je Zugang und Minute. Ein Programm in einer Schleife soll die Oberfläche nicht bremsen."""
+    with mcp_lock:
+        recent = mcp_calls[number] = [t for t in mcp_calls[number] if t > time.monotonic()-60]
+        if len(recent) >= MCP_RATE:
+            return False
+        recent.append(time.monotonic())
+        return True
+
+
+def token_user(key):
+    """Zugang und Person zu einem Schlüssel. person=None heißt: Der Schlüssel stimmt, aber die letzte Anmeldung ist zu lange her."""
+    if not re.fullmatch(r'dp_[A-Za-z0-9_-]{43}', key):
+        return None
+    with database() as db:
+        row = db.execute('SELECT id,owner,own,used FROM tokens WHERE hash=? AND expires>?', (hashed(key), now())).fetchone()
+    if not row:
+        return None
+    microsoft = row[1] != LOCAL and microsoft_on()
+    with database() as db:
+        if row[1] == LOCAL:
+            person = db.execute("SELECT '',name,? FROM account", (ADMIN,)).fetchone()
+        else:
+            person = db.execute("SELECT mail,name,role,seen FROM people WHERE oid=? AND state='aktiv'", (row[1],)).fetchone() if microsoft else None
+        if not person:
+            return None
+        if row[1] != LOCAL and (person[3] or '') < now(-MCP_SEEN*24*60):
+            return dict(id=row[0], user=None)
+        if not row[3] or row[3] < now(-5):  # Nicht bei jeder Anfrage schreiben
+            db.execute('UPDATE tokens SET used=? WHERE id=?', (now(), row[0]))
+    return dict(id=row[0], own=bool(row[2]), user=dict(zip(('mail', 'name', 'role'), person), local=row[1] == LOCAL, owner=row[1]))
+
+
+def token_list(params, user):
+    """Eigene Zugänge, für Verwalter alle. Der Schlüssel selbst ist nirgends gespeichert."""
+    admin = user['role'] == ADMIN
+    with database() as db:
+        names = person_names(db)
+        rows = [dict(id=r[0], person=names.get(person_key(r[1]), ''), mine=r[1] == user['owner'], name=r[2], own=bool(r[3]), created=r[4], expires=r[5], used=r[6], expired=r[5] <= now())
+                for r in db.execute('SELECT id,owner,name,own,created,expires,used FROM tokens ORDER BY id DESC') if admin or r[1] == user['owner']]
+    return dict(rows=rows, **mcp_settings())
+
+
+def token_create(data, user):
+    """Ein neuer Zugang. Den Schlüssel gibt es nur in dieser einen Antwort."""
+    name = ' '.join(field(data, 'name').split())
+    if not 1 <= len(name) <= 60 or not name.isprintable():
+        raise ValueError('Bitte einen Namen mit höchstens 60 Zeichen eintragen')
+    if type(data.get('tage')) is not int or data['tage'] not in MCP_DAYS or type(data.get('eigene')) is not bool:
+        raise ValueError('Ungültige Anfrage')
+    settings = mcp_settings()
+    if not settings['an']:
+        raise ValueError('Der Zugang für KI-Programme ist ausgeschaltet')
+    if data['eigene'] and not settings['eigene']:
+        raise ValueError('Eigene Daten hat ein Verwalter nicht freigegeben')
+    key = 'dp_'+secrets.token_urlsafe(32)
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        # Ein neues Passwort oder das Entfernen der Person beendet die Sitzung. Danach darf kein Zugang mehr entstehen.
+        if not db.execute('SELECT 1 FROM sessions WHERE hash=? AND expires>?', (user.get('session'), now())).fetchone():
+            raise konto.Denied('Bitte anmelden', 401)
+        if db.execute('SELECT count(*) FROM tokens WHERE owner=?', (user['owner'],)).fetchone()[0] >= MCP_TOKENS:
+            raise ValueError('Möglich sind höchstens {} Zugänge je Person'.format(MCP_TOKENS))
+        db.execute('INSERT INTO tokens(hash,owner,name,own,created,expires) VALUES(?,?,?,?,?,?)', (hashed(key), user['owner'], name, data['eigene'], now(), now(data['tage']*24*60)))
+    return dict(key=key)
+
+
+def token_delete(data, user):
+    if type(data.get('id')) is not int:
+        raise ValueError('Ungültige Anfrage')
+    with database() as db:
+        if user['role'] == ADMIN:
+            db.execute('DELETE FROM tokens WHERE id=?', (data['id'],))
+        else:
+            db.execute('DELETE FROM tokens WHERE id=? AND owner=?', (data['id'], user['owner']))
+
+
+def pick(row, *names):
+    return {name: row.get(name) for name in names}
+
+
+def brief(value, most=500):
+    return sources.text(value, most)
+
+
+def paged(found, page, size=30, **more):
+    total = found['total']
+    return dict(total=total, page=page, pages=max(1, -(-total//size)), **more)
+
+
+PATCHES = {1: 'update', 2: 'workaround', 3: 'advisory only'}
+
+
+EXPLOITED = ('exploited', 'zeroday')  # Belege außerhalb des KEV-Katalogs, etwa vom Hersteller
+
+
+def mcp_cve(r, proven=()):
+    return dict(id=r['id'], title=r.get('name') or r['title'] or '', description=brief(r['description'] or r['summary'], 350), product=r['product'] or '', published=(r['pub'] or '')[:10], cvss=r['score'], epss=r['epss'],
+                exploited=bool(r['added']) or r['id'] in proven, in_cisa_kev_since=r['added'], ransomware=bool(r['ransom']), patch=PATCHES.get(r.get('patch'), 'none documented'), url='https://nvd.nist.gov/vuln/detail/'+r['id'])
+
+
+def mcp_incident(i):
+    return dict(pick(i, 'victim', 'day', 'status', 'groups', 'sector', 'country'), reports=[pick(r, 'title', 'url', 'source', 'day') for r in i['reports'][:4]], claimed_on=[pick(s, 'name', 'url') for s in i['sources'][:3]])
+
+
+def mcp_overview(args, user):
+    data = cached('overview', build_overview)
+    threat, counted = data['threat'], lambda found: dict(vulnerabilities=found['counts'][0], in_cisa_kev=found['counts'][1], critical=found['counts'][2], news=found['counts'][4], advisories=found['advisory_count'])
+    return dict(period=dict(start=data['start'], end=data['end']), world_threat=dict(pick(threat, 'level', 'score', 'reason', 'coverage'), scale='0-100', factors=[pick(f, 'name', 'value', 'score', 'weight') for f in threat['factors']]),
+                last_7_days=counted(query(dict(days='7'))), last_30_days=counted(query({})),
+                top_incidents=[dict(title=r['de']['title'], title_en=r['en']['title'], day=r['day'], importance=r['score'], area=r['area'], effect=r['effect'], reports=[pick(a, 'title', 'url', 'source', 'day') for a in r['reports'][:3]]) for r in data['top']],
+                zero_days=[dict(pick(z, 'id', 'title'), url='https://nvd.nist.gov/vuln/detail/'+z['id']) for z in data['zero_days'][:10]],
+                sources=[dict(name='NVD' if f['source'] == 'modified' else f['source'], last_success=f['ok'], failing=bool(f['error'])) for f in data['fetches']])
+
+
+SEARCH_KINDS = {'cve': 'cve', 'advisory': 'warnung', 'news': 'meldung', 'incident': 'vorfall', 'breach': 'panne', 'vendor': 'hersteller', 'contract': 'vergabe'}
+
+
+def mcp_search(args, user):
+    """Nur Öffentliches. Eigene Lieferanten und Systeme stehen in derselben Suche der Oberfläche und bleiben hier außen vor."""
+    if not set(suche.stamps(index_file())) >= set(suche.PARTS):
+        raise mcp_server.Refused('The search index is still being built. Try again in a minute')
+    kind, names = SEARCH_KINDS.get(args.get('kind')), {v: k for k, v in SEARCH_KINDS.items()}
+    found = suche.search(index_file(), args['query'], kind or '', (args['page']-1)*suche.PAGE)
+    counts = {names[k]: n for k, n in found['counts'].items() if k in names}
+    groups = [dict(kind=names[g['kind']], total=g['total'], hits=[dict(ref=r['ref'], title=''.join(r['title']), excerpt=''.join(r['text']), day=r['day'], **{k: r['data'][k] for k in ('url', 'source', 'status') if r['data'].get(k)},
+                                                                                 **(dict(cvss=r['data'].get('score'), in_cisa_kev=bool(r['data'].get('kev')), url='https://nvd.nist.gov/vuln/detail/'+r['ref']) if g['kind'] == 'cve' else {})) for r in g['rows']])
+              for g in found['groups'] if g['kind'] in names]
+    if kind:
+        return paged(dict(total=counts.get(args['kind'], 0)), args['page'], suche.PAGE, results=groups, ignored_words=found['ignored'])
+    return dict(total_all_kinds=sum(counts.values()), counts=counts, results=groups, ignored_words=found['ignored'])
+
+
+def mcp_list(kind, args, *extra, **more):
+    return query(dict({k: args[k] for k in extra if k in args}, filter=kind, days=str(args['days']), page=str(args['page']-1), q=args.get('query', ''), **more))
+
+
+def mcp_vulnerabilities(args, user):
+    found = mcp_list(dict(all='all', exploited='kev', critical='critical', ransomware='ransom')[args['filter']], args, 'patch', sort=dict(newest='', cvss='score', epss='epss')[args['sort']])
+    ids = [r['id'] for r in found['rows']]
+    with database() as db:
+        proven = {r[0] for r in db.execute('SELECT DISTINCT cve FROM flags WHERE kind IN ({}) AND cve IN ({})'.format(in_list(EXPLOITED), ','.join('?'*len(ids))), ids)}
+    return paged(found, args['page'], vulnerabilities=[mcp_cve(r, proven) for r in found['rows']])
+
+
+def mcp_vulnerability(args, user):
+    try:
+        r = cve(dict(id=args['id']))
+    except LookupError:
+        key = args['id'].upper()
+        with database() as db:
+            old = db.execute('SELECT added,product,title,action,ransom FROM catalog WHERE id=?', (key,)).fetchone()
+        if not old:
+            raise mcp_server.Refused('This CVE is neither in the data of the last 30 days nor in the CISA KEV catalogue. See https://nvd.nist.gov/vuln/detail/'+key) from None
+        return dict(id=key, title=old[2], product=old[1], exploited=True, in_cisa_kev_since=old[0], ransomware=bool(old[4]), cisa_action=brief(old[3]), url='https://nvd.nist.gov/vuln/detail/'+key,
+                    note='Older than 30 days: only the CISA KEV entry is stored. CVSS, affected versions and advisories are unknown here, see the URL')
+    kinds = {a['kind'] for a in r['actions']}
+    r['patch'] = 1 if 'update' in kinds else 2 if 'workaround' in kinds else 3 if kinds else None
+    parts = dict(versions=60, actions=12, advisories=15, reports=15)
+    cut = {part: dict(shown=most, total=len(r[part])) for part, most in parts.items() if len(r[part]) > most}
+    return dict(mcp_cve(r, [r['id']] if any(f['kind'] in EXPLOITED for f in r['flags']) else ()), **(dict(shortened=cut, note='Lists in "shortened" are incomplete. Do not conclude that something missing there is unaffected') if cut else {}), versions=[pick(v, 'vendor', 'product', 'ranges') for v in r['versions'][:60]], actions=[dict(pick(a, 'kind', 'url', 'source'), text=brief(a['text'])) for a in r['actions'][:12]],
+                evidence=[pick(f, 'text', 'url', 'source') for f in r['flags']], advisories=[pick(a, 'id', 'source', 'title', 'url', 'severity') for a in r['advisories'][:15]], reports=[pick(a, 'title', 'url', 'source', 'day') for a in r['reports'][:15]])
+
+
+def mcp_news(args, user):
+    found = mcp_list('news', args, 'topic', 'sector', 'country')
+    return paged(found, args['page'], news=[dict(pick(r, 'title', 'url', 'source', 'day', 'topic', 'sector'), countries=r['codes']) for r in found['rows']])
+
+
+def mcp_advisories(args, user):
+    found = mcp_list('advisory', args, 'severity')
+    return paged(found, args['page'], advisories=[dict(pick(r, 'id', 'title', 'source', 'url', 'severity', 'updated'), summary=brief(r['summary'], 350), no_update=bool(r['unpatched']), cves=r['cves'][:30]) for r in found['rows']])
+
+
+def latin(args):
+    """Diese Abfragen vergleichen nur lateinische Buchstaben und Ziffern. Bliebe vom Suchwort nichts übrig, gälte alles als Treffer."""
+    if args.get('query') and not analysis.norm(args['query']):
+        raise mcp_server.Refused('query needs Latin letters or digits here. Try the Latin spelling, or darkpulse_search')
+
+
+def mcp_ransomware(args, user):
+    latin(args)
+    found = ransomware(dict({k: args[k] for k in ('status', 'sector', 'country') if k in args}, days=str(args['days']), page=str(args['page']-1), q=args.get('query', '')))
+    return paged(found, args['page'], by_status=found['statuses'], top_groups=found['groups'], incidents=[mcp_incident(i) for i in found['rows']])
+
+
+def mcp_recommendations(args, user):
+    data, wanted = guidance({}), args.get('body', '')
+    return dict(checked=data['geprueft'], recommendations=[dict(body=e['stelle'], title=e['titel'], published=e['datum'], deadline=e['frist'], deadline_meaning=e['fristart'], days_left=e['tage'], summary=e['kurz'], actions=e['tun'], caveats=e['grenzen'], applies_to=e['fuer'],
+                                                                changed_by_nist=e['katalog'], sources=e['quellen']) for e in data['eintraege'] if e['stelle'].startswith(wanted)],
+                nist_timeline=[] if wanted == 'BSI' else [dict(algorithms=r['verfahren'], scope=r['umfang'], use=r['einsatz'], status=r['status'], until=r['bis'], then=r['danach'], last_day_for_new_protection=r['ende']) for r in data['plan']],
+                nist_disallowed_today=[] if wanted == 'BSI' else [dict(algorithms=r['verfahren'], scope=r['umfang'], use=r['einsatz']) for r in data['verboten']],
+                announcements=[pick(m, 'title', 'url', 'source', 'day') for m in data['meldungen'] if m['krypto'] and m['source'].startswith(wanted)][:20])
+
+
+def mcp_own_risks(args, user):
+    found = affects(dict(start=(args['page']-1)*30))
+    return paged(found, args['page'], own_threat=dict(found['level'], scale='0-100'), risks=[dict(pick(r, 'title', 'score', 'urgency', 'day', 'reasons', 'advice', 'note', 'products', 'suppliers', 'cves', 'sources'), affected_systems=r['hosts'],
+                                                                                                 systems=[s['name'] for s in r['systems']], task=r['task'] and pick(r['task'], 'id', 'status')) for r in found['rows']])
+
+
+def mcp_watchlist(args, user):
+    return dict(products=[pick(w, 'vendor', 'product', 'version', 'confirmed', 'possible') for w in cached('overview', build_overview)['watch']], note='confirmed: this version is affected; possible: version missing or not comparable')
+
+
+def mcp_suppliers(args, user):
+    found = own_list({})
+    rows = [r for r in found['rows'] if r['open'] or not args['only_affected']]
+    return paged(dict(total=len(rows)), args['page'], outdated_sources=found['stale'], suppliers=[dict(pick(r, 'name', 'state', 'weight', 'service', 'products', 'matched'), open=[dict(pick(c, 'status', 'first', 'last'), surely_this_supplier=c['sure'], proofs=[pick(p, 'title', 'url', 'day') for p in c['proofs'][:3]])
+                                                                                                       for c in r['open'][:3]]) for r in rows[(args['page']-1)*30:args['page']*30]])
+
+
+def mcp_tasks(args, user):
+    latin(args)
+    wanted = dict(status=args['status'], q=args.get('query', ''), zustaendig='ich' if args['mine'] else '')
+    found = task_page(dict(wanted, page=str(args['page']-1)), user)
+    return paged(found, args['page'], overdue=task_page(dict(wanted, frist='ueberfaellig'), user)['total'], tasks=[dict(id=t['id'], title=t['titel'], status=t['status'], priority=t['prioritaet'], due=t['faellig'], due_state=t['frist'], person=t['verantwortlich'], description=brief(t['beschreibung']),
+                                                                         advice=brief(t['empfehlung']), links=[pick(b, 'art', 'titel', 'url') for b in t['bezug'][:5]]) for t in found['rows']])
+
+
+MCP_TOOLS = {'darkpulse_get_overview': mcp_overview, 'darkpulse_search': mcp_search, 'darkpulse_list_vulnerabilities': mcp_vulnerabilities, 'darkpulse_get_vulnerability': mcp_vulnerability, 'darkpulse_list_news': mcp_news,
+             'darkpulse_list_advisories': mcp_advisories, 'darkpulse_list_ransomware': mcp_ransomware, 'darkpulse_get_crypto_recommendations': mcp_recommendations, 'darkpulse_list_own_risks': mcp_own_risks,
+             'darkpulse_list_watchlist': mcp_watchlist, 'darkpulse_list_suppliers': mcp_suppliers, 'darkpulse_list_tasks': mcp_tasks}
+
+
+def mcp_run(name, args, user):
+    try:
+        return MCP_TOOLS[name](args, user)
+    except suche.SearchError as exc:
+        raise mcp_server.Refused(sprache.english(str(exc))) from None
+
+
 # --- Webserver ------------------------------------------------------------
 
 ICON = '/icons/darkpulse.svg'
@@ -5080,7 +5344,7 @@ STATIC = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
           '/world.json':('world.json','application/json')}
 API = {'/data':query,'/overview':overview,'/ransomware':ransomware,'/cve':cve,'/products':products,'/vendors':vendors,'/history':history,'/supply':supply,'/search':search,'/profil':profile_page,'/risiken':affects,'/radar':radar,'/hinweise':alert_page,'/ki/prompts':ai_prompts,'/verlauf':course,'/akteure':actor_page,'/abhaengigkeiten':dependencies,'/massnahmen/bezuege':task_links,'/briefings':personal_briefing,'/empfehlungen':guidance,'/eigene':own_list,'/tenable/systems':scan_systems,'/tenable/system':scan_system}
 # Diese Antworten hängen von der angemeldeten Person ab.
-BY_PERSON = {'/tafeln':board_list,'/massnahmen':task_page,'/einstellungen':preferences}
+BY_PERSON = {'/tafeln':board_list,'/massnahmen':task_page,'/einstellungen':preferences,'/mcp/zugaenge':token_list}
 POSTS = {'/sync':lambda data: {'started': start_sync()},'/watch':then_rate(watch_add),'/watch/delete':then_rate(watch_delete),'/watch/rate':watch_rate,'/ai':ai_save,'/ai/run':ai_run,'/ki/prompts/speichern':ai_prompt_save,
          '/tenable':scan_save,'/tenable/run':start_scan}
 # Diese Aufrufe bekommen zusätzlich die angemeldete Person.
@@ -5092,12 +5356,12 @@ OWN = {'/eigene/speichern':then_rate(own_save),'/eigene/loeschen':then_rate(own_
 # Berichte und Tabellen zum Herunterladen
 FILES = {'/bericht.pdf':(report_file,'application/pdf'),'/bericht.json':(report_json,'application/json'),'/tabelle.csv':(table_file,'text/csv')}
 # Dashboards gehören zur Person, jeder Angemeldete hat eigene.
-BOARDS = {'/marke/speichern':brand_save,'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose,
+BOARDS = {'/mcp/einrichten':mcp_setup,'/mcp/anlegen':token_create,'/mcp/loeschen':token_delete,'/marke/speichern':brand_save,'/profil/speichern':profile_save,'/archiv/dauer':keep_save,'/hinweise/erledigt':alert_done,'/akteure/merken':actor_save,'/massnahmen/speichern':task_save,'/massnahmen/kommentar':task_comment,'/massnahmen/loeschen':task_delete,'/regeln/speichern':rule_save,'/regeln/loeschen':rule_delete,'/regeln/probe':rule_try,'/melden':sender_save,'/melden/test':sender_try,'/tafeln/speichern':board_save,'/tafeln/loeschen':board_delete,'/tafeln/wahl':board_choose,
           '/einstellungen/speichern':preference_change(funktionen.merge),'/einstellungen/profil':preference_change(funktionen.profile),'/einstellungen/zuruecksetzen':preference_change(lambda settings, data, facts: funktionen.reset(settings, data.get('teil')))}
 # Nur hier sind größere Anfragen erlaubt, und erst nach der Prüfung der Anmeldung.
 LARGE = {'/eigene/pruefen','/eigene/import'}
 SIZES = {**dict.fromkeys(LARGE, 4_000_000), '/profil/speichern': 200_000, '/regeln/speichern': 60_000, '/regeln/probe': 60_000, '/melden': 20_000, '/massnahmen/speichern': 80_000, '/massnahmen/kommentar': 20_000, '/tafeln/speichern': 400_000, '/ki/prompts/speichern': 20_000, '/marke/speichern': 450_000}
-ADMIN_ONLY = {'/marke/speichern','/ki/prompts','/ki/prompts/speichern','/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
+ADMIN_ONLY = {'/mcp/einrichten','/marke/speichern','/ki/prompts','/ki/prompts/speichern','/profil/speichern','/massnahmen/loeschen','/archiv/dauer','/regeln/speichern','/regeln/loeschen','/regeln/probe','/melden','/melden/test','/eigene/leeren','/eigene.csv',*LARGE,'/ai','/ai/run','/tenable','/people','/login/off','/login/setup'}
 # Ohne Anmeldung erreichbar: Aussehen der Anmeldeseite und der Anmeldevorgang selbst.
 PUBLIC = {'/style.css','/designs.css','/theme.js','/login.js','/sprache.js','/englisch.js','/login','/login/antwort',*SIGN_IN,ICON,'/marke.css','/marke/logo','/login/app'}
 
@@ -5249,7 +5513,7 @@ class Handler(BaseHTTPRequestHandler):
                 return value.strip()
         return ''
 
-    def read_body(self, most=4096, seconds=10):
+    def read_bytes(self, most, seconds=10):
         length = int(self.headers.get('Content-Length') or 0)
         if not 0 <= length <= most:
             return None
@@ -5261,6 +5525,12 @@ class Handler(BaseHTTPRequestHandler):
             if not part or time.monotonic() > end:
                 raise ValueError('Unvollständige Anfrage')
             raw += part
+        return raw
+
+    def read_body(self, most=4096, seconds=10):
+        raw = self.read_bytes(most, seconds)
+        if raw is None:
+            return None
         body = json.loads(raw or b'{}')
         if not isinstance(body,dict):
             raise ValueError('Ungültige Anfrage')
@@ -5307,6 +5577,49 @@ class Handler(BaseHTTPRequestHandler):
         # Wer die Anmeldung gerade eingeschaltet hat, lädt als Nächstes Personen ein.
         return self.reply(b'','text/plain',303,[gone,self.cookie('session',token,SESSION)],Location='/#zugang' if setup else '/')
 
+    def mcp(self, host):
+        """Der Zugang für KI-Programme. Es zählt nur der eigene Zugangsschlüssel, nie die Sitzung des Browsers."""
+        def refuse(code, message, **headers):
+            try:
+                self.discard_body()
+            except (ValueError, OSError):
+                self.close_connection = True  # Ein unlesbarer Rest ändert nichts an der Antwort.
+            self.reply(json.dumps(mcp_server.failure(mcp_server.INVALID, message)[1]).encode(), code=code, **headers)
+        try:
+            # Ein Browser auf einer fremden Seite schickt seine Herkunft mit. KI-Programme tun das in der Regel nicht.
+            if self.headers.get('Origin') not in (None, 'https://'+host, 'http://'+host):
+                return refuse(403, 'Origin not allowed')
+            if self.command != 'POST':
+                return refuse(405, 'Use POST', Allow='POST')
+            settings = mcp_settings()
+            if not settings['an']:
+                return refuse(403, 'MCP access is switched off. An administrator can enable it in the settings')
+            scheme, _, key = self.headers.get('Authorization', '').partition(' ')
+            token = token_user(key.strip()) if scheme.lower() == 'bearer' else None
+            if not token:
+                return refuse(401, 'Missing, unknown or expired access token', WWW_Authenticate='Bearer realm="DarkPulse"')
+            if not token['user']:
+                return refuse(401, 'The owner of this access token has to sign in to DarkPulse in the browser again, at least every {} days'.format(MCP_SEEN), WWW_Authenticate='Bearer realm="DarkPulse"')
+            if not mcp_allowed(token['id']):
+                return refuse(429, 'Too many requests, at most {} per minute'.format(MCP_RATE), Retry_After='60')
+            try:
+                body = self.read_bytes(MCP_BODY)
+            except (ValueError, OSError):
+                self.close_connection = True
+                return self.reply(json.dumps(mcp_server.failure(mcp_server.INVALID, 'Incomplete request')[1]).encode(), code=400)
+            if body is None:
+                return refuse(413, 'Request too large')
+            evaluate_new_day()
+            own = token['own'] and settings['eigene']
+            tools = {name: t for name, t in mcp_server.catalogue(analysis.SECTORS).items() if own or not t['own']}
+            status, answer = mcp_server.handle(body, self.headers.get, tools, lambda name, args: mcp_run(name, args, token['user']), dict(name='darkpulse', title='DarkPulse', version=VERSION))
+            return self.reply(b'' if answer is None else json.dumps(answer, ensure_ascii=False).encode(errors='replace'), code=status)
+        except ConnectionError:
+            raise
+        except Exception as exc:
+            print('MCP', repr(exc), flush=True)
+            return self.reply(json.dumps(mcp_server.failure(mcp_server.INTERNAL, 'Internal error, see the server log')[1]).encode(), code=500)
+
     def handle_request(self):
         try:
             u = urlparse(self.path)
@@ -5318,6 +5631,8 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get('Host')
         if host not in self.server.allowed_hosts:
             return self.error(403,'Dieser Hostname ist nicht freigegeben')
+        if u.path == '/mcp':
+            return self.mcp(host)
         try:
             if self.command == 'POST':
                 # Unter dem öffentlichen Namen gilt nur https. Die Anmeldung weist http weiter unten selbst ab und nennt den Grund.
@@ -5369,7 +5684,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Die Anmeldung mit Microsoft ist nicht eingeschaltet')
                     return self.reply(json.dumps(ACCESS[u.path](body, user) or {'ok':True}).encode())
                 if u.path in OWN or u.path in BOARDS:
-                    return self.reply(json.dumps((OWN.get(u.path) or BOARDS[u.path])(body, user) or {'ok':True}).encode())
+                    return self.reply(json.dumps((OWN.get(u.path) or BOARDS[u.path])(body, dict(user, session=hashed(token)) if u.path == '/mcp/anlegen' else user) or {'ok':True}).encode())
                 return self.reply(json.dumps(POSTS[u.path](body) or {'ok':True}).encode())
             params = {k:v[0] for k,v in parse_qs(u.query).items()}
             if u.path in ('/login','/login/antwort'):

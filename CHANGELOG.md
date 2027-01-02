@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.0.9 (02.01.2027)
+
+**Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten.
+
+**Zurückwechseln** auf 1.0.8 geht. Zugänge für KI-Programme ruhen dann und gelten nach dem nächsten Update weiter. Wer sie nicht behalten will, widerruft sie vorher.
+
+- **Zugang für KI-Programme (MCP):** Claude Code und andere Programme lesen die Lage direkt aus Lagebild, mit zwölf Werkzeugen und immer nur lesend. Der Zugang ist aus, bis ein Verwalter ihn unter **Einstellungen → KI-Programme** einschaltet, siehe [README](README.md#ki-programme-anbinden-mcp).
+- **Persönliche Schlüssel:** Jede Person legt eigene Zugänge an, gültig 30, 90 oder 365 Tage und jederzeit widerrufbar. Bei Konten von Microsoft ruht ein Zugang, wenn die letzte Anmeldung länger als sieben Tage her ist.
+- **Eigene Daten nur mit zweiter Freigabe:** Watchlist, Lieferanten, Maßnahmen und eigene Risiken liest ein KI-Programm erst, wenn ein Verwalter das erlaubt und der Zugang dafür angelegt wurde. Was es liest, geht meist an dessen Anbieter.
+- **Noch nicht möglich:** Konnektoren auf claude.ai oder in ChatGPT, sie verlangen eine Anmeldung über OAuth.
+- **Korrigiert:** In der englischen Oberfläche blieben einige Angaben mit einem Datum im September deutsch.
+
 ## 1.0.8 (02.01.2027)
 
 **Vor dem Update** Datenbank und Schlüssel sichern, siehe [README](README.md#sichern). Die Daten bleiben erhalten.

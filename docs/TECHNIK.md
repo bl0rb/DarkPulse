@@ -14,6 +14,7 @@ Beim Start ergänzt Lagebild fehlende Tabellen und Spalten selbst. Bestehende Ta
 | 1.0.5 | `preferences` für persönliche Einstellungen. In `tasks` kommen die Felder `person` und `empfehlung` im gespeicherten JSON dazu, die Tabelle bleibt gleich |
 | 1.0.7 | In `settings` kommen `marke` und `marke_logo` für die Personalisierung dazu, bei `ki` das Feld `prompts`. Die Tabellen bleiben gleich |
 | 1.0.8 | `guidance` für Meldungen von NIST und BSI, in `meta` der Eintrag `nist_timelines` mit den Fristen je Verfahren |
+| 1.0.9 | `tokens` für die Zugänge von KI-Programmen, in `settings` der Eintrag `mcp` mit beiden Freigaben |
 
 **Persönliche Einstellungen:** Beim ersten Start mit dieser Tabelle bekommt jedes vorhandene Konto einen Eintrag ohne Arbeitsprofil und behält damit alles, was es kannte. Der Merker `preferences_since` in `meta` sorgt dafür, dass das nur einmal geschieht. Spätere Konten haben keinen Eintrag und beginnen mit dem Profil „Standard“. Die bisherige Wahl des Designs stand nur im Browser und wandert beim ersten Öffnen ins Konto.
 
@@ -38,6 +39,8 @@ Alle Aufrufe brauchen eine Sitzung, Änderungen zusätzlich eine passende `Origi
 | `GET /data`, `GET /ransomware` | neu: `relevance=35`, `60` oder `80` und `sort=relevance` |
 | `GET /radar?branche=A\|B&tage=30` | Branchenradar, 7, 30, 90 oder 365 Tage |
 | `GET /empfehlungen` | Empfehlungen, Fristen je Verfahren und Meldungen von NIST und BSI |
+| `GET /mcp/zugaenge`, `POST /mcp/anlegen`, `/mcp/loeschen`, `/mcp/einrichten` (V) | Zugänge für KI-Programme |
+| `POST /mcp` | MCP-Endpunkt für KI-Programme, mit Zugangsschlüssel statt Sitzung, siehe unten |
 | `GET /verlauf?tage=90&a=…&b=…` | Tageswerte, Risiken und Vergleich zweier Tage |
 | `POST /archiv/dauer` (V) | Aufbewahrung |
 | `GET /akteure`, `/akteure?id=…`, `POST /akteure/merken` | Angreifergruppen, beobachten und Schreibweisen zusammenlegen |
@@ -75,6 +78,17 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 - **Teams:** Adresse eines Workflows „Beim Empfang einer Teams-Webhookanforderung“. Gesendet wird eine Adaptive Card.
 - **Mitteilungen auf dem Gerät:** nur solange Lagebild in einem Tab oder in der macOS-App geöffnet und jemand angemeldet ist. Einen Dienst im Hintergrund gibt es nicht. Welche wichtigen Meldungen schon bekannt sind, merkt sich der Browser anhand der Adressen ihrer Berichte, höchstens 300. Was älter als zwei Tage ist, meldet sich nicht mehr. Bei den übrigen Arten zählt der erste Stand nach dem Einschalten als bekannt, gemerkt werden höchstens 600 Einträge je Art. Für ausgeschaltete Arten fragt die Seite nichts ab.
 
+## Zugang für KI-Programme (MCP)
+
+`mcp_server.py` enthält Nachrichten, Werkzeuge und die Prüfung der Angaben, `app.py` die Zugänge und Antworten. Ein SDK ist nicht nötig.
+
+- **Fassungen:** 2026-07-28, für ältere Programme auch 2025-11-25 und 2025-06-18 mit `initialize`. Jede Anfrage steht für sich, es gibt keine Sitzungen und keinen Datenstrom (`GET` ergibt 405).
+- **Zugangsschlüssel:** `dp_` und 256 Bit Zufall, gespeichert ist nur der SHA-256-Wert in der Tabelle `tokens`. Er gilt 30, 90 oder 365 Tage und nur, solange das Konto in Lagebild aktiv ist. Bei Konten von Microsoft darf die letzte Anmeldung höchstens sieben Tage her sein (`MCP_SEEN`), denn eine Sperre in Entra zeigt sich erst dort. Ein neues Passwort des Admin-Kontos löscht dessen Zugänge.
+- **Trennung:** Der Schlüssel öffnet nur `/mcp`, und `/mcp` nimmt keine Sitzung des Browsers an. Eine fremde `Origin` wird abgewiesen.
+- **Felder:** Jedes Werkzeug nennt seine Felder ausdrücklich. Die Abfragen der Oberfläche tragen Treffer der Watchlist, Systeme und wichtige Namen an öffentlichen Meldungen, ein neues Feld dort geht hier nie von selbst hinaus. `test_mcp.py` prüft das mit erfundenen Namen.
+- **Grenzen:** 64 KB je Anfrage, 120 Anfragen je Minute und Zugang, 20 Zugänge je Person.
+- **Neues Werkzeug:** Eintrag in `catalogue` in `mcp_server.py`, Antwort in `MCP_TOOLS` in `app.py`. Liefert es Eigenes, gehört `own=True` dazu.
+
 ## macOS-App
 
 | Teil | Aufgabe |
@@ -109,12 +123,13 @@ In einer Gruppe müssen alle Bedingungen zutreffen, eine zutreffende Gruppe gen�
 
 ## Datenschutz
 
-| Angabe | An die KI | Nach außen über Kanäle |
+| Angabe | An die KI für Zusammenfassungen | Nach außen über Kanäle |
 | --- | --- | --- |
 | Öffentliche Meldungen und Zählwerte | ja, wenn KI eingeschaltet | – |
 | Watchlist | nur mit Freigabe | nur mit „Einzelheiten mitsenden“ |
 | Risikoprofil, wichtige Namen, Organisation, Lieferanten, Maßnahmen, Tenable | nur an ein Modell im eigenen Netz und nur mit Freigabe für das Morgenbriefing | nur Titel aus Hinweisen und nur mit „Einzelheiten mitsenden“ |
 
+- KI-Programme, die über MCP lesen, schicken das Gelesene an ihren Anbieter. Öffentliche Meldungen bekommen sie nach dem Einschalten durch einen Verwalter, Watchlist, Lieferanten, Maßnahmen und eigene Risiken (mit Systemnamen, IP-Adressen, dem Namen der Organisation, wichtigen Namen und Schlüsselwörtern) erst nach einer zweiten Freigabe und nur mit einem eigens dafür angelegten Zugang.
 - „Im eigenen Netz“ heißt: private Adresse, `localhost` oder ein Name ohne öffentliche Endung. Geprüft wird beim Speichern und noch einmal unmittelbar vor dem Senden.
 - Persönliche Briefings, Berichte und Tabellen enthalten Vertrauliches. Heruntergeladene Dateien sind nicht verschlüsselt.
 - Zugangsdaten stehen in der verschlüsselten Datenbank. Die Oberfläche erfährt nur, ob sie gespeichert sind.

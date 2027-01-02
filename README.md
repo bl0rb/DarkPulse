@@ -65,7 +65,7 @@ Lagebild fragt zweimal täglich bei GitHub nach, ob es eine neuere Version gibt,
 | Weg | So geht es |
 | --- | --- |
 | **Docker** | [Sichern](#sichern), dann im Projektordner `git pull` und `docker compose pull && docker compose up -d` |
-| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.8 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
+| **Helm** | [Sichern](#start-mit-helm), dann `helm upgrade lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.9 --namespace lagebild --reset-then-reuse-values`. Die Version gehört dazu, sonst nimmt Helm die höchste Nummer, und das kann noch 2.6.0 aus der früheren Zählung sein |
 | **macOS-App** | **DarkPulse → Nach Updates suchen …** und **Installieren und neu starten**. Die App sichert vorher die Datenbank, tauscht sich selbst aus und startet neu |
 
 Die Anfrage nennt nichts über eure Installation. `LAGEBILD_VERSIONSCHECK=0` schaltet sie ab, `LAGEBILD_INTERVAL=0` ebenfalls. In der App geht das im Menü **DarkPulse**.
@@ -87,7 +87,7 @@ Danach <http://127.0.0.1:64411> öffnen und das **Admin-Konto** anlegen. Vorher 
 | Status und Protokoll | `docker compose ps`, `docker compose logs -f` |
 | Anhalten | `docker compose down` (die Daten bleiben erhalten) |
 | Neue Programmversion | siehe [Aktualisieren](#aktualisieren) |
-| Bestimmte Version | `LAGEBILD_VERSION=1.0.8 docker compose up -d` |
+| Bestimmte Version | `LAGEBILD_VERSION=1.0.9 docker compose up -d` |
 | Selbst bauen, etwa nach eigenen Änderungen | `docker compose up -d --build` |
 | Anderer Port | `LAGEBILD_PORT=8080 docker compose up -d` |
 | Anderer Takt | `LAGEBILD_INTERVAL=60 docker compose up -d` (Minuten, mindestens 15, `0` schaltet den automatischen Abruf ab) |
@@ -138,7 +138,7 @@ Eine unverschlüsselte Datenbank aus einer früheren Fassung verschlüsselt Lage
 ## Start mit Helm
 
 ```bash
-helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.8 --namespace lagebild --create-namespace
+helm install lagebild oci://ghcr.io/bl0rb/charts/darkpulse --version 1.0.9 --namespace lagebild --create-namespace
 ```
 
 Danach zeigt Helm die nächsten Schritte. Ohne Ingress öffnet `kubectl -n lagebild port-forward deploy/lagebild-darkpulse 64411:64411` den Zugang unter <http://127.0.0.1:64411>, der Port muss dabei gleich bleiben. Das Admin-Konto verlangt hier immer den Einrichtungscode aus dem Protokoll:
@@ -251,6 +251,7 @@ Fehlt eine Seite im Menü, ist ihr Modul ausgeschaltet. Neue Konten beginnen mit
 - **Lieferketten:** wer bei welchem IT-Lieferanten Aufträge vergeben hat, wer davon gerade als Opfer genannt wird und wer sonst noch an ihm hängt
 - **Watchlist:** Abgleich mit den eigenen Produkten und Versionen, dazu eine Suchliste mit rund 22.000 Herstellern
 - **Auswertung:** Statistik seit 1999, Heatmap, Hersteller-Ranking, Datenpannen und Zero-Day-Tracker mit Belegen
+- **Zugang für KI-Programme:** Claude Code und andere lesen die Lage über MCP, auf Wunsch auch eigene Daten, siehe [KI-Programme anbinden](#ki-programme-anbinden-mcp)
 - **KI:** optionale Zusammenfassungen über einen eigenen OpenAI-kompatiblen Endpunkt
 - **Design:** Graphite (Voreinstellung), Slate, Sage, Carbon und Paper, wahlweise nach der Einstellung des Geräts. Die sechs früheren Designs gibt es weiter. Akzentfarbe und Dichte sind getrennt wählbar, das Icon nimmt die Farben des Designs an
 - **Personalisierung:** Auf dem Server legen Verwalter Name, Begrüßung, Logo und eigene Farben für alle fest
@@ -286,6 +287,35 @@ Unter **Einstellungen → Benachrichtigungen** lassen sich acht Arten einzeln ei
 - **Wichtige Meldungen** sind die [wichtigen Meldungen](#wichtige-meldungen) der Startseite. Jeder Vorfall meldet sich einmal, weitere Berichte dazu nicht. Ein Klick öffnet Bewertung und Berichte. Kommen mehr als drei auf einmal, fasst Lagebild sie zusammen.
 
 Sie kommen, solange Lagebild geöffnet und jemand angemeldet ist. Endet die Sitzung nach zwölf Stunden, sagt eine letzte Mitteilung Bescheid. Wer auch dann nichts verpassen will, richtet eine Regel mit E-Mail oder Teams ein.
+
+### KI-Programme anbinden (MCP)
+
+Fragen wie „Welche ausgenutzten Schwachstellen gab es diese Woche bei Fortinet?“ beantwortet ein KI-Programm direkt aus Lagebild, über das [Model Context Protocol](https://modelcontextprotocol.io/). Es kann nur lesen.
+
+1. Ein Verwalter schaltet unter **Einstellungen → KI-Programme** den Zugang ein. Vorher ist er für alle aus.
+2. Jede Person legt dort mit **+ Neuer Zugang** einen eigenen Schlüssel an. Er steht nur einmal da und gilt 30, 90 oder 365 Tage.
+3. Den angezeigten Befehl ausführen, hier für Claude Code:
+
+```bash
+claude mcp add --transport http --scope user darkpulse http://127.0.0.1:64411/mcp --header "Authorization: Bearer dp_…"
+```
+
+Für andere Programme mit MCP über HTTP zeigt Lagebild die Angaben als JSON. Programme, die eine Anmeldung über OAuth verlangen, etwa Konnektoren auf claude.ai oder in ChatGPT, lassen sich noch nicht verbinden.
+
+| Werkzeug | Liefert |
+| --- | --- |
+| `darkpulse_get_overview` | Bedrohungsstufe, Zahlen der Woche, wichtigste Vorfälle, Stand der Quellen |
+| `darkpulse_search` | Volltextsuche |
+| `darkpulse_list_vulnerabilities`, `darkpulse_get_vulnerability` | Schwachstellen und eine CVE im Einzelnen |
+| `darkpulse_list_news`, `darkpulse_list_advisories`, `darkpulse_list_ransomware` | Berichte, Sicherheitshinweise, Ransomware-Vorfälle |
+| `darkpulse_get_crypto_recommendations` | Empfehlungen und Fristen von NIST und BSI |
+| `darkpulse_list_own_risks`, `darkpulse_list_watchlist`, `darkpulse_list_suppliers`, `darkpulse_list_tasks` | Eigene Daten, nur mit Freigabe |
+
+- **Was das Programm liest, geht meist an dessen Anbieter.** Eigene Daten gibt es deshalb nur, wenn ein Verwalter sie freigibt und der Zugang dafür angelegt wurde. Darin stehen auch Systemnamen, IP-Adressen und aus dem Risikoprofil der Name eurer Organisation, wichtige Namen und Schlüsselwörter.
+- **Anmeldung mit Microsoft:** Der Schlüssel ruht, wenn sich die Person sieben Tage lang nicht angemeldet hat.
+- **Widerrufen** wirkt sofort, ebenso das Ausschalten. Verwalter sehen und widerrufen die Zugänge aller Personen.
+- **Antworten prüfen:** Ein Modell kann sich irren. Öffentliche Meldungen nennen ihre Quelle. Auch gelten die Bedingungen der [Datenquellen](#datenquellen), etwa nichtkommerziell bei Ransomware.live.
+- **macOS-App:** Die Adresse steht beim Anlegen dabei. Ist ihr Port beim nächsten Start belegt, nimmt die App einen anderen, dann gehört die neue Adresse ins Programm.
 
 ### Empfehlungen von NIST und BSI
 
@@ -327,7 +357,7 @@ Oben auf der Seite **Lieferketten** steht eure eigene Liste. Lagebild meldet, we
 - **Zuordnen:** Lagebild schlägt passende Firmen aus den öffentlichen Vergaben vor, entscheidet aber nie selbst. Ohne Vorschlag beobachtet es Name und Webseite. Kurze Namen wie „Hays“ erkennt es in Schlagzeilen erst nach der Zuordnung und fragt dann nach, ob eure Firma gemeint ist. Allerweltswörter wie „Software“ zählen nur samt Rechtsform.
 - **Offene Meldungen** bleiben stehen, bis jemand „Geklärt“ oder „Falsche Firma“ wählt, auch wenn die Nachricht älter als 30 Tage ist. Kommt nach dem Klären etwas Neues, erscheint ein neuer Eintrag. Nach „Falsche Firma“ bleibt Gleiches 21 Tage lang still, erst ein stärkerer Beleg erscheint neu, etwa ein Bericht statt einer Behauptung. Reine Behauptungen der Täter sind als solche gekennzeichnet.
 - **Abhängigkeit statt Risikonote:** Lagebild bewertet nicht, wie sicher eine Firma ist. Es zeigt, wie stark ihr von ihr abhängt, aus Wichtigkeit, Fernzugang, Datenzugriff und fehlendem Ersatz. „Keine offene Meldung“ heißt nicht, dass bei der Firma nichts war.
-- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank, und Lagebild fragt dafür nichts im Internet ab. Sie geht nicht in den Suchindex, das Security Briefing und dessen PDF. In den persönlichen Briefings, Berichten und Dashboards stehen betroffene Lieferanten dagegen mit Namen. An eine KI gehen sie nur, wenn ein Verwalter das Morgenbriefing für ein Modell im eigenen Netz freigibt. Die gespeicherte Tabelle ist dagegen nicht verschlüsselt. Gelöschte Lieferanten verschwinden auch aus dem Verlauf. Öffentliche Vorfälle behalten dort ihren öffentlichen Titel, Hinweise und Maßnahmen bleiben, wie sie sind.
+- **Vertraulich:** Die Liste steht nur in der verschlüsselten Datenbank, und Lagebild fragt dafür nichts im Internet ab. Sie geht nicht in den Suchindex, das Security Briefing und dessen PDF. In den persönlichen Briefings, Berichten und Dashboards stehen betroffene Lieferanten dagegen mit Namen. An eine KI gehen sie nur, wenn ein Verwalter das Morgenbriefing für ein Modell im eigenen Netz freigibt oder eigene Daten für den [Zugang für KI-Programme](#ki-programme-anbinden-mcp). Die gespeicherte Tabelle ist dagegen nicht verschlüsselt. Gelöschte Lieferanten verschwinden auch aus dem Verlauf. Öffentliche Vorfälle behalten dort ihren öffentlichen Titel, Hinweise und Maßnahmen bleiben, wie sie sind.
 - **Rechte:** Eintragen und klären darf jeder Angemeldete. Eine Tabelle einfügen, speichern oder die ganze Liste löschen darf nur ein Verwalter.
 
 ### Lieferketten
@@ -381,7 +411,7 @@ Damit kommen weitere Personen hinein, aber nur eingeladene. Das Admin-Konto blei
 - Die Mailadresse zählt nur bei der ersten Anmeldung. Danach ist der Zugang an die Objekt-ID des Kontos gebunden, weil Adressen sich ändern und neu vergeben werden können.
 - Gäste aus anderen Organisationen müssen in eurem Entra als Gast angelegt sein. Ein Verwalter bestätigt sie nach der ersten Anmeldung einmal.
 - Einladungen gelten für den Mandanten, in dem sie ausgesprochen wurden. Wird Lagebild für einen anderen eingerichtet, beginnt die Liste neu.
-- Eine Sitzung gilt zwölf Stunden. Wer in Lagebild entfernt wird, ist sofort draußen. Wird nur das Konto in Entra gesperrt, endet der Zugang spätestens mit der laufenden Sitzung.
+- Eine Sitzung gilt zwölf Stunden. Wer in Lagebild entfernt wird, ist sofort draußen. Wird nur das Konto in Entra gesperrt, endet der Zugang spätestens mit der laufenden Sitzung. Ein Schlüssel für KI-Programme gilt dann noch bis sieben Tage nach der letzten Anmeldung, sofort endet er nur durch Entfernen oder Widerrufen in Lagebild.
 - Ist die Anmeldung nicht mehr möglich, etwa wegen eines abgelaufenen Geheimnisses, trägt der Admin unter **Einstellungen → Benutzer und Sicherheit** ein neues ein. Die Liste der Personen bleibt erhalten.
 
 ### Zugriff von anderen Rechnern
@@ -422,7 +452,7 @@ Für den eigenen Server im Netz (Security Center, früher Tenable.sc, ab Version
 - Ältere Schwachstellen außerhalb des KEV-Katalogs bleiben im Security Center. Akzeptierte Risiken und Funde ohne CVE, etwa ein veraltetes Betriebssystem, sind nicht enthalten.
 - Kein Eintrag heißt nicht „sicher“: Tenable findet nur, was gescannt wird und wofür es eine Prüfung gibt.
 - Findet Tenable auf einem eigenen System eine Schwachstelle aus dem CISA-Katalog, steht die eigene Betroffenheit auf „Sofort handeln“. Bei einem Abgleich, der älter als drei Tage ist, bleibt der letzte Befund mit Datum stehen.
-- Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. Die Schlüssel gehen nie an die KI, Ergebnisse aus Tenable nur an ein Modell im eigenen Netz und nur mit Freigabe für das Morgenbriefing. Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
+- Schlüssel, Systemnamen, IP-Adressen und Funde liegen in der verschlüsselten Datenbank und gehören damit zur Datensicherung. Die Schlüssel gehen nie an die KI, Ergebnisse aus Tenable nur an ein Modell im eigenen Netz und nur mit Freigabe für das Morgenbriefing. Eine zweite Freigabe gibt es für den [Zugang für KI-Programme](#ki-programme-anbinden-mcp). Das PDF für die IT-Leitung nennt die fünf dringendsten Systeme, die Kurzfassung nur Zahlen.
 
 ### Wichtige Meldungen
 
@@ -518,7 +548,7 @@ Einen einzelnen Eintrag, den Lagebild nicht lesen kann, überspringt es und nenn
 - Der Container läuft ohne Root-Rechte, mit schreibgeschütztem Dateisystem und ohne zusätzliche Rechte.
 - Links auf Leak-Seiten, Magnet-Links und Screenshots werden beim Einlesen verworfen.
 - Der Versionscheck fragt zweimal täglich bei GitHub nach, die macOS-App beim Start und alle sechs Stunden. Er nennt nichts über die Installation.
-- Abrufe enthalten keine Angaben zu eigenen Produkten. Die Watchlist verlässt den Rechner nur, wenn du sie für einen KI-Endpunkt freigibst.
+- Abrufe enthalten keine Angaben zu eigenen Produkten. Die Watchlist verlässt den Rechner nur, wenn du sie für einen KI-Endpunkt freigibst oder ein Verwalter eigene Daten für den [Zugang für KI-Programme](#ki-programme-anbinden-mcp).
 - Benachrichtigungen nach außen sind aus, bis ein Verwalter einen Kanal einrichtet. Ohne die Freigabe „Einzelheiten mitsenden“ nennen sie nur Anzahl und Stufe. Was wohin geht, steht unter [Datenschutz](docs/TECHNIK.md#datenschutz).
 
 | Variable | Standard | Bedeutung |
